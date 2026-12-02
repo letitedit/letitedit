@@ -1,0 +1,25 @@
+letitedit: mlt_cache_item_close keeps the item's cache before releasing it. With 0005 a frame can hold an item that
+is in the garbage list itself; when that frame is the item's last holder, cache_object_close frees the item, and the
+unlock that followed read the cache from the freed item (a use after free: a crash on Linux, where the allocator
+writes over the item's first field when it frees it). From engine-patches/mlt-cache-item-close; applies on MLT
+63218a28d21f1e64b5b9e6671b4ff9146023282c after 0005 (the framework, libmlt-7).
+
+diff --git a/src/framework/mlt_cache.c b/src/framework/mlt_cache.c
+--- a/src/framework/mlt_cache.c
++++ b/src/framework/mlt_cache.c
+@@ -186,9 +186,12 @@ void mlt_cache_item_close(mlt_cache_item item)
+ void mlt_cache_item_close(mlt_cache_item item)
+ {
+     if (item) {
+-        pthread_mutex_lock(&item->cache->mutex);
+-        cache_object_close(item->cache, item->object, item->data);
+-        pthread_mutex_unlock(&item->cache->mutex);
++        // Releasing a garbage item's last holder frees the item itself, so its cache is read before.
++        mlt_cache cache = item->cache;
++
++        pthread_mutex_lock(&cache->mutex);
++        cache_object_close(cache, item->object, item->data);
++        pthread_mutex_unlock(&cache->mutex);
+     }
+ }
+ 

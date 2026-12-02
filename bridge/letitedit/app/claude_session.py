@@ -22,9 +22,7 @@ ends at the next result. A held turn whose work has ended but that never carries
 editor's chat does (aichatpanel.cpp aiChatWatchHeldTurn).
 
 Permission requests (`control_request` / `can_use_tool`, from `--permission-prompt-tool stdio`) are answered by
-decide(): the letitedit tools and reading are allowed; writing is allowed inside the session's own folders and never to
-a footage or sound file; anything else is refused with a message that says nobody is watching. `--permission-mode
-auto` (the editor's New video) decides most actions before a request is made.
+decide(): unattended native file tools always ask the stdio host. The launcher supplies that stage's file grants.
 """
 from __future__ import annotations
 
@@ -38,14 +36,21 @@ import time
 from pathlib import Path
 
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows)
-from letitedit.app import ai_clis
+from letitedit.app import ai_clis, stage_files
+from letitedit.core import host, paths  # noqa: E402
+
+# T407: stream-json stdin carries the start before the model works. Keep room for the
+# stage on smaller-context settings: 640 KiB covers podsplit7's 560,744-byte all-manuals
+# start with about 15% headroom; pointer-only manuals can fall back above the budget.
+# This is application policy, not a provider maximum; the wire adds JSON framing.
+START_BUNDLE_BYTES = 655_360
 
 HELD_RESUME_S = 120          # a held turn whose work has ended and that doesn't carry on within this ends
 CLOSE_WAIT_S = 20            # close(): how long the program has to end by itself after its input closes
 # the work that keeps a turn open (aichatpanel.cpp aiChatTaskHolds, for New video, where nobody sends the next message)
 HOLDING_TASKS = ('local_bash', 'shell', 'mcp_task', 'MCP task', 'local_agent', 'subagent', 'local_workflow',
                  'workflow')
-READ_TOOLS = ('Read', 'Glob', 'Grep', 'Skill', 'ToolSearch', 'LS')
+SEARCH_TOOLS = ('Glob', 'Grep', 'LS')
 WRITE_TOOLS = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 # a person's originals are media files: the chat never writes one with its file tools (aichatpanel.cpp
 # aiClaudeChatDenyRules), and neither does a session nobody watches
@@ -105,12 +110,22 @@ def command(exe, session_id, *, resume=False, mcp_config, settings=None, tool_ar
     starting it (--session-id: the id is chosen before the launch, so a lost reply can be matched to its session).
     tool_args: the built-in tools turned off (ai_clis.editing_tool_args). model and effort: the run's choice (nothing:
     Claude Code's own setting)."""
+    # Without explicit ask rules a built-in read may complete before the stdio permission callback.
+    settings = json.loads(settings or settings_text())
+    settings.setdefault('permissions', {})['ask'] = ['Read', 'Write', 'Edit']
+    settings['claudeMdExcludes'] = ['**']
     args = [str(exe), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
             '--replay-user-messages', '--mcp-config', str(mcp_config), '--strict-mcp-config', *tool_args,
-            '--permission-mode', 'auto', '--permission-prompts', 'none', '--permission-prompt-tool', 'stdio',
-            '--allowedTools', 'mcp__letitedit__*', '--settings', settings or settings_text()]
-    if prompt_file and Path(prompt_file).is_file():
-        args += ['--append-system-prompt-file', str(prompt_file)]
+            '--tools', 'Read,Write,Edit,ToolSearch', '--setting-sources', '', '--disable-slash-commands',
+            '--permission-mode', 'manual', '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio',
+            '--allowedTools', 'mcp__letitedit__*', '--settings', json.dumps(settings)]
+    instructions = Path(prompt_file).read_text(encoding='utf-8-sig') if prompt_file and Path(prompt_file).is_file() else ''
+    args += ['--append-system-prompt', instructions + '\n' + stage_files.GUIDANCE +
+             " In this unattended session, every instruction to use the Skill tool means letitedit_skill. "
+             "For a whole skill use sections=['letitedit-modes'], or for a reference use "
+             "sections=['letitedit-modes/references/product-commercial.md'], substituting the requested name. "
+             f"If the skill tool is switched off, read the file under {Path(paths.install_root()) / 'skills'} "
+             "with letitedit_stage_read. Use letitedit_stage_write to save stage text."]
     if model:
         args += ['--model', str(model)]
     if effort:
@@ -139,22 +154,31 @@ def _inside(path, roots):
     return False
 
 
-def decide(tool, tool_input, roots=()):
-    """(allow, message) for a permission request when nobody is watching. The letitedit tools and reading are
-    allowed; a write is allowed inside `roots` (the project's folder, the session's own folder) and never to a media
-    file; anything else is refused, and the message tells the AI why."""
+def decide(tool, tool_input, roots=(), *, policy=None, cwd=None):
+    """Decide a host permission request against the stage's grants and return a reason the client can display."""
     tool = str(tool or '')
     tool_input = tool_input if isinstance(tool_input, dict) else {}
-    if tool.startswith('mcp__letitedit__') or tool in READ_TOOLS:
+    if tool.startswith('mcp__letitedit__') or tool == 'ToolSearch':
         return True, ''
+    policy = policy or stage_files.StageFiles(cwd or Path.cwd(), artifacts=roots)
+    if tool == 'Read':
+        try:
+            policy.path(tool_input.get('file_path'))
+            return True, ''
+        except ValueError:
+            return False, stage_files.DENIED
+    if tool in SEARCH_TOOLS:
+        return False, stage_files.DENIED
     if tool in WRITE_TOOLS:
         target = tool_input.get('file_path') or tool_input.get('notebook_path') or tool_input.get('path') or ''
         if target and str(target).rsplit('.', 1)[-1].lower() in MEDIA_EXT:
             return False, NOBODY.format(action=f'{tool} on the media file {target} (a person\'s footage stays as it '
                                                'is)')
-        if target and _inside(target, roots):
+        try:
+            policy.path(target, write=True)
             return True, ''
-        return False, NOBODY.format(action=f'{tool} on {target or "a file"} outside the project\'s folder')
+        except ValueError:
+            return False, NOBODY.format(action=f'{tool} outside the stage\'s writable text artifacts')
     shown = json.dumps(tool_input, ensure_ascii=False)[:200]
     return False, NOBODY.format(action=f'{tool} {shown}')
 
@@ -207,16 +231,13 @@ def _default_spawn(args, env, cwd):
 
 
 def kill_tree(pid):
-    """End a process and everything under it (Windows: taskkill /T; elsewhere the process alone)."""
+    """End a process and everything under it (Windows: taskkill /T; elsewhere /proc's tree)."""
     if not pid:
         return
     if os.name == 'nt':
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(int(pid))], capture_output=True)
     else:
-        try:
-            os.kill(int(pid), 9)
-        except OSError:
-            pass
+        host.kill_tree(int(pid))
 
 
 class ClaudeSession:
@@ -225,8 +246,9 @@ class ClaudeSession:
     gives one that starts it on a private desktop). roots: where the AI may write (decide). on_event(message): every
     message the program writes, for the caller's record."""
 
-    def __init__(self, args, env, cwd, *, roots=(), spawn=None, on_event=None):
+    def __init__(self, args, env, cwd, *, roots=(), policy=None, spawn=None, on_event=None):
         self.args, self.env, self.cwd, self.roots = list(args), env, cwd, tuple(roots)
+        self.policy = policy or stage_files.StageFiles(cwd, artifacts=roots)
         self.on_event = on_event
         self.proc = (spawn or _default_spawn)(self.args, env, cwd)
         self.pid = getattr(self.proc, 'pid', None)
@@ -288,7 +310,14 @@ class ClaudeSession:
             request = message.get('request') or {}
             if request.get('subtype') == 'can_use_tool':
                 tool_input = request.get('input') if isinstance(request.get('input'), dict) else {}
-                allow, why = decide(request.get('tool_name'), tool_input, self.roots)
+                tool = request.get('tool_name')
+                allow, why = decide(tool, tool_input, policy=self.policy)
+                if allow and tool in ('Read', 'Edit', 'Write'):
+                    try:
+                        checked = self.policy.path(tool_input.get('file_path'), write=tool != 'Read')
+                        tool_input = dict(tool_input, file_path=str(checked))
+                    except ValueError:
+                        allow, why = False, stage_files.DENIED
                 if not allow:
                     self.denied.append((request.get('tool_name'), why))
                 self._write(control_response(message.get('request_id'), allow, tool_input, why))

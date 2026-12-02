@@ -107,15 +107,26 @@ def looks_list():
     return out, themes
 
 
-def ai_info():
+def installed_engines(engines, settings):
+    import letitedit.app.ai_clis as ai_clis
+    found = []
+    for engine in engines:
+        exe = ai_clis.find(engine, settings)
+        if exe and (engine != 'antigravity' or ai_clis.signed_in(engine, exe, settings=settings)):
+            found.append(engine)
+    return found
+
+
+def ai_info(reader_version=None):
     import letitedit.app.ai_clis as ai_clis
     settings = ai_clis.chat_settings()
-    available = [e for e in ('claude', 'codex') if ai_clis.find(e, settings)]
+    engines = contract.ai_engines(reader_version)
+    available = installed_engines([e for e in engines if e in ai_clis.background_engines()], settings)
+    if settings.get('engine') == 'antigravity' and 'antigravity' not in available:
+        return {'available': available}
     engine = settings.get('engine') if settings.get('engine') in available else (available[0] if available else 'claude')
-    model, effort = ai_clis.DEFAULT_CHOICE.get(engine, (None, None))
-    if engine in ('claude', 'codex'):        # the saved choice, Auto's planning role (a saved "auto"), else the default
-        picked = ai_clis.choice(engine, 'plan', settings)
-        model, effort = picked['model'], picked['effort']
+    picked = ai_clis.choice(engine, 'plan', settings)
+    model, effort = picked['model'], picked['effort']
     default = {'engine': engine}
     if model:
         default['model'] = model
@@ -124,7 +135,7 @@ def ai_info():
     return {'default': default, 'available': available}
 
 
-def typical(registry_dir=None, want=None):
+def typical(registry_dir=None, want=None, reader_version=None):
     """Per '<kind>' or '<kind>.<tier>', for the AI `want` (engine, model, effort; contract 1.2): this PC's median of
     its last 10 finished jobs run with that AI when it has 3 or more, else letitedit's reference numbers
     (typical.json), else the nearest figure, saying so (estimates.choose). Each figure says the AI it was measured
@@ -138,6 +149,8 @@ def typical(registry_dir=None, want=None):
         r = files.read_json(Path(entry.get('job_dir', '')) / 'result.json') or {}
         if r.get('state') != 'done' or not r.get('cost'):
             continue
+        if r['kind'] in USES_AI and not r['cost'].get('ai'):
+            continue  # A result for an older reader can omit its AI. Its cost cannot be attributed to an engine.
         key = r['kind'] + (f'.{r["tier"]}' if r.get('tier') else '')
         runs.setdefault(key, {}).setdefault(estimates.key(r['cost'].get('ai')), []).append(r['cost'])
     measured = {}
@@ -155,7 +168,7 @@ def typical(registry_dir=None, want=None):
             if label:
                 fig['ai'] = label
             measured.setdefault(key, []).append(fig)
-    return estimates.choose_all(ref, want, measured)
+    return estimates.choose_all(ref, want, measured, engines=contract.ai_engines(reader_version))
 
 
 def free_disk_gb(path):
@@ -188,13 +201,13 @@ def still_layouts():
     return list(still.drawing.LAYOUTS.values()) if 'still' in tried() else still.offered()
 
 
-def build(home=None, entry_points=None, include=None, ai=None):
+def build(home=None, entry_points=None, include=None, ai=None, reader_version=None):
     """capabilities' output (contract kinds/capabilities.schema.json $defs/output). ai: the AI the caller plans to
     run its jobs with (`typical` is for it); absent, the person's own (`ai.default`)."""
     home = Path(home) if home else None
     want = set(include or ('looks', 'platforms', 'stills_layouts', 'caption_styles', 'typical', 'limits'))
     looks, themes = looks_list() if 'looks' in want else ([], [])
-    who = ai_info()
+    who = ai_info(reader_version)
     out = {'contract_version': contract.CONTRACT_VERSION, 'contract_versions_accepted': [str(contract.MAJOR)],
            'letitedit_version': letitedit_version(), 'kinds': kinds_info(), 'ai': who,
            'looks': looks, 'themes': themes,
@@ -208,7 +221,7 @@ def build(home=None, entry_points=None, include=None, ai=None):
            'priorities': ['urgent', 'normal', 'dev'],
            'limits': {'concurrent_jobs': 1, 'max_references': 3, 'max_still_motion_seconds': 60,
                       'proxy_max_bytes': PROXY_MAX_BYTES, 'free_disk_gb_needed': FREE_DISK_GB_NEEDED},
-           'typical': typical(home / 'registry' if home else None, ai or who['default'])
+           'typical': typical(home / 'registry' if home else None, ai or who.get('default'), reader_version)
            if 'typical' in want else {}}
     disk = free_disk_gb(home or ROOT)
     if disk is not None:

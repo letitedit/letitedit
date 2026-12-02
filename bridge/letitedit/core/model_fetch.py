@@ -76,7 +76,12 @@ def manifest_path():
 
 
 def manifest():
-    return json.loads(manifest_path().read_text(encoding='utf-8-sig'))
+    """The model list. Off Windows an entry's 'linux' goes over it (that system's own files and sizes)."""
+    m = json.loads(manifest_path().read_text(encoding='utf-8-sig'))
+    if os.name != 'nt':
+        m['models'] = [{**{k: v for k, v in e.items() if k != 'linux'}, **(e.get('linux') or {})}
+                       for e in m.get('models', [])]
+    return m
 
 
 def entry(model_id):
@@ -227,6 +232,8 @@ def _download_file(f, target, progress=None, label=''):
             # the first URL is exact (pinned) unless the rule says it is itself the rolling one
             allow = rule.get('rule') == 'rolling' and (n > 0 or rule.get('first_url_rolling'))
             _download(url, target, f.get('bytes'), f.get('sha256'), progress, label, rule=rule if allow else None)
+            if f.get('executable') and os.name != 'nt':
+                os.chmod(target, 0o755)      # a program (Windows runs any .exe; Linux needs the bit)
             return 'sha256' if not target.with_name(target.name + '.rule').exists() else \
                 target.with_name(target.name + '.rule').read_text(encoding='utf-8')
         except FetchError as ex:

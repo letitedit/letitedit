@@ -100,10 +100,11 @@ def _inside(box, platform):
 
 def _font(family, size, weight=400):
     import letitedit.catalogs.fonts as fonts
+    name, named_weight, italic = fonts.parse_name(family)      # 'Montserrat ExtraBold' is Montserrat at 800
     # Never fetch a missing font during a word fix.
-    if not fonts.family(family):
+    if not fonts.family(name):
         raise Refused('font_missing_glyph', f'The saved font {family} is not installed; the item was left alone.')
-    return fonts.pil_font(family, max(1, round(size)), weight)
+    return fonts.pil_font(name, max(1, round(size)), named_weight or weight, italic)
 
 
 def _glyphs(font, text):
@@ -267,24 +268,34 @@ def _render(recipe, prop, doc, project):
         return result
     if recipe.get('kind') != 'ass':
         _unusable('This drawn item has no supported text recipe.')
+    import letitedit.core.media as media
+    import letitedit.timeline.text_fonts as text_fonts
+    try:
+        text_ffmpeg = media.text_ffmpeg('text layers')
+    except media.TextFFmpegMissing as ex:
+        raise state.StudioError('render_failed', str(ex)) from ex
+    document = made.ass_document(recipe['script'], doc.width, doc.height)
+    # Never fetch a missing font during a word fix, and never redraw a layer in another one.
+    drawn = text_fonts.document(document, fetch=False)
+    if drawn.notes:
+        missing = '; '.join(note.split(':')[0] for note in drawn.notes)
+        raise Refused('font_missing_glyph', f'{missing}. The item was left alone.')
     out = project.parent / 'made' / ('retext-' + hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:16] + '.mov')
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=project.parent) as tmp:
         script = Path(tmp) / 'layer.ass'
-        script.write_text(made.ass_document(recipe['script'], doc.width, doc.height), encoding='utf-8')
-        vf = 'subtitles=layer.ass:alpha=1'
-        fonts = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'Windows' / 'Fonts'
-        if fonts.is_dir():
-            vf += ":fontsdir='" + str(fonts).replace('\\', '/').replace(':', '\\:') + "'"
+        script.write_text(document, encoding='utf-8')
+        vf = made.ass_filter(drawn.folder)
         # The delivery runner caps the encoder to four threads and takes its own PC-lock ticket.
         import letitedit.core.render_lock as render_lock
-        r = render_lock.run_render([made.ffmpeg_exe(), '-v', 'error', '-y', '-f', 'lavfi', '-i',
+        r = render_lock.run_render([text_ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i',
                                    f'color=c=black@0.0:s={doc.width}x{doc.height}:r={doc.fps}:d={recipe["len"]:.3f},format=rgba',
                                    '-vf', vf, '-c:v', 'qtrle', '-pix_fmt', 'argb', '-threads', '4', str(out)],
                                   what='Studio retext caption layer', heavy=True, cwd=tmp, timeout=1800,
                                   capture_output=True, text=True, creationflags=delivery._flags())
         if r.returncode:
-            raise state.StudioError('render_failed', 'The caption layer could not be redrawn.', detail=r.stderr[-1500:])
+            said = media.missing_text_filter(r.stderr, text_ffmpeg) or 'The caption layer could not be redrawn.'
+            raise state.StudioError('render_failed', said, detail=r.stderr[-1500:])
     return {'path': str(out)}
 
 

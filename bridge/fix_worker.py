@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))          # -I leaves the script's folder off sys.path: fix_nets lives beside this file
-MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models')))
+MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 WEIGHTS = {
     'scunet': MODELS / 'scunet' / 'scunet_color_real_psnr.pth',

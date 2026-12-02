@@ -13,6 +13,7 @@ CLI (used by the detached worker):  python render_queue.py run <job_id>
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import json
@@ -35,11 +36,11 @@ import letitedit.core.font_env as font_env  # noqa: E402
 
 font_env.ensure()  # melt loads the font library itself (LETITEDIT_FONT_DIRS), whatever Windows loaded at sign-in
 
-APP = Path((_SAI_ROOT + '\\app'))
-MELT = APP / 'melt.exe'
-FFMPEG = APP / 'ffmpeg.exe'
-FFPROBE = APP / 'ffprobe.exe'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+APP = Path(os.path.join(_SAI_ROOT, 'app'))
+MELT = host.app_program('melt', APP)
+FFMPEG = host.app_program('ffmpeg', APP)
+FFPROBE = host.app_program('ffprobe', APP)
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 JOBS = CACHE / 'exports'
 CHUNKS = CACHE / 'chunks'
 LOCK = render_lock.LOCK
@@ -643,15 +644,21 @@ def launch(job_id):
 
 # ---------------------------------------------------------------------------- status / control
 
+def effective_status(st):
+    """Worker state including a crash not yet persisted in status.json. Does not write or start work."""
+    st = dict(st)
+    if st.get('state') in ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking') and not _pid_alive(st.get('pid')):
+        st['state'] = 'interrupted'
+        st['message'] = 'The export worker stopped (PC restart or crash). Resume it: finished chunks are reused.'
+    return st
+
+
 def status(job_id):
     job_dir = JOBS / job_id
     spec = _read(job_dir / 'spec.json')
     if spec is None:
         raise KeyError(f'Unknown export job {job_id}')
-    st = _read(job_dir / 'status.json', {}) or {}
-    if st.get('state') in ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking') and not _pid_alive(st.get('pid')):
-        st['state'] = 'interrupted'
-        st['message'] = 'The export worker stopped (PC restart or crash). Resume it: finished chunks are reused.'
+    st = effective_status(_read(job_dir / 'status.json', {}) or {})
     chunks = st.get('chunks', [])
     done = sum(1 for c in chunks if c.get('state') == 'done')
     return {'job_id': job_id, 'state': st.get('state'), 'message': st.get('message'), 'progress': st.get('progress', 0),

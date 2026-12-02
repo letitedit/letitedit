@@ -39,6 +39,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 FILE = 'hooks.json'
 FORMAT = 'letitedit-hooks/1'
@@ -114,7 +115,6 @@ def locked(project):
     pack's style.yaml), held for each read-change-write, so background next / more / mark / request / preview, the
     app's apply and the AI's letitedit_hooks never interleave a read and a write. Re-entrant in a thread; Windows lets
     it go when its process ends (a helper killed with its window never leaves it held)."""
-    import msvcrt
     lock = path_for(project).with_name(FILE + '.lock')
     key = os.path.normcase(str(lock))
     held = _held.__dict__.setdefault('paths', {})
@@ -134,7 +134,7 @@ def locked(project):
         while True:
             try:
                 fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                host.lock_byte(fh)
                 break
             except OSError:
                 if time.monotonic() > end:
@@ -147,7 +147,7 @@ def locked(project):
         finally:
             held.pop(key, None)
             fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            host.unlock_byte(fh)
 
 
 def _retry(fn, timeout_s=3.0):
@@ -914,7 +914,23 @@ def _ai_titles(project, source, count):
                 'claude': lambda exe: [str(exe), '-p', '--tools', '', '--setting-sources', 'local', '--strict-mcp-config',
                                        '--no-session-persistence', '--model', picked['claude']['model'],
                                        '--effort', picked['claude']['effort'], '--output-format', 'json']}
-    for engine in sorted(ai_clis.ENGINES, key=lambda e: e != first):    # the chat's AI, then the others that are here
+    for engine in sorted(ai_clis.background_engines(), key=lambda e: e != first):    # the chat's AI, then the others that are here
+        if engine == 'antigravity':
+            if first != 'antigravity':
+                continue
+            from letitedit.app import antigravity_session
+            try:
+                chosen = ai_clis.choice(engine, 'plan', settings)
+                result = antigravity_session.ask_once(prompt, model=chosen['model'], effort=chosen['effort'],
+                                                       settings=settings, timeout=180)
+                answer, used = _claude_answer(result.stdout)
+                if result.returncode:
+                    raise ValueError(result.stderr)
+                record_background_call(project, 'New hook titles', engine, result.model, used, model_note=result.model_note)
+                return json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', answer.strip(), flags=re.I)), engine
+            except (OSError, ValueError, RuntimeError) as error:
+                problem = f'Antigravity could not write new openings: {error}'
+                continue
         exe = ai_clis.find(engine, settings)
         if not exe or ai_clis.signed_in(engine, exe) is False:
             continue
@@ -961,7 +977,7 @@ def _claude_answer(stdout):
     return stdout, None
 
 
-def record_background_call(project, what, engine, model, used):
+def record_background_call(project, what, engine, model, used, *, model_note=None):
     """One line in the project's working folder for its cost line (run_cost.py): a call of the person's AI outside the
     run's conversation, with its token use when the AI gave one (Claude's JSON output; Codex's plain answer has none).
     A cost line written in the last COST_REFRESH_S seconds is written again in its own process, so a call made just
@@ -973,6 +989,8 @@ def record_background_call(project, what, engine, model, used):
         models = [m for m in (used.get('modelUsage') or {}) if m]
         row = {'time': _now(), 'what': what, 'engine': engine, 'model': models[0] if len(models) == 1 else model,
                'usage': used.get('usage'), 'usd': used.get('total_cost_usd')}
+        if model_note:
+            row['model_note'] = model_note
         with open(work / BACKGROUND_FILE, 'a', encoding='utf-8') as fh:
             fh.write(json.dumps(row) + '\n')
         cost = work / 'run-cost.json'

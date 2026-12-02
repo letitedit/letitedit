@@ -100,6 +100,10 @@ its sound for the song ('song stays out' under coverage; the song in the file is
    person; the technical section is for making the next fix. Keep a product name or other required claim in the
    brief when speech recognition writes it with different spaces or capitals. Check the source and captions,
    correct the spelling or mark genuine uncertainty; do not remove the claim just to clear a finding.
+   A video made from code (no filmed footage) is held to a motion-design launch reel (letitedit-motion section 10,
+   checks 14 and 15): on the pages, a frame that is one flat layer, scene changes that are all cuts or fades (a
+   slideshow) or linear moves are a major the AI fixes, whether or not the critic named them. Not when the Look's
+   recipe asks for a plain, flat or still style on purpose.
 4. Verdict:
    - **blocked**: a critical problem (a required line or moment missing, forbidden material in, a claim changed, a
      reviewer block). Fix it; never deliver a blocked video.

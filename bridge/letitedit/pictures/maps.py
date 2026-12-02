@@ -29,7 +29,7 @@ from pathlib import Path
 
 import letitedit.pictures.gen_common as gc
 
-DATA = Path(os.environ.get('LETITEDIT_MAPS', (_SAI_ROOT + '\\maps'))) / 'naturalearth'
+DATA = Path(os.environ.get('LETITEDIT_MAPS', os.path.join(_SAI_ROOT, 'maps'))) / 'naturalearth'
 CACHE = gc.CACHE / 'maps'
 VERSION = 1
 EARTH_KM = 40075.016686            # equator length

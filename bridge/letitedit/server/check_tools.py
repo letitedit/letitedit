@@ -14,6 +14,7 @@ import letitedit.review.checks as checks
 import letitedit.server.compact_reply as compact_reply
 import letitedit.server.long_calls as long_calls
 import letitedit.timeline.render_queue as rq
+from letitedit.core import host  # noqa: E402
 
 
 EXPORT_WAIT_MAX_S = 1440.0   # export_job's longest wait in one call (24 min, under long_calls' 25)
@@ -61,11 +62,11 @@ def _finished_sheet(status, every_s=None):
     import letitedit.timeline.made as made
     ff = made.ffmpeg_exe()
     nw = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    pr = subprocess.run([str(ff).replace('ffmpeg.exe', 'ffprobe.exe'), '-v', 'error', '-show_entries', 'format=duration',
-                         '-of', 'csv=p=0', out], capture_output=True, text=True, creationflags=nw)
     try:
+        pr = subprocess.run([host.sibling(ff, 'ffprobe'), '-v', 'error', '-show_entries', 'format=duration',
+                             '-of', 'csv=p=0', out], capture_output=True, text=True, creationflags=nw)
         dur = float(pr.stdout.strip())
-    except ValueError:
+    except (OSError, ValueError):   # no ffprobe beside a renamed ffmpeg, or no duration: the sheet's usual guess
         dur = 150.0
     step = max(0.1, float(every_s)) if every_s else max(5.0, dur / 60)
     rows = max(1, -(-int(dur // step + 1) // 4))

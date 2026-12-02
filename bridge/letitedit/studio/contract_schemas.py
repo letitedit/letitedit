@@ -5,15 +5,29 @@ Uses the jsonschema package (in letitedit's own Python). No letitedit imports: t
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
-CONTRACT_VERSION = '1.6'
+CONTRACT_VERSION = '1.7'
 MAJOR = 1
 CONTRACT_DIR = Path(__file__).resolve().parent / 'contract'
 SCHEMAS = CONTRACT_DIR / 'schemas'
 EXAMPLES = CONTRACT_DIR / 'examples'
 BASE = 'https://letitedit.app/studio/1/'
+
+
+def version(text):
+    """Numeric (major, minor), defaulting to the oldest reader when no version was given."""
+    m = re.fullmatch(r'\s*(\d+)\.(\d+)\s*', str(text or ''))
+    return (int(m.group(1)), int(m.group(2))) if m else (1, 0)
+
+
+def ai_engines(reader_version):
+    major, minor = version(reader_version)
+    if major == MAJOR and minor >= 7:
+        return ('claude', 'codex', 'antigravity')
+    return ('claude', 'codex')
 
 
 @lru_cache(maxsize=1)

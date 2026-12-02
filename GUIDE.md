@@ -122,9 +122,18 @@ step, as with the tool.
 - `{graphic: {template, params, code, source}, len}`: a Python graphic; `code: "def draw(ctx): ..."` for your own.
   With `source: {clip, in, out}`, `ctx.src` is that clip's frame each time (`ctx.still`, `ctx.matte`, `ctx.depth`).
 - `{ffmpeg: {inputs: [{clip, in, out}], video, audio, alpha, fit}, len}`: a clip made by an ffmpeg filter chain or
-  graph (`[0:v]`..., ending `[v]`/`[a]`); the full ffmpeg here has drawtext, ass/subtitles, xfade, zoompan, lut3d.
+  graph (`[0:v]`..., ending `[v]`/`[a]`). The editor's own ffmpeg has xfade, zoompan and lut3d, but no drawtext, ass
+  or subtitles: graphs that use those render with a full ffmpeg, this PC's own (`LETITEDIT_FULL_FFMPEG`, else
+  `~/.local/bin/ffmpeg`) when there is one, else (Windows) letitedit's, downloaded once on first use (about 190 MB, the
+  stabilisation build).
 - `{ass: "<an .ass subtitle script>", len}`: a transparent text layer rendered with libass (styles, \pos, \move,
-  \t, \fad, \k karaoke, drawing commands). Times are from the start of the clip; installed fonts are available.
+  \t, \fad, \k karaoke, drawing commands), by that full ffmpeg. Times are from the start of the clip.
+  Fonts, in these layers and in a graph's drawtext, ass or subtitles: the family and weight asked for, from
+  letitedit's library, Google Fonts (downloaded when first named) or this PC (`letitedit_fonts`). In .ass by
+  Fontname (`Montserrat`, `Montserrat ExtraBold`) with Bold or `\b800`; in drawtext as `font=Anton` or
+  `font='Montserrat\:style=Bold'`, or a `fontfile` path. A weight a family lacks draws as its nearest; a name that
+  can't be had draws in Inter and the reply says so. drawtext with neither `font` nor `fontfile` draws FFmpeg's own
+  default.
 - `{render3d: {model, move, ...}, len}`: a generated 3D clip of a model (`letitedit_3d` lists the settings);
   `{map: {clips | points, ...}, len}`: a generated map from clips' GPS or coordinates (`letitedit_map`);
   `{motion: {block, params, duration}, len}`: an animated title, lower third, kinetic quote, word captions, count-up,

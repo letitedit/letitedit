@@ -45,7 +45,7 @@ import numpy as np
 
 IDLE = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
-VFX_MODELS = os.environ.get('LETITEDIT_VFX_MODELS', (_SAI_ROOT + '\\vfx\\models'))
+VFX_MODELS = os.environ.get('LETITEDIT_VFX_MODELS', os.path.join(_SAI_ROOT, 'vfx', 'models'))
 YUNET = os.path.join(VFX_MODELS, 'yunet_2023mar.onnx')
 SFACE = os.path.join(VFX_MODELS, 'face_recognition_sface_2021dec.onnx')
 CLIP_REPO = ('laion/CLIP-ViT-B-32-laion2B-s34B-b79K', ['open_clip_config.json', 'open_clip_model.safetensors'])

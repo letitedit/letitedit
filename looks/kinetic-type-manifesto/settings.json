@@ -1,0 +1,67 @@
+{
+  "format": "letitedit-look-settings/1",
+  "id": "kinetic-type-manifesto",
+  "defaults_are": "taste",
+  "share": false,
+  "values": {
+    "name": "Kinetic Typography Manifesto",
+    "label": "Kinetic Typography Manifesto",
+    "description": "A message made only of words: giant type that snaps, scales, flips colour and wipes on the beat, with an impact hit on every slam. Type moves within a steady frame.",
+    "summary": "Giant words locked to the beat or a voice, snapping scales, colour flips and mask wipes, impact hits under every slam; no pictures at all. Type moves within a steady frame.",
+    "kind": "both",
+    "tags": [
+      "kinetic-type",
+      "typography",
+      "manifesto",
+      "words",
+      "beat",
+      "made-with-code",
+      "shorts"
+    ],
+    "colors": {
+      "background": "#161A1D",
+      "text": "#F4EFE6",
+      "accent": "#C8653B",
+      "accent2": "#2A8597"
+    },
+    "fonts": {
+      "heading": {
+        "family": "Anton",
+        "weight": 400
+      },
+      "body": {
+        "family": "Inter",
+        "weight": 900
+      },
+      "captions": {
+        "family": "Inter",
+        "weight": 800
+      }
+    },
+    "music": {
+      "notes": "A driving written track (120-130 BPM, a clear kick), an impact hit under every slam word, a riser into the last line, a hard stop."
+    },
+    "sfx": {
+      "gain_db": -10.0
+    },
+    "editing": {
+      "pace": "fast"
+    },
+    "export": {
+      "preset": "social_h264"
+    },
+    "recipe": "recipe.md",
+    "provenance": {
+      "made_by": "letitedit Look library",
+      "date": "2026-11-28",
+      "measured": "none (general practice of the format)",
+      "sources": []
+    }
+  },
+  "files": {
+    "recipe.md": "recipe.md"
+  },
+  "links": {
+    "recipe": "recipe.md"
+  }
+}

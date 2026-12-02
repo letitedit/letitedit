@@ -1,0 +1,486 @@
+{
+ "format": "letitedit-look-settings/1",
+ "id": "podcast-split-screen",
+ "defaults_are": "taste",
+ "share": false,
+ "values": {
+  "name": "Podcast Clip",
+  "description": "A 25-60 s stretch of a conversation on two or three cameras, cut like the big podcast clip channels: the speaker full frame, a cut at nearly every change of speaker, a 50/50 split for back-and-forth, the wide for resets and laughs, punch-ins on punchlines, quick cutaways to what they name, and big animated captions in each speaker's colour.",
+  "colors": {
+   "primary": "#FFFFFF",
+   "secondary": "#FFD23F",
+   "accent": "#FF7A45",
+   "dark": "#0E0E0E",
+   "light": "#FFFFFF",
+   "speaker_1": "#FFD23F",
+   "speaker_2": "#7FE7F5",
+   "speaker_3": "#B9F27C",
+   "speaker_4": "#FFA3C7",
+   "seam": "#0E0E0E"
+  },
+  "fonts": {
+   "heading": {
+    "family": "Archivo Black",
+    "weight": 400
+   },
+   "body": {
+    "family": "Figtree",
+    "weight": 700
+   },
+   "captions": {
+    "family": "Archivo Black",
+    "weight": 400
+   }
+  },
+  "captions": {
+   "font": "captions",
+   "size": 76,
+   "fill": "light",
+   "outline": {
+    "color": "dark",
+    "width": 6
+   },
+   "shadow": null,
+   "background": null,
+   "position": "lower",
+   "margin": 0.0,
+   "max_chars": 18,
+   "max_lines": 2,
+   "case": "upper"
+  },
+  "text": {
+   "font": "heading",
+   "size": 72,
+   "fill": "light",
+   "outline": {
+    "color": "dark",
+    "width": 8
+   }
+  },
+  "graphics": {
+   "word_captions": {
+    "style": "karaoke",
+    "font": "captions",
+    "size": 84,
+    "fill": "light",
+    "highlight": "speaker_1",
+    "outline": "dark",
+    "outline_width": 8,
+    "shadow": "#000000C0",
+    "position": 0.7,
+    "max_width": 0.86,
+    "uppercase": true,
+    "pop_scale": 1.15
+   },
+   "lower_third": {
+    "font": "heading",
+    "subtitle_font": "body",
+    "size": 48,
+    "subtitle_size": 32,
+    "panel": "dark",
+    "panel_opacity": 0.85,
+    "accent": "secondary"
+   }
+  },
+  "music": {
+   "zones": {
+    "talk": -40.0,
+    "montage": -14.0,
+    "quiet": -24.0,
+    "swell": -3.0,
+    "end": -4.0
+   },
+   "duck_under_speech": true,
+   "merge_gap": 4.0,
+   "attack": 0.3,
+   "release": 0.9,
+   "crossfade": 3.0,
+   "fade_in": 1.5,
+   "fade_out": 3.0,
+   "dialogue_lufs": null,
+   "sources": [],
+   "notes": "None under talk. If the clip opens on a title card or ends on one, a short low sting there only.",
+   "likes": [],
+   "avoid": [],
+   "theme": null
+  },
+  "sfx": {
+   "gain_db": -16.0,
+   "map": {
+    "pop_hi": "assets/pop_pluck_02.mp3",
+    "click": "assets/click_ui_02.mp3"
+   },
+   "events": {
+    "popup": "pop_hi",
+    "text": "click",
+    "place": "pop_hi"
+   }
+  },
+  "editing": {
+   "max_pause": 0.35,
+   "pad_in": 0.1,
+   "pad_out": 0.3,
+   "blur_pad": false,
+   "transitions": "cut",
+   "pace": "fast",
+   "intro": null,
+   "outro": null
+  },
+  "export": {
+   "preset": "social_h264",
+   "loudness": -14.0
+  },
+  "look": {
+   "about": "Natural - the room as it was, the cameras matched so a cut never jumps in colour (letitedit_match_shots).",
+   "effects": []
+  },
+  "label": "Podcast clip",
+  "summary": "A conversation cut like the big podcast clip channels: speaker solo, a 50/50 split for back-and-forth, the wide for laughs, punch-ins, quick cutaways and big animated captions in each speaker's colour.",
+  "kind": "short",
+  "tags": [
+   "podcast",
+   "interview",
+   "conversation",
+   "two people",
+   "multi-cam",
+   "split screen",
+   "punch-ins",
+   "cutaways",
+   "speaker colours",
+   "animated captions",
+   "shorts"
+  ],
+  "recipe": "recipe.md",
+  "credits": [
+   {
+    "file": "assets/pop_pluck_02.mp3",
+    "source": "Kenney.nl: Kenney interface-sounds: Audio\\pluck_002.ogg (https://kenney.nl/assets/interface-sounds); copy of pop_pluck_02.mp3 from the local sound library (02 Cartoon & Comedy)",
+    "licence": "CC0 1.0 (public domain)"
+   },
+   {
+    "file": "assets/click_ui_02.mp3",
+    "source": "Kenney.nl: Kenney ui-audio: Audio\\click2.ogg (https://kenney.nl/assets/ui-audio); copy of click_ui_02.mp3 from the local sound library (06 Real World & DIY)",
+    "licence": "CC0 1.0 (public domain)"
+   }
+  ],
+  "effects": {
+   "title_bar": {
+    "kind": "popup",
+    "about": "The clip's topic or hook question on a plate at the top: drops in on a spring, a light sweeps across it, then at about 3-4 s it slides up and shrinks into a slim tag at the top edge.",
+    "position": [
+     0.5,
+     0.09
+    ],
+    "size": 0.9,
+    "in": "drop",
+    "out": "fade",
+    "in_s": 0.35,
+    "out_s": 0.3,
+    "font": "heading",
+    "fill": "light",
+    "stroke": "dark",
+    "stroke_width": 12,
+    "shadow": true,
+    "sfx": null,
+    "rules": {
+     "triggers": [
+      "hook"
+     ],
+     "density": {
+      "per_min": 1
+     },
+     "duration_s": [
+      4,
+      180
+     ],
+     "never": [
+      "over_face"
+     ],
+     "when": "Once per clip, from the first frame. The question the clip answers or its topic, five words or fewer, large (letters about 70-90 px tall) on a plate, the word that matters in the accent colour, in the speakers' sense (never a claim they didn't make). A drop with an overshoot, a sweep of light across the plate, then up into a slim tag (a custom letitedit_graphic draws it when the popup can't). Never over a face."
+    }
+   },
+   "name_tag": {
+    "kind": "popup",
+    "about": "A small name label in a speaker's pane at their first words (3-5 s), names 3-6 s [OVS], every speaker named at first appearance [modes].",
+    "size": 0.22,
+    "in": "slide_right",
+    "out": "fade",
+    "in_s": 0.3,
+    "out_s": 0.25,
+    "hold_s": 3.2,
+    "font": "body",
+    "fill": "dark",
+    "stroke_width": 0,
+    "outline": 14,
+    "outline_color": "light",
+    "shadow": true,
+    "sfx": "pop_hi",
+    "rules": {
+     "density": {
+      "per_10s": 2,
+      "min_gap_s": 0.5
+     },
+     "duration_s": [
+      2.5,
+      6.0
+     ],
+     "never": [
+      "over_face",
+      "over_captions"
+     ],
+     "when": "The first time each person speaks, only if the request names them. Beside the face in a solo (about [0.25, 0.3]), in that person's pane in a split; never on the seam or over the captions."
+    }
+   },
+   "reaction_sticker": {
+    "kind": "popup",
+    "about": "A small emoji when someone really laughs or is surprised.",
+    "size": 0.16,
+    "in": "pop",
+    "out": "shrink",
+    "hold_s": 1.0,
+    "sfx": null,
+    "rules": {
+     "triggers": [
+      "reaction"
+     ],
+     "density": {
+      "per_min": 2,
+      "min_gap_s": 10.0
+     },
+     "duration_s": [
+      0.8,
+      1.8
+     ],
+     "never": [
+      "over_face",
+      "over_captions"
+     ],
+     "when": "A real laugh or gasp on screen; put it in that person's pane, beside their face."
+    }
+   },
+   "key_line": {
+    "kind": "text_pop",
+    "about": "The one line worth quoting, a few words big in that speaker's colour.",
+    "size": 0.6,
+    "font": "heading",
+    "fill": "secondary",
+    "stroke": "dark",
+    "stroke_width": 12,
+    "tilt": 0,
+    "in": "pop",
+    "out": "fade",
+    "hold_s": 1.2,
+    "sfx": null,
+    "rules": {
+     "triggers": [
+      "punchline",
+      "emphasis"
+     ],
+     "density": {
+      "per_min": 1
+     },
+     "placement": {
+      "avoid": [
+       "face",
+       "captions",
+       "covered"
+      ]
+     },
+     "duration_s": [
+      1.0,
+      2.0
+     ],
+     "never": [
+      "over_face",
+      "over_captions"
+     ],
+     "when": "At most once, the key two to four words, exactly as said, word for word [modes]. Only on a single-crop moment (a solo stretch); on a split there is no free space that isn't a face."
+    }
+   },
+   "cutaway": {
+    "kind": "broll",
+    "about": "A quick cutaway of a concrete thing someone names (an object, a place, a creature, a number): their own footage of it first, then a picture of the real thing; the voices carry on under it.",
+    "fit": "cover",
+    "len": 1.4,
+    "sfx": null,
+    "rules": {
+     "triggers": [
+      "mention"
+     ],
+     "density": {
+      "per_min": 8,
+      "min_gap_s": 5.0
+     },
+     "duration_s": [
+      0.8,
+      2.0
+     ],
+     "never": [
+      {
+       "first_s": 3.0
+      }
+     ],
+     "when": "On the word that names it, 0.8-2 s, about one every 6-10 s. Never over a laugh, a reaction, the punchline or the last line; never two in a row without a face between them."
+    }
+   },
+   "punch_in": {
+    "kind": "zoom_punch",
+    "about": "A second crop 1.2-1.4x tighter than the standing solo, cut on an emphasis word, punchline or laugh; split-to-solo does not count.",
+    "scale": 1.3,
+    "ramp_s": 0.0,
+    "len": 1.2,
+    "rules": {
+     "triggers": [
+      "punchline",
+      "emphasis",
+      "reaction"
+     ],
+     "density": {
+      "per_min": 5,
+      "min_gap_s": 6.0
+     },
+     "duration_s": [
+      0.6,
+      1.5
+     ],
+     "when": "3-4 times in a 40-50 s clip, on a solo emphasis word, punchline or laugh, 1.2-1.4x relative to the standing solo crop; back out at the next cut. Lift caption size 10-15% with it. Never on the split or the wide."
+    }
+   },
+   "cutaway_card": {
+    "kind": "popup",
+    "about": "When there is no footage of the thing named: a drawn graphic, a stamp, an emoji or a sticker of it as a card over the speaker, popping in on the word.",
+    "position": [
+     0.5,
+     0.4
+    ],
+    "size": 0.42,
+    "in": "pop",
+    "out": "shrink",
+    "in_s": 0.18,
+    "out_s": 0.15,
+    "hold_s": 1.2,
+    "shadow": true,
+    "sfx": "pop_hi",
+    "rules": {
+     "triggers": [
+      "mention"
+     ],
+     "density": {
+      "per_min": 6,
+      "min_gap_s": 4.0
+     },
+     "duration_s": [
+      0.8,
+      2.0
+     ],
+     "never": [
+      "over_face",
+      "over_captions"
+     ],
+     "when": "On the word that names it, on a solo or the wide, beside or above the face, never on the split's seam."
+    }
+   }
+  },
+  "fx": {
+   "track": "Effects",
+   "sfx_track": "Effect sounds",
+   "broll_track": "B-roll",
+   "density": {
+    "per_10s": 3,
+    "per_min": null,
+    "min_gap_s": 1.0
+   },
+   "safe_zone": "phone",
+   "never": [
+    "outside_safe_zone",
+    "overlapping"
+   ],
+   "rhythm": "Busy but clean: a new angle every 2-5 s; 3-4 visible full-frame third-camera resets and 3-4 distinct punch-ins in 40-50 s; a cutaway every 6-10 s, the topic bar for the opening. Drawn inserts use M.craft layers, an action and a transition in and out. Speech captions: whole-phrase karaoke in speaker colours with animated speech brackets reaching from the speaking pane to the split seam; lower third on solos, 10-15% larger on punches. At most two lines; never a lone conjunction cue. No zooms on the split."
+  },
+  "popups": {
+   "track": null,
+   "sfx_track": null,
+   "min_gap_s": 3.0,
+   "max_total": null,
+   "entries": []
+  },
+  "hook": {
+   "max_s": 4.0,
+   "approaches": [
+    "quote",
+    "question",
+    "stakes",
+    "result_first"
+   ],
+   "text": {
+    "max_words": 5,
+    "case": "as_said",
+    "item": {
+     "graphic": {
+      "template": "popup",
+      "params": {
+       "text": "{text}",
+       "x": 0.5,
+       "y": 0.09,
+       "size": 0.9,
+       "in": "drop",
+       "out": "fade",
+       "font": "heading",
+       "fill": "light",
+       "stroke": "dark",
+       "stroke_width": 12,
+       "shadow": true
+      }
+     }
+    }
+   },
+   "rules": "Open on the strongest line of the excerpt, in the first 3 s [EDS], cut on the gaps around it; no \"welcome to the show\" [modes]. The title bar is the hook text and stays up, so apply the hook with text null.",
+   "avoid": [
+    "greetings",
+    "show intros",
+    "a question nobody answers in the clip"
+   ]
+  },
+  "shots": {
+   "framing": "the speaker solo in a medium close-up, eyes about a third down; a distinct 1.2-1.4x tighter emphasis crop; the 50/50 split with a 0-12 px divider and speech captions on its seam; full-frame third-camera resets",
+   "camera": "two or three cameras in sync: one on each person and a wide of both (a wide alone is cropped into singles)",
+   "punch_ins": "3-4 emphasis words, punchlines or laughs per 40-50 s; 1.2-1.4x relative to the standing solo crop, a cut held 0.6-1.5 s; captions 10-15% larger",
+   "notes": "Solo is the default; the split for quick back-and-forth and reactions; 3-4 full-frame third-camera picture resets spread through 40-50 s. Audio-only use or a wider split does not count. Keep both faces in a two-person crop when possible; otherwise use the third camera's active-speaker crop with room context, honestly named, never a thin strip over blur. A new angle about every 2-5 s, never over about 6 s on one framing."
+  },
+  "provenance": {
+   "made_by": "letitedit Look library",
+   "date": "2026-11-29",
+   "measured": "none (general practice and the sources in looks/SOURCES.md)",
+   "sources": [
+    {
+     "url": "https://clippod.app/guides/split-screen-podcast-clip",
+     "title": "ClipPod split-screen podcast clip",
+     "used_for": "equal stacked panes, captions on the seam, few layout changes",
+     "licence": "none found (layout facts only)"
+    },
+    {
+     "url": "https://github.com/mindsurf0176/editstyle/blob/master/awesome-editstyles/presets/podcast-clip.md",
+     "title": "EditStyle podcast clip preset",
+     "used_for": "no music, strongest quote first, cut at the punchline, large centred captions",
+     "licence": "MIT, Copyright (c) 2026 Minseo (consulted only; no text adapted)"
+    },
+    {
+     "url": "https://blitzcutai.com/blog/best-caption-style-instagram-reels-2026",
+     "title": "BlitzCut Reels captions",
+     "used_for": "caption size",
+     "licence": "none found (numbers only)"
+    }
+   ],
+   "notes": "Per-speaker caption colours and the angle cycle are our own choices; no source gives numbers for them. Tags in looks/SOURCES.md."
+  }
+ },
+ "asset_root": "resources",
+ "files": {
+  "assets/click_ui_02.mp3": "resources/4540dff572fcf57ac2d41cd9.mp3",
+  "assets/pop_pluck_02.mp3": "resources/dd86d57d68f15557861d6553.mp3",
+  "recipe.md": "recipe.md"
+ },
+ "links": {
+  "recipe": "recipe.md"
+ }
+}

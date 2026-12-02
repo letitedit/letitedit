@@ -33,7 +33,8 @@ AREA_JOB = {
              'moments, music against speech, words clipped at cuts, silences, loudness steps between shots',
     'motion': 'motion and graphics: how each element arrives, settles, holds and leaves, its timing against the words, '
               'one focal point at a time, nothing covering a caption, a face covered only when the Look or the moment '
-              'calls for it, moves that look cheap or stiff',
+              'calls for it, moves that look cheap or stiff; in a video made from code, flat one-layer frames, a slideshow '
+              'of cuts or fades and linear moves (letitedit-motion section 10), unless the Look asks for plainness',
 }
 # The references/ files an area's skills keep for some videos: each reviewer gets the ones whose route applies to this
 # video (letitedit.app.stage_start's routes, read from the brief and the Look's recipe), as the editor did. The motion
@@ -143,6 +144,14 @@ def slice_pages(video, a, b, out, portrait):
     return [p['file'] for p in review_bundle.pages(frames, folder, portrait)]
 
 
+def review_questions(ctx):
+    questions = ctx.get('review_questions') or []
+    return ('Unresolved review questions (NOT measured findings): resolve each against the frames, transcript and '
+            'source evidence. Judge meaning and order, not word overlap. A genuinely missing required moment is '
+            'critical. Keep evidence-backed answers to these questions; they do not repeat the code.\n'
+            + json.dumps(questions, ensure_ascii=False) + '\n\n') if questions else ''
+
+
 def member_prompt(member, ctx):
     area = member['area']
     span = member['slice']
@@ -178,7 +187,7 @@ def member_prompt(member, ctx):
                f"{ctx['look_recipe']}\n\n" if ctx.get('look_recipe') else '')
             + (f"{ctx['theme']}\n\n" if ctx.get('theme') else '')
             + (f"{ctx['memory_text']}\n\n" if ctx.get('memory_text') else '')
-            + story_bits + (measured + '\n\n' if measured else '')
+            + story_bits + review_questions(ctx) + (measured + '\n\n' if measured else '')
             + f"{ctx['material'][area]}\n\n"
             + f"The transcript of the render, with times, from a small speech model that mishears names (a misheard word "
             f"is at most a minor 'confirm by ear'):\n{ctx['words']}\n\n"
@@ -204,6 +213,7 @@ def merger_prompt(ctx, answers):
             "given unless the fix plainly needs only the edit (then ai); (5) rank them, the most damaging first. "
             "Give the verdict from what is left: block for any critical, revise for any major, else ok-with-notes or ok.\n\n"
             f"The brief:\n{ctx['brief_text'][:4000]}\n\n"
+            + review_questions(ctx)
             + ("Measured by code already (in the review): "
                + '; '.join(f"{c.get('what')}"[:140] for c in code[:80]) + '\n\n' if code else '')
             + f"The panel's findings:\n{json.dumps(listed, indent=0)}\n\n"

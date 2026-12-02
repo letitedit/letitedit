@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 
 from letitedit.pictures.caption_layout_frame import CACHE, FFMPEG, MELT
+from letitedit.core import host  # noqa: E402
 
 SETTING = 'caption_fit_reuse'
 ENV = 'LETITEDIT_CAPTION_FIT_REUSE'
@@ -243,7 +244,7 @@ def _write_text(path, text):
 def _text_engine(memo):
     out = [[str(MELT), _stamp(str(MELT), memo)]]
     for name in ('libmltqt6.dll', 'libmltplus.dll'):
-        p = Path(MELT).parent / 'lib' / 'mlt' / name
+        p = host.engine_module(Path(MELT).parent, name)
         out.append([name, _stamp(str(p), memo)])
     return out
 

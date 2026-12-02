@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 import numpy as np
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)
 SCHEMA_VERSION = 1
 CODE_VERSION = 9               # bump when a measure changes (part of the per-cut cache key)
@@ -23,10 +24,10 @@ VIEW = 'cuts'
 SUMMARY = ('cut inspector: the frames around each cut at the full rate with motion and attention drawn; per cut the '
            'action phase, motion across the cut, eye-trace jump, screen direction, jump cut / shot-size change, '
            'sound across the join (joins), and a smooth / noticeable / jarring summary with the numbers behind it')
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', _SAI_ROOT + '\\cache')) / 'timing-cuts'
-APP = Path(os.environ.get('LETITEDIT_APP', _SAI_ROOT + '\\app'))
-MELT, FFMPEG = APP / 'melt.exe', APP / 'ffmpeg.exe'
-YUNET = Path(os.environ.get('LETITEDIT_VFX', _SAI_ROOT + '\\vfx')) / 'models' / 'yunet_2023mar.onnx'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'timing-cuts'
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+MELT, FFMPEG = host.app_program('melt', APP), host.app_program('ffmpeg', APP)
+YUNET = Path(os.environ.get('LETITEDIT_VFX', os.path.join(_SAI_ROOT, 'vfx'))) / 'models' / 'yunet_2023mar.onnx'
 SFACE = YUNET.with_name('face_recognition_sface_2021dec.onnx')
 THRESHOLDS_FILE = _paths.BRIDGE.joinpath('timing_thresholds.json')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

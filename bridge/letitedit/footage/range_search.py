@@ -34,6 +34,7 @@ letitedit_timeline_apply.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import hashlib
@@ -52,7 +53,7 @@ import numpy as np
 SCHEMA_VERSION = 1
 ALGO_VERSION = 1
 TOOL = 'letitedit_find_ranges'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 OUT = CACHE / 'range-search'
 DENSE = OUT / 'dense'
 STORE = OUT / 'ranges'
@@ -566,7 +567,7 @@ def _words_in(file, a, b):
 def _font(size, bold=False):
     from PIL import ImageFont
     try:
-        return ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf' if bold else r'C:\Windows\Fonts\arial.ttf', size)
+        return ImageFont.truetype(str(host.system_font('arialbd.ttf' if bold else 'arial.ttf')), size)
     except OSError:
         return ImageFont.load_default()
 
@@ -924,6 +925,8 @@ def find(query=None, files=None, example=None, around=None, range_ids=None, rang
             if old.get('result_id') == result_id and all(Path(a['path']).exists()
                                                          for a in old.get('preview_artifacts') or []):
                 old['reused'] = True
+                if not out_dir:
+                    _paths.record_stage_output(rfile)
                 return old
         except (OSError, ValueError):
             pass
@@ -998,6 +1001,7 @@ def find(query=None, files=None, example=None, around=None, range_ids=None, rang
     tmp = rfile.with_suffix('.tmp')
     tmp.write_text(json.dumps(res, default=str, indent=1), encoding='utf-8')
     os.replace(tmp, rfile)
+    _paths.record_stage_output(rfile)
     prog(1.0, 'done')
     return res
 

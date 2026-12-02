@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = _paths.BRIDGE
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'shot_log'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'shot_log'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VIDEO = {'.mov', '.mp4', '.m4v', '.mkv', '.avi', '.mts', '.webm'}
 LABELS = {'action': 'action', 'things': 'things', 'place': 'place', 'framing': 'framing', 'text': 'text',
@@ -356,8 +356,12 @@ def text_file(entries, out):
         parts.append(f"== {Path(e['file']).name}  ({_clock(e['duration'])}, {len(e['shots'])} entries)")
         parts += lines(e, detail=True)
         parts.append('')
-    out.write_text('\n'.join(parts), encoding='utf-8')
-    return str(out)
+    text = '\n'.join(parts)
+    # The ordinary display name can be reused for different footage. Keep a stage's returned log stable.
+    if os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'):
+        out = out.with_name(hashlib.sha256(text.encode('utf-8')).hexdigest() + '.txt')
+    out.write_text(text, encoding='utf-8')
+    return _paths.record_stage_output(str(out))
 
 
 if __name__ == '__main__':

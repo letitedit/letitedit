@@ -40,6 +40,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT)
 ASSETS = ROOT / 'assets'
 MANIFESTS = ASSETS / 'manifest'
@@ -172,7 +173,7 @@ def _no_window():
 
 
 def melt_exe():
-    exe = APP / ('melt.exe' if os.name == 'nt' else 'melt')
+    exe = host.app_program('melt', APP)
     if not exe.exists():
         raise RuntimeError(f'the export engine is missing ({exe})')
     return str(exe)
@@ -1026,10 +1027,9 @@ def _stills_many(paths, px=256, at=0.5):
 
 def _font(px, bold=False):
     from PIL import ImageFont
-    win = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
     for name in (('segoeuib.ttf', 'arialbd.ttf') if bold else ('segoeui.ttf', 'arial.ttf')):
         try:
-            return ImageFont.truetype(str(win / name), px)
+            return ImageFont.truetype(str(host.system_font(name)), px)
         except OSError:
             continue
     return ImageFont.load_default()

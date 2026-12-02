@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 
 import letitedit.core.paths as paths
+import letitedit.studio.contract_schemas as contract
+from letitedit.core import host  # noqa: E402
 
 GENERIC_ALL = 0x10000000
 STARTF_USESHOWWINDOW = 1
@@ -56,6 +58,8 @@ def editor_exe():
     if os.environ.get(EXE_ENV):
         return Path(os.environ[EXE_ENV])
     app = install_root() / 'app'
+    if not host.WINDOWS:
+        return app / 'letitedit'                          # one editor per app folder on Linux
     return app / (app / 'ai-assist-executable.txt').read_text(encoding='utf-8').strip()
 
 
@@ -167,6 +171,7 @@ class StudioWindow:
         self.projects = self.job_dir / 'work'            # read the install's own agent instructions)
         self.lane = lane
         self.ai = job.get('ai') or {}
+        self.reader_version = job.get('contract_version')
         self.extra_env = dict(env or {})
         self.pid = None
         self.desktop = None
@@ -198,6 +203,11 @@ class StudioWindow:
                     own['codex_model'] = self.ai['model']
                 if self.ai.get('effort'):
                     own['codex_reasoning'] = self.ai['effort']
+            elif engine == 'antigravity':
+                if self.ai.get('model'):
+                    own['antigravity_model'] = self.ai['model']
+                if self.ai.get('effort'):
+                    own['antigravity_thinking'] = self.ai['effort']
         own['view_mode'] = own.get('view_mode') or 'bubbles'
         self.chat_settings.parent.mkdir(parents=True, exist_ok=True)
         self.chat_settings.write_text(json.dumps(own, indent=2), encoding='utf-8')
@@ -224,6 +234,7 @@ class StudioWindow:
                  '--disable-backgrounding-occluded-windows --disable-renderer-backgrounding '
                  '--disable-background-timer-throttling')
         e.update(self.extra_env)
+        e['LETITEDIT_STUDIO_LEGACY_CRITIC'] = '0' if 'antigravity' in contract.ai_engines(self.reader_version) else '1'
         return e
 
     # ------------------------------------------------------------------ the window
@@ -248,8 +259,10 @@ class StudioWindow:
                 raise OSError(f'CreateDesktop failed: {_k32.GetLastError()}')
             self._desktop_handle = handle
             self.pid = _spawn_on_desktop(self.desktop, args, self.env(), self.work_dir)
-        else:                                            # pragma: no cover - letitedit's windows are Windows only
-            self.pid = subprocess.Popen([str(a) for a in args], env=self.env(), cwd=self.work_dir).pid
+        else:                                            # a hidden desktop of the job's own is Windows' alone
+            import letitedit.studio.state as state
+            raise state.StudioError('internal', host.windows_only("Studio's editor window on a private desktop"),
+                                    detail=str(exe))
         self._record()
         end = time.time() + timeout
         while time.time() < end:

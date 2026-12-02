@@ -9,6 +9,7 @@ sits on an overlay track. Code: `bridge\motion.py` (engine, pages, render, timel
 |---|---|---|
 | `runtime\looks\<name>.js`, `.md` | Drawing hands: a medium's marks and paper for a canvas scene, loaded and hashed only when a script says `M.look.<name>`; the guide is `letitedit_motion(action='hands', block=<name>)`. Built from `runtime\looks-src` with `node runtime\looks-src\build.mjs` (our esbuild, at build time only). Based on anidoodle, Apache-2.0. | yes |
 | `runtime\motion.js` | Our animation runtime (`M`): easing, `M.prog`, `M.set`, text split/fit, seek hookup. Every frame is a function of t. | yes |
+| `runtime\craft.js` | The motion-craft kit (`M.craft`): a 3D layer rig and camera, atmospheres, glass and glow cards with a light sweep, kinetic type, scene transitions with motion blur, impacts and a cursor. In a page, and its hash, only when its script names `M.craft`. | yes |
 | `blocks\*.js` | Our 14 blocks. Each starts with a `/*@block {json} @*/` header (title, about, duration, params, docs) that the tool reads. | yes |
 | `engine\` | `npm install hyperframes@0.8.214` (package.json + package-lock.json versioned, node_modules not) | lock only |
 | `chrome\` | chrome-headless-shell 152.0.7977.30 (the version HyperFrames 0.8.214 pins), via @puppeteer/browsers. Optional: this PC only, never shipped | no |

@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 from letitedit.looks import catalog as _catalog  # noqa: E402  (where Styles, Looks and Themes come from)
 _ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 LOOKS_ROOT = Path(os.environ.get('LETITEDIT_LOOKS') or (_ROOT / 'looks'))
@@ -254,7 +255,7 @@ def sample_sheet(look_id: str, frames: int = 8):
     out = root / 'cache' / 'looks' / f'{look_id}-{key}.jpg'
     if out.is_file():
         return str(out)
-    ffmpeg, ffprobe = root / 'app' / 'ffmpeg.exe', root / 'app' / 'ffprobe.exe'
+    ffmpeg, ffprobe = host.app_program('ffmpeg', root / 'app'), host.app_program('ffprobe', root / 'app')
     try:
         from PIL import Image
         dur = float(subprocess.run([str(ffprobe), '-v', 'error', '-show_entries', 'format=duration', '-of',

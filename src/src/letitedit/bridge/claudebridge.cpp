@@ -205,6 +205,11 @@ bool ClaudeBridge::start()
         return false;
     }
     m_pipeName = m_instanceId == "main" ? QString::fromLatin1(kServerName) : QStringLiteral("letitedit-") + m_instanceId;
+#ifndef Q_OS_WIN
+    // Linux and macOS: the bridge is a socket file in the temporary folder, left behind when an editor crashes (a Windows
+    // pipe goes with its process). This instance's lock is held, so no live editor owns that file.
+    QLocalServer::removeServer(m_pipeName);
+#endif
     if (!m_server->listen(m_pipeName)) {
         LOG_WARNING() << "Claude bridge failed to listen:" << m_server->errorString();
         return false;
@@ -212,14 +217,19 @@ bool ClaudeBridge::start()
     LOG_INFO() << "Claude bridge listening on" << m_server->fullServerName();
     QSaveFile registry(folder + QStringLiteral("/editor.json"));
     if (registry.open(QIODevice::WriteOnly)) {
-        registry.write(QJsonDocument(QJsonObject{{"instance_id", m_instanceId},
+        QJsonObject entry{{"instance_id", m_instanceId},
             {"pid", QCoreApplication::applicationPid()}, {"pipe", m_pipeName},
             {"appdata", Settings.appDataLocation()},
             {"my_looks", qEnvironmentVariable("LETITEDIT_MY_LOOKS",
                 m_instanceId == "main"
                     ? QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
                           .filePath(QStringLiteral("letitedit/My Looks"))
-                    : QDir(Settings.appDataLocation()).filePath(QStringLiteral("My Looks")))}}).toJson());
+                    : QDir(Settings.appDataLocation()).filePath(QStringLiteral("My Looks")))}};
+#ifndef Q_OS_WIN
+        // Linux and macOS: the socket file's full path, which a client connects to (release/linux/LAYOUT.md)
+        entry.insert(QStringLiteral("socket"), m_server->fullServerName());
+#endif
+        registry.write(QJsonDocument(entry).toJson());
         registry.commit();
     }
     // Preserve Shotcut's own changing title while keeping the editor identity visible.

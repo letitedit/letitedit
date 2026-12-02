@@ -12,6 +12,8 @@ MLT commit `63218a28d21f1e64b5b9e6671b4ff9146023282c` (the source of the app's 7
 | `libmltplus.dll` (captions and more) | `mlt-subtitle-feed-range` | a caption whose cue runs to the video's last frame or past it, or began before an exported range's start, is drawn (stock 7.41 drew nothing for that cue's whole length) |
 | `libmlt-7.dll` (the engine itself, in `app\`) | `mlt-chain-normalizer-ref` | a closed clip's 10 normalizer links are freed with it (stock 7.41 kept them: about 377 Windows handles and their scalers and resamplers per clip, for the rest of the process) |
 | | `mlt-cache-held-item` | a clip's decoder is freed when a frame kept on screen outlives that decoder's push out of the decoder cache (stock 7.41 kept the whole decoder, about 17 threads and its hardware device, every time; in the editor, every close after the bridge's snapshot) |
+| | `mlt-cache-item-close` | a frame releasing a decoder that `mlt-cache-held-item` moved to the garbage list no longer reads the freed cache item afterwards (a crash on Linux; not yet in the Windows `libmlt-7.dll`) |
+| `libmltsdl2.so` (the player's sound, Linux only) | `mlt-sdl2-audio-reopen` | a sound device that took nothing for a second is closed before another is opened (stock 7.41 left it open: two devices drained one buffer and sound ran 0.7 s ahead of the picture until the app was closed) |
 
 Each patch folder has a README (the problem, the cause, the fix, the measurements). `release\source\mlt-patches\`
 holds the same five patches (0001-0005) for the GPL/LGPL source bundle. `libmlt-7.dll` is built alone, with both of

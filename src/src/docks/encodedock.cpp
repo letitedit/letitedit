@@ -1731,7 +1731,7 @@ MeltJob *EncodeDock::createMeltJob(Mlt::Producer *service,
                 connect(sizes, &QPushButton::clicked, box, [output]() { OtherSizes::show(&MAIN, output); });
                 connect(show, &QPushButton::clicked, box, [output]() { Util::showInFolder(output); });
                 connect(play, &QPushButton::clicked, box, [output]() {
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(output));
+                    Util::openUrl(QUrl::fromLocalFile(output));
                 });
             } else {
                 box->setInformativeText(tr("Open the Jobs panel and choose View log to see why. "

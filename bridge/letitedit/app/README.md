@@ -19,11 +19,11 @@ The editor's side: its client and windows, New video's helpers, the chat panel's
 - `new_video_media`: Stream a folder's media facts to New video without blocking the editor window.
 - `progress_feed`: Small, local progress feed for AI editing jobs.
 - `voice_chat`: Push-to-talk for the editor's chat panel: local speech-to-text of a short recording and a local spoken reply.
-- `bookkeeping`: New video's bookkeeping in code: the stage and phase done marks, each main-track clip's `why:` marker and the hand-over between phases are written by code from the files on disk by default.  (no old name: imported as `letitedit.app.bookkeeping`)
+- `bookkeeping`: New video's bookkeeping in code: the stage and phase done marks, each main-track clip's `why:` marker and the hand-over between phases are written by code from the files on disk, not by the AI.  (no old name: imported as `letitedit.app.bookkeeping`)
 - `claude_session`: Claude Code as an editing session that nobody watches: the session runner's transport.  (no old name: imported as `letitedit.app.claude_session`)
 - `new_video_request`: One typed New video request: what the person chose in New video, resolved, as data.  (no old name: imported as `letitedit.app.new_video_request`)
 - `new_video_stages`: New video with a fresh conversation for the review: when the finish is done and handed over while the conversation is big, the app starts the review rounds in a fresh conversation that carries the work on disk instead of the whole...
-- `phases`: New video in three AI phases after a code-only prepare by default.  (no old name: imported as `letitedit.app.phases`)
+- `phases`: New video in three AI phases after a code-only prepare.  (no old name: imported as `letitedit.app.phases`)
 - `run_cost`: What a New video run took from the AI: tokens and steps per stage, read from the AI's own session logs.
 - `skill_scope`: Which `##` sections of each letitedit skill a New video sub-step's copy carries: the data of stage_start's `substep_scoped_skills` switch (on by default; letitedit.app.stage_start reads it, on sub-step starts only).  (no old name: imported as `letitedit.app.skill_scope`)
 - `skill_sections`: The letitedit skills by section: an index of each skill (its sections, each with its job and size) and any sections read in one call, from the skills' own SKILL.md files, unchanged (tests/t194/sections-plan.md).

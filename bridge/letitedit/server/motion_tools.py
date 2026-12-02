@@ -84,6 +84,46 @@ Your own design (block 'custom'): html (put inside the stage), css, script. The 
     M.draw.person(g, {x, y (ground), h, t, view front|side, dir, walk {phase}, arms [[x, y], [x, y]] hand targets, hands,
       look, speak, mouth, smile, brow, lean, hop, head, hair, seed, skin, shirt, pants, shoe}) -> {head, hand, shoulder, feet};
       a walker's feet stay planted when the body moves 1.5 leg lengths per phase 0..1 (leg = 38 x h / 100 px)
+  Motion-craft parts for a DOM page, loaded when the script mentions M.craft (C = M.craft; sizes and depths in frame px, so multiply by c.u to draw the same at
+  any size; times in s;
+  each part is built once and drawn from t like everything else):
+    C.rig(parent, {perspective 1600}) -> {world, fx, layer(o), cam({x, y, z, rx, ry, rz, s, rgb, blur})}: real CSS 3D; a
+      layer's z is its depth (+ toward the viewer), the camera moves the world. C.layer(parent, {w, h, style, at}) an
+      element centred on its parent; C.place(el, {x, y, z, rx, ry, rz, s, sx, sy, o, blur, mbx, mby, rgb, bright, persp})
+    C.camKeys(keys [{t, x, y, z, rx, ry, rz, s, ease}], t), C.drift(t, {amp, speed, seed}) a living float, C.add(...) sums
+      camera values; C.dof(z, focus, strength) a blur for depth of field
+    Behind: C.scene(parent, {atmosphere}) a full-frame scene with an atmosphere unless atmosphere: false; C.atmosphere(parent,
+      {base: [top, bottom], glow, beams, grid, ghost: 'TEXT', texture, particles, vignette, grain}) -> render(t) (glow,
+      texture, vignette and grain on unless false; on a light ground the glow tints); or each alone: C.glow, C.grid,
+      C.ghost(parent, str), C.texture({kind dots|lines|grid}), C.particles({bokeh}), C.beams, C.grain, C.vignette
+    The hero: C.card(parent, {w, h, style glass|solid|neon, color, accent, radius, shadow}) -> {el, body, sheen(t, at, dur)}
+      (soft layered shadows, edge light, a band of light that sweeps across)
+    Type: C.text(parent, str, {font, size, color, split words|chars, mask true, maxW, lh, glow, stroke, upper}) ->
+      {el, parts, words}; C.play(T, t, {at, kind, each, dur, from, overshoot}, {at, kind, each, dur}) entrances rise, drop,
+      pop, slam, blur, track, flip, type, fade and exits rise, drop, blur, scale, shrink, fade; C.highlight(el, {color})
+      -> render(t, at, dur) a marker swipe behind; C.count(el, t, at, dur, from, to, {decimals, prefix, suffix})
+    Between scenes: C.scenes([{el, at, in, dur, dir, origin, center, depth, ease}],
+      {backdrop, shutter}) -> {render(t), active(t), local(i, t)}; in: cut, fade, zoom (through a point, origin [x, y]
+      0..1), whip (dir), push, flip, swing, iris (center), wipe, split, drop; motion blur comes from each scene's own
+      travel between frames (C.transitions lists them)
+    Meta transitions, made of an editor's own parts (also in C.scenes): dive {from: an element of the old scene (a
+      preview, a timeline clip, a card, a phone screen) or rect [x, y, w, h] px, radius} the camera pushes into it and it
+      grows into the new scene; pullout {from: an element of the new scene} the old scene shrinks back into it; playhead
+      {dir, color, y (the handle's height, 0..1), label (default the timecode)} a playhead sweeps across with the new
+      scene behind it; letter {through: one letter's element, e.g. a C.text part} through the glyph's own counter (the
+      hole of an O, A, e, found from the drawn glyph; a letter without one zooms into its middle); portal {from or rect,
+      click [x, y], color (the button's fill), ring} a pressed button opens on a spring into the new scene with click
+      ripples. `from` and `through` are measured on each frame where seq.render(t) is called; C.meta holds their geometry
+    Hits: C.impact(t, hits [s or {t, w}], {recoil, rgb, flash, decay}) -> {k, x, y, rz, s, rgb, flash} (a camera recoil,
+      an RGB split in px for a rig's cam, a flash level); C.flashLayer(parent, {color, blend, z 500}) -> set(level) over the scenes;
+      C.beat(t, beats, len) a 0..1 pulse; C.env(t, at, decay)
+    In front: C.cursor(parent, {color, ring, size}) -> render(t, keys [{t, x, y, click}]) with click ripples;
+      C.badge(parent, str, {color}); C.burstRing(parent, {x, y, size, color}) -> render(t, at, dur)
+    The frame: C.safe({top, right, bottom, left}) -> the part no phone app covers, in px and relative to the centre (default
+      top 12%, right 14%, bottom 20%); C.safeGuide(parent) shades the covered areas, for drafts.
+    Also C.color(ref), C.alpha(colour, a), C.light(colour), C.palette (letitedit's ink, cream, rust, teal), C.filter({...}).
+    Render time: a 13 s 1080x1920 30 fps page with 4 scenes of 3D rigs, atmospheres and grain took about 45 s on an
+      8-core desktop processor (60 s with the processor busy); slower processors take longer.
   A scene is plain code: it can be written from scratch in any look, with nothing below. Optional drawing kits (a medium's marks and
   paper) load when the script names one as M.look.<name>; action 'hands' lists them when asked.
   Fonts: a param named font or ending in font ("title_font") holds a bundled family name or {family, weight}; the page then

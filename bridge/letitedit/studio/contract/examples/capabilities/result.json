@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.6",
+  "contract_version": "1.7",
   "job_id": "ch-demo-caps-0001",
   "kind": "capabilities",
   "state": "done",
@@ -7,7 +7,7 @@
   "finished": "2026-11-20T01:40:00-08:00",
   "attempts": 1,
   "versions": {
-    "contract": "1.6",
+    "contract": "1.7",
     "letitedit": "20261118.3",
     "tools": "7b0da5c5"
   },
@@ -18,7 +18,7 @@
   },
   "outputs": [],
   "output": {
-    "contract_version": "1.6",
+    "contract_version": "1.7",
     "contract_versions_accepted": [
       "1"
     ],

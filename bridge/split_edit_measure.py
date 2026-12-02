@@ -22,9 +22,10 @@ from pathlib import Path
 import numpy as np
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _ROOT = os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)
-MELT = os.path.join(_ROOT, 'app', 'melt.exe')
-FFMPEG = os.path.join(_ROOT, 'app', 'ffmpeg.exe')
+MELT = str(host.app_program('melt', os.path.join(_ROOT, 'app')))
+FFMPEG = str(host.app_program('ffmpeg', os.path.join(_ROOT, 'app')))
 SR = 48000
 NO_WINDOW = 0x08000000
 _decoded = {}

@@ -7,7 +7,7 @@ default.
     RunnerError                       a refusal before any launch (`refused`) or a stop after one (`stopped`)
 
 What it does, for each AI phase of letitedit.app.phases (plan_rough, fine_finish, review_export):
-- **Before the run:** the AI is one this runner drives (Claude Code; Codex's half waits, see CODEX below), the person
+- **Before the run:** the AI is one this runner drives (Claude Code or Codex), the person
   lets letitedit run their AI with nobody watching (the chat's background_jobs), the program is on this PC, the
   project exists and no letitedit window has it open (the file is the only state), the AI's folder is outside the
   install (an AI started in it obeys our own AGENTS.md), and no other runner owns the project (a lease). Then P2's
@@ -56,9 +56,8 @@ What it does, for each AI phase of letitedit.app.phases (plan_rough, fine_finish
 The AI and its tool server run on a private Windows desktop of the run's own (spawn_on_desktop), so nothing they start
 can take the person's keyboard focus or show on their screen; no console window opens.
 
-CODEX: the runner's transports are TRANSPORTS. Codex's half (its app-server, `thread/start` / `turn/start`, as the
-editor's aicodexserver.h speaks it, and its per-run `-c` options for the built-in tools) is not written yet: it waits
-for the owner's Codex credits. supported('codex') says so, and a caller (the Studio's short) keeps the window path.
+CODEX: codex_session drives exec's JSON stream, then exec resume for later turns, using per-run configuration.
+Its receipt maps the runner UUID to Codex's thread UUID; its native rollout confirms delivery and supports recovery.
 
 **Self-checks** (T345 C3, server/self_checks.py's switch `self_checks`, on by default), two parts of the runner's own:
 - **The review's code checks before its phase:** with P3's review order on (review_order.enabled), before the review
@@ -71,7 +70,7 @@ for the owner's Codex credits. supported('codex') says so, and a caller (the Stu
   own). Claude Code 2.1.329 defers MCP tools behind its ToolSearch tool by default; that value turns the deferral off,
   so the profile's tools come with the session's opening (its tool-search mode function returns "standard" for a
   false value: `Cie()` in the program, beside "Invalid ENABLE_TOOL_SEARCH value ... expected auto:N"). Codex: UP_FRONT
-  holds no setting for it (no deferral setting is known for Codex; its half of the runner waits, see CODEX).
+  holds no setting for it (no deferral setting is known for Codex).
 The open project at the end needs nothing here: a run with no window opens nothing (core_tools.show says so) and the
 editor's Home page opens the finished project (studio/first_cut.py, step 5).
 
@@ -104,19 +103,21 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
 from pathlib import Path
 
 import letitedit.core.paths as paths
+from letitedit.core import host  # noqa: E402
 
 SETTING = 'session_runner'
 ENV = 'LETITEDIT_SESSION_RUNNER'
 STATE_FILE = 'session-runner.json'
 LEASE_FILE = 'session-runner.lease'
 FORMAT = 'letitedit-session-runner/1'
-TRANSPORTS = ('claude',)          # Codex: see CODEX in the module text
+TRANSPORTS = ('claude', 'codex', 'antigravity')
 CARRY_ONS = 2                     # the editor's ordinary carry-ons per stage conversation (ainewvideocarry.h)
 PHASE_LIMIT_S = 4 * 3600          # a ceiling for one turn, not a done signal: past it the run stops
 SWITCHES = 1                      # model switches a phase may make (T319 rule 3: at most once a phase)
@@ -146,6 +147,8 @@ class RunnerError(RuntimeError):
 def signin_line(engine, said):
     """The plain line a sign-in failure stops the run with: the AI's own words, and what the person does."""
     name = {'claude': 'Claude', 'codex': 'Codex'}.get(engine, engine or 'the AI')
+    if engine == 'antigravity':
+        return 'Antigravity needs you to sign in again through Connect Your AI, then run this again.'
     words = ' '.join(str(said or '').split())[:200]
     return (f'{name} is not signed in on this PC' + (f' (it said: "{words}")' if words else '') +
             f'. Sign in to {name} again, then run this again.')
@@ -226,11 +229,12 @@ def up_front_env(engine, profiles=None):
 
 def supported(engine):
     """None when the runner drives this AI, else the plain reason it doesn't (a caller keeps its window path)."""
+    if engine == 'antigravity':
+        from letitedit.app import antigravity_session
+        if not antigravity_session.activation_allowed():
+            return f'{antigravity_session.INACTIVE_REASON}; this run uses the window.'
     if engine in TRANSPORTS:
         return None
-    if engine == 'codex':
-        return ("The session runner drives Claude Code only for now; Codex's half (its app-server sessions) is still "
-                'to come, so New video uses its window here.')
     return f'The session runner does not drive {engine or "this AI"}; this run uses the window.'
 
 
@@ -266,12 +270,8 @@ def _stamp(pid):
     """A process's creation time while it runs (a reused process id is never mistaken for it), else None."""
     if not pid:
         return None
-    if os.name != 'nt':
-        try:
-            os.kill(int(pid), 0)
-            return 'alive'
-        except OSError:
-            return None
+    if os.name != 'nt' and host.exited(pid):
+        return None
     from letitedit.app import letitedit_instances
     try:
         return letitedit_instances.process_stamp(int(pid))
@@ -358,7 +358,8 @@ class Desktop:
     def spawn(self, args, env, cwd):
         if os.name != 'nt':                               # pragma: no cover - the runner's desktop is Windows only
             return subprocess.Popen([str(a) for a in args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, env=env, cwd=str(cwd))
+                                    stderr=subprocess.STDOUT if env.get('LETITEDIT_SESSION_STDERR') else
+                                    subprocess.DEVNULL, env=env, cwd=str(cwd))
         from letitedit.studio.window import _PROCESS_INFORMATION, _STARTUPINFOW
         import letitedit.core.render_lock as render_lock
         self.open()
@@ -373,6 +374,8 @@ class Desktop:
         si.lpDesktop = 'WinSta0' + chr(92) + self.name
         si.dwFlags = self.STARTF_USESHOWWINDOW | self.STARTF_USESTDHANDLES
         si.hStdInput, si.hStdOutput, si.hStdError = handles
+        if env.get('LETITEDIT_SESSION_STDERR'):
+            si.hStdError = handles[1]      # Codex startup errors live on stderr, before any JSON events
         pi = _PROCESS_INFORMATION()
         block = ctypes.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in env.items()) + '\0\0')
         line = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(a) for a in args]))
@@ -417,7 +420,7 @@ class Runner:
 
     project      the video's project (.mlt), made before (the Studio's prepared project): the file is the only state
     request      the original New video request text (new_video_request.render of the typed request)
-    engine       'claude' (supported() says what else)
+    engine       'claude' or 'codex' (supported() says what else)
     choice       {'model', 'effort'} pinned for the run, or None: the chat's saved choice, else Claude Code's own
     work_dir     where the AI starts (outside the install); its MCP config and settings go there too
     stop_after   'rough' for a preview, else None
@@ -430,7 +433,8 @@ class Runner:
     """
 
     def __init__(self, project, request, *, engine='claude', choice=None, work_dir, stop_after=None, start_phase=None,
-                 check=None, note=None, spawn=None, run_id=None, settings=None, exe=None, homes=None, env=None):
+                 check=None, note=None, spawn=None, run_id=None, settings=None, exe=None, homes=None, env=None,
+                 source_files=()):
         from letitedit.app import phases
         self.phases = phases
         self.sub = _substeps()                 # T354: the sub-step table when its switch is on, else None
@@ -439,6 +443,7 @@ class Runner:
         self.project = Path(project).resolve()
         self.work = self.project.with_suffix('.letitedit')
         self.request = request
+        self.source_files = tuple(source_files)
         self.engine = engine
         self.choice = choice
         self.work_dir = Path(work_dir).resolve()
@@ -456,6 +461,7 @@ class Runner:
         self.run_id = run_id
         self.settings = settings
         self.exe = exe
+        self.cli = None
         self.homes = homes
         self.env = dict(env or {})
         self.state_path = self.work / STATE_FILE
@@ -518,7 +524,9 @@ class Runner:
             raise RunnerError('refused', 'state_unreadable', f'The run\'s record {self.state_path} cannot be read, '
                               'so letitedit will not guess what an earlier attempt did. Nothing was started.',
                               error=str(e)) from e
-        if not isinstance(data, dict) or data.get('format') != FORMAT or not isinstance(data.get('phases'), dict):
+        sessions = data.get('sessions', []) if isinstance(data, dict) else None
+        if (not isinstance(data, dict) or data.get('format') != FORMAT or not isinstance(data.get('phases'), dict)
+                or not isinstance(sessions, list) or not all(isinstance(row, dict) for row in sessions)):
             raise RunnerError('refused', 'state_unreadable', f'The run\'s record {self.state_path} is not one this '
                               'runner wrote. Nothing was started.')
         return data
@@ -541,6 +549,8 @@ class Runner:
             state.setdefault('requests', []).append({'sha256': state.get('request_sha256'), 'until': _now()})
             state['request_sha256'] = digest
         self.run_id = state['run_id']
+        if self.engine == 'antigravity':
+            state['transport_folder'] = str(self.work_dir)
         return state
 
     # ---------------------------------------------------------------- the lease (one runner per project)
@@ -591,13 +601,33 @@ class Runner:
         if why:
             raise RunnerError('refused', 'ai_not_supported', why)
         settings = self._chat_settings()
-        if not ai_clis.background_allowed(settings):
+        background = (settings.get('background_jobs') is not False if self.engine == 'antigravity'
+                      else ai_clis.background_allowed(settings))
+        if not background:
             raise RunnerError('refused', 'background_off', 'The person has turned off running their AI with nobody '
                               'watching (Connect Your AI), so this run uses the window.')
-        self.exe = self.exe or ai_clis.find(self.engine, settings)
+        if self.engine == 'antigravity':
+            transport = self._transport()
+            try:
+                transport.require_notice(settings)
+                self.exe = self.exe or transport.ensure_cli(settings)
+                transport.verify_binary(self.exe)
+                self.cli = {'version': transport.VERSION, 'sha256': transport.SHA256}
+            except (ValueError, OSError, transport.UnsupportedCLI) as error:
+                raise RunnerError('refused', 'antigravity_setup', str(error)) from error
+        else:
+            self.exe = self.exe or ai_clis.find(self.engine, settings)
         if not self.exe:
             raise RunnerError('refused', 'ai_missing', f'{ai_clis.NAMES.get(self.engine, self.engine)} is not on '
                               'this PC.')
+        if self.engine == 'codex' and ai_clis.signed_in('codex', self.exe) is False:
+            raise RunnerError('refused', 'signin', signin_line('codex', 'Not logged in'))
+        if self.engine == 'codex' and self.cli is None:
+            transport = self._transport()
+            try:
+                self.cli = transport.cli_info(self.exe, env={**os.environ, **self.env})
+            except transport.UnsupportedCLI as error:
+                raise RunnerError('refused', 'ai_not_supported', str(error)) from error
         if not self.project.is_file():
             raise RunnerError('refused', 'no_project', f'The project {self.project} does not exist yet; it is made '
                               'before the run (the Studio prepares it).')
@@ -635,6 +665,8 @@ class Runner:
         """P2's probe, before each run: the built-in tools this PC's Claude Code offers (no model answers it, so it
         uses no allowance), and the arguments that turn the unused ones off (none while that switch is off)."""
         from letitedit.app import ai_clis
+        if self.engine in ('codex', 'antigravity'):
+            return []       # exec's built-ins are set per run; never probe or require Claude on a Codex-only PC
         try:
             self.offered = ai_clis.probe_editing_tools(self.exe)
         except Exception:  # noqa: BLE001 - a probe that fails leaves the safe default (PowerShell kept)
@@ -680,6 +712,13 @@ class Runner:
             return sorted(str(p) for p in new_video_carry.pending_exports(self.project.parent))
         except Exception:  # noqa: BLE001 - unknown job state blocks a transition, never passes it
             return ['(the exports could not be read)']
+
+    def _check_export_failures(self, state, phase):
+        from letitedit.app import new_video_carry
+        failures = new_video_carry.export_failures(self.project.parent)
+        if failures:
+            self._stop(state, 'export_failed', new_video_carry.export_failure_reason(failures),
+                       phase=phase, exports=failures)
 
     def _next_phase(self, state):
         for phase in self._order():
@@ -764,6 +803,7 @@ class Runner:
             # never from the code checks that opened round 1
             handover, evidence = Path(made['md']), []
         return stage_start.build(self.request, phase, self.project, ai=self.engine,
+                                 max_bytes=getattr(self._transport(), 'START_BUNDLE_BYTES', stage_start.MAX_BYTES),
                                  handover=handover, stop_after=stop,
                                  end_turn_after=end_turn_after, tools=self._tools(phase), by_step=by_step,
                                  step_from=step_from, sent=sent, **({'evidence': evidence} if evidence else {}))
@@ -783,7 +823,7 @@ class Runner:
             self.note('Checking the video before the review.')
             began = time.monotonic()
             summary = review_bundle.reply(review_bundle.bundle(project=str(self.project), render='preview',
-                                                               critic=None))
+                                                               critic=None, stage_grants=self._review_grants()))
         except Exception as e:  # noqa: BLE001 - the phase starts as before; the AI runs the checks itself
             entry['code_checks'] = {'ran': False, 'why': f'{type(e).__name__}: {e}'[:600]}
             self._save(state)
@@ -811,7 +851,7 @@ class Runner:
             from letitedit.server import tool_profiles
             if not tool_profiles.enabled():
                 return None
-            return tool_profiles.tools_for(self._spec(phase)['tools'], tool_profiles.extras_for(self.request))
+            return tool_profiles.tools_for(self._spec(phase)['tools'], self._tool_extras())
         except Exception:  # noqa: BLE001 - an unreadable profile means the full index, never a refused start
             return None
 
@@ -867,6 +907,10 @@ class Runner:
         whether the program took it."""
         seen = len(session.replayed)
         digest = session.send(text)
+        if self.engine == 'codex':
+            # exec resume starts a new process per turn. Keep its identity for cancellation/retry clean-up.
+            state['processes'] = [{'pid': session.pid, 'stamp': _stamp(session.pid)}]
+            self._save(state)
         if digest is None:
             return False
         if later:
@@ -904,9 +948,10 @@ class Runner:
 
     def _model(self, phase, role=None):
         """(model, effort) for a turn of a phase in a role. Nothing pinned, saved or routed (the switch off): no model,
-        so Claude Code's own setting, with a pinned or saved effort, as before Auto."""
+        so Claude Code's own setting, with a pinned or saved effort, as before Auto. Codex always gets the product
+        default explicitly instead of inheriting a different model from its own config."""
         picked = self._picked(phase, role)
-        if picked['source'] == 'default':
+        if picked['source'] == 'default' and self.engine == 'claude':
             from letitedit.app import ai_clis
             settings = self._chat_settings() or {}
             effort = (self.choice or {}).get('effort') or settings.get(ai_clis.EFFORT_KEYS.get(self.engine, 'effort'))
@@ -965,8 +1010,14 @@ class Runner:
             env[review_bundle.ROUND_SESSIONS_ENV] = '1'
         if tool_profiles.enabled():
             profile = self._spec(phase)['tools']
-            env.update(tool_profiles.mcp_env(profile, tool_profiles.extras_for(self.request)))
+            env.update(tool_profiles.mcp_env(profile, self._tool_extras()))
         return env
+
+    def _tool_extras(self):
+        from letitedit.server import tool_profiles
+        if self.engine in ('codex', 'antigravity'):
+            return tool_profiles.all_tools()
+        return tool_profiles.extras_for(self.request)
 
     def instance(self):
         """The letitedit instance the run's tool server works as: the caller's (the Studio job's own), else one of
@@ -979,13 +1030,76 @@ class Runner:
         return chosen if chosen and Path(chosen).is_file() else os.environ.get('LETITEDIT_PYTHON') or \
             __import__('sys').executable
 
+    def _policy_dir(self):
+        # A project/run owns these records, outside every provider's working directory.
+        identity = str(self.project) + '\n' + (self.run_id or '')
+        return self.work_dir / 'stage-policies' / hashlib.sha256(identity.encode()).hexdigest()[:24]
+
+    def _review_grants(self):
+        ledger = self._policy_dir() / 'review-outputs'
+        ledger.mkdir(parents=True, exist_ok=True)
+        return ledger
+
+    def _stage_files(self, session_id):
+        from letitedit.app import ai_clis, stage_files
+        base = self.work_dir / (self.engine + '-sessions') / session_id
+        workspaces = self.work_dir / (self.engine + '-work')
+        scratch = workspaces / session_id
+        pictures = base / 'tool-pictures'
+        controls = self._policy_dir()
+        grants = controls / session_id / 'output-grants'
+        for folder in (scratch, pictures, grants):
+            folder.mkdir(parents=True, exist_ok=True)
+        # The installed product copy avoids granting a provider's private home to read its duplicate skills.
+        skills = install_root() / 'skills'
+        manuals = [p.parent for p in skills.glob('letitedit*/SKILL.md')]
+        settings = self._chat_settings()
+        env = {**os.environ, **self.env}
+        private = [env.get(k) for k in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'GEMINI_HOME', 'T3CODE_HOME')]
+        private += [ai_clis.ai_home('antigravity', settings), ai_clis.profile('antigravity', settings)]
+        path = grants.parent / 'stage-files.json'
+        private.append(controls.parent)
+        # Older sessions kept their scratch notes here too. Only include sessions recorded for this edit.
+        previous = []
+        for row in (self._load() or {}).get('sessions', []):
+            sid = row.get('session_id') or ''
+            if sid != session_id and re.fullmatch(r'[0-9a-fA-F-]{36}', sid):
+                old = workspaces / sid
+                if old.is_dir() and old.resolve() == old:
+                    previous.append(old)
+        claude_projects = None
+        if self.engine == 'claude':
+            claude_home = Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+            private.append(claude_home)
+            claude_projects = claude_home / 'projects'
+        # Resume each provider in its original working directory. A working directory is not itself a grant.
+        cwd = {'claude': self.work_dir, 'codex': base, 'antigravity': scratch}[self.engine]
+        review_grants = self._review_grants()
+        policy = stage_files.StageFiles(cwd, artifacts=(self.work, scratch), folders=(pictures, *manuals, *previous),
+            files=(self.project, *self.source_files), private=private, results=base / 'server-calls', grants=grants,
+            writable_files=(self.project.parent / 'brief.json',), review_grants=review_grants,
+            claude_projects=claude_projects, claude_session=session_id, scratch=scratch)
+        policy.save(path)
+        return policy, {stage_files.ENV: str(path), 'LETITEDIT_STAGE_PICTURES': str(pictures),
+                        'LETITEDIT_STAGE_OUTPUT_GRANTS': str(grants), 'LETITEDIT_STAGE_REVIEW_GRANTS': str(review_grants)}
+
     def _launch(self, phase, session_id, resume, tool_args, role=None):
+        if self.engine == 'antigravity':
+            return self._launch_antigravity(phase, session_id, resume, role)
         from letitedit.app import claude_session
+        transport = self._transport()
         root = install_root()
         folder = self.work_dir / phase
         folder.mkdir(parents=True, exist_ok=True)
-        config = claude_session.write_mcp_config(folder / 'mcp.json', self._python(),
-                                                 root / 'bridge' / 'letitedit_mcp.py', self._mcp_env(phase))
+        policy, file_env = self._stage_files(session_id)
+        server_env = {**self._mcp_env(phase), **file_env}
+        if self.engine == 'codex':
+            server_env = {'LETITEDIT_ROOT': str(root), 'LETITEDIT_INSTANCE': self.instance(),
+                          **self.env, **server_env}
+            server_env.pop('LETITEDIT_OWNER', None)
+            server_env['LETITEDIT_CALL_RECORDS'] = str(self.work_dir / 'codex-sessions' / session_id / 'server-calls')
+        config = transport.write_mcp_config(folder / 'mcp.json', self._python(),
+                                             root / 'bridge' / 'letitedit_mcp.py', server_env)
         model, effort = self._model(phase, role)
         up_front = up_front_env(self.engine)
         settings = None
@@ -993,9 +1107,14 @@ class Runner:
             settings = json.loads(claude_session.settings_text())
             settings['env'] = {**(settings.get('env') or {}), **up_front}
             settings = json.dumps(settings, separators=(',', ':'))
-        args = claude_session.command(self.exe, session_id, resume=resume, mcp_config=config, tool_args=tool_args,
+        codex = {}
+        if self.engine == 'codex':
+            codex = {'cwd': self.work_dir / 'codex-sessions' / session_id,
+                     'policy': policy, 'cli': self.cli}
+        provider = transport.provider_id(self._session_log(session_id)) if resume and codex else session_id
+        args = transport.command(self.exe, provider, resume=resume, mcp_config=config, tool_args=tool_args,
                                       model=model, effort=effort, prompt_file=root / 'chat' / 'panel-prompt.md',
-                                      settings=settings)
+                                      settings=settings, **codex)
         # as the job's window starts its AI: no marker of a session it sits inside (a CLAUDE* or T3CODE* variable,
         # the configuration folder aside), the install it runs from, the caller's own variables
         base = {k: v for k, v in os.environ.items()
@@ -1006,7 +1125,9 @@ class Runner:
         # no window as well, or its letitedit_show starts one
         own = {'LETITEDIT_ROOT': str(root), 'LETITEDIT_INSTANCE': self.instance(),
                'LETITEDIT_SESSION_RUNNER_RUN': self.run_id or '', **self.env, **up_front}
-        env = claude_session.session_env(base, extra=own)
+        if codex:
+            own['LETITEDIT_SESSION_STDERR'] = '1'
+        env = transport.session_env(base, extra=own)
         if python_on_path_on():
             env = with_python_on_path(env, self._python())
         log = folder / 'stream.jsonl'
@@ -1020,10 +1141,57 @@ class Runner:
                 self._desktop = Desktop('letitedit-runner-' + hashlib.sha1(str(self.project).encode('utf-8'))
                                         .hexdigest()[:12]).open()
             spawn = self._desktop.spawn
-        session = claude_session.ClaudeSession(args, env, self.work_dir,
-                                               roots=(self.project.parent, self.work_dir), spawn=spawn,
+        if codex:
+            session = transport.CodexSession(args, env, codex['cwd'], session_id=session_id, folder=self.work_dir,
+                                             homes=self.homes, policy=policy, spawn=spawn, on_event=record)
+            return session, model, effort
+        session = claude_session.ClaudeSession(args, env, policy.cwd, policy=policy, spawn=spawn,
                                                on_event=record)
         return session, model, effort
+
+    def _transport(self):
+        from letitedit.app import claude_session, codex_session
+        if self.engine == 'antigravity':
+            from letitedit.app import antigravity_session
+            return antigravity_session
+        return codex_session if self.engine == 'codex' else claude_session
+
+    def _launch_antigravity(self, phase, session_id, resume, role):
+        transport = self._transport()
+        root = install_root()
+        policy, file_env = self._stage_files(session_id)
+        own = {'LETITEDIT_ROOT': str(root), 'LETITEDIT_INSTANCE': self.instance(),
+               'LETITEDIT_SESSION_RUNNER_RUN': self.run_id or '', **self.env, **self._mcp_env(phase)}
+        own.pop('LETITEDIT_OWNER', None)
+        own['LETITEDIT_CALL_RECORDS'] = str(self.work_dir / 'antigravity-sessions' / session_id / 'server-calls')
+        config = transport.write_mcp_config(self.work_dir / phase / 'mcp.json', self._python(),
+                                            root / 'bridge' / 'letitedit_mcp.py', {**own, **file_env})
+        cwd = policy.cwd
+        settings = self._chat_settings()
+        args = transport.command(self.exe, session_id, cwd=cwd, settings=settings)
+        model, effort = self._model(phase, role)
+        spawn = self._spawn
+        if spawn is None:
+            if self._desktop is None:
+                self._desktop = Desktop('letitedit-runner-' + hashlib.sha1(str(self.project).encode()).hexdigest()[:12]).open()
+            spawn = self._desktop.spawn
+        try:
+            session = transport.AntigravitySession(args, transport.session_env(extra=own), cwd,
+                session_id=session_id, folder=self.work_dir, roots=policy.artifacts, policy=policy, settings=settings,
+                resume=resume, mcp_config=config, model=model, effort=effort,
+                prompt_file=root / 'chat' / 'panel-prompt.md', spawn=spawn)
+        except (ValueError, OSError, RuntimeError, TimeoutError) as error:
+            code = 'signin' if 'sign in' in str(error).lower() else 'antigravity_start'
+            raise RunnerError('failed', code, str(error)) from error
+        if session.model_note:
+            self.note(session.model_note)
+        return session, session.model, session.effort
+
+    def _session_log(self, session_id):
+        transport = self._transport()
+        if self.engine in ('codex', 'antigravity'):
+            return transport.session_log(session_id, self.homes, folder=self.work_dir, env={**os.environ, **self.env})
+        return transport.session_log(session_id, self.homes)
 
     # ---------------------------------------------------------------- clean-up before a retry
 
@@ -1073,6 +1241,8 @@ class Runner:
         row = {'phase': phase, 'session_id': session_id, 'attempt': state['attempts'], 'resumed': resume,
                'started': _now(), 'model': model, 'effort': effort, 'role': role,
                'source': self._picked(phase, role)['source']}
+        if self.engine in ('codex', 'antigravity') and self.cli:
+            row['cli'] = dict(self.cli)
         if up_front_env(self.engine):
             row['tools_up_front'] = True        # T345 C3: the session's tools came with its opening
         if self._spec(phase).get('noun') == 'sub-step':
@@ -1100,25 +1270,118 @@ class Runner:
         self._save(state)
         raise RunnerError('stopped', code, message, **detail)
 
-    def _wait_exports(self):
+    def _wait_exports(self, state, phase):
         end = _now() + EXPORT_WAIT_S
+        self._check_export_failures(state, phase)
         pending = self._pending()
         while pending and _now() < end:
             self.check()
             time.sleep(POLL_S)
+            self._check_export_failures(state, phase)
             pending = self._pending()
+        self._check_export_failures(state, phase)
         return pending
 
+    @staticmethod
+    def _job_result(call):
+        from letitedit.core import jobs
+        from letitedit.timeline import render_queue
+        args = call.get('arguments') or {}
+        tool = str(call.get('tool') or '').split('__')[-1]
+        ident = call.get('job_id') or args.get('job_id')
+        try:
+            export = tool in ('letitedit_export', 'letitedit_export_job') or (
+                tool == 'letitedit_jobs' and not (Path(args.get('root') or jobs.ROOT) / ident).exists())
+            if export:
+                result = render_queue.status(ident)  # includes effective_status, as the public status path does
+                terminal = ('done', 'failed', 'error', 'cancelled', 'interrupted')
+            else:
+                result = jobs.status(ident, root=args.get('root') if tool == 'letitedit_jobs' else None)
+                terminal = jobs.FINAL  # interrupted queue jobs can still be retried by their worker
+            return result if result.get('state') in terminal else None
+        except (KeyError, OSError, ValueError, TypeError):
+            return None  # unknown/unreadable jobs still require collection; never infer from an output file
+
+    def _check_unresolved(self, state, phase, session_id, session=None):
+        if self.engine not in ('codex', 'antigravity') or not session_id:
+            return
+        work = session.reconcile(self._job_result) if session else self._transport().reconcile(
+            self.work_dir, session_id, self._job_result)
+        entry = state['phases'].get(phase) or {}
+        if work and ('unreadable' in work or entry.get('work_recovery') == session_id or
+                     not self._session_log(session_id)):
+            self._stop(state, 'uncollected_work',
+                       'The AI tool server ended with uncollected or interrupted calls. Its result '
+                       'cannot be verified from output files alone; reconcile the recorded work before retrying.',
+                       phase=phase, unresolved=work)
+        return work
+
+    def _work_recovery_text(self, state, entry, phase, session_id, work):
+        entry['work_recovery'] = session_id  # one recovery turn per session, including across runner restarts
+        self._save(state)
+        lines = ['Your last turn left these tool calls uncollected:']
+        for bucket in ('inflight', 'pending'):
+            for ident, call in work.get(bucket, {}).items():
+                args = call.get('arguments') or {}
+                lines.append(f"- {bucket} {ident}: {call.get('tool')}; job_id={call.get('job_id') or args.get('job_id') or 'none'}; "
+                             f"arguments: {json.dumps(args, ensure_ascii=False)[:1200]}")
+        for call in work.get('collected', []):
+            result = call['result']
+            if 'server_call_id' in result:
+                full = ('Full tool result file (read it before continuing): ' + result['tool_result_file']
+                        if 'tool_result_file' in result else
+                        'Full tool result: ' + json.dumps(result['tool_result'], ensure_ascii=False))
+                lines.append(f"- Runner-read result for {call.get('tool')} ({call['id']}), not yet seen by you: "
+                             f"server call {result['server_call_id']}; project changed={result['project_changed']}. "
+                             + full)
+                continue
+            outputs = result.get('outputs') or {}
+            applied = outputs.get('applied', False if outputs.get('file') else 'not recorded')
+            lines.append(f"- Runner-read result for {call.get('tool')} ({call['id']}), not yet seen by you: "
+                         f"state={result.get('state')}; applied={applied}; "
+                         f"failed items={json.dumps(outputs.get('failed', []), ensure_ascii=False)}. "
+                         + (f"Made file {outputs['file']} still needs inserting unless already in the timeline. "
+                            if outputs.get('file') and not outputs.get('applied') else '')
+                         + 'Full job result: ' + json.dumps(result, ensure_ascii=False))
+        lines.append('Collect each result with letitedit_wait(call_id) for a pending call, or its job status tool '
+                     '(letitedit_fix with job_id, letitedit_export_job, or letitedit_jobs). For an interrupted '
+                     'call without a job id, check its effects and journal; an identical repeated edit or read '
+                     'does not collect it. Never repeat a completed edit. Reconcile every supplied result, '
+                     'including failures, partly applied batches and made files needing insertion; check what '
+                     'changed, then continue only the current '
+                     f'{self._noun(phase)} under its existing instructions and end your turn. Output files alone '
+                     'do not resolve an unanswered call. This is the single recovery turn for this session.')
+        return '\n'.join(lines)
+
+    def _save_initial_bundle(self, session_id, bundle):
+        if self.engine in ('codex', 'antigravity'):
+            saved = self.work_dir / (self.engine + '-sessions') / session_id / 'initial-bundle.json'
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(bundle), encoding='utf-8')
+
     def _run_phase(self, state, phase, tool_args):
-        from letitedit.app import ai_clis, claude_session, new_video_carry, stage_start
+        from letitedit.app import ai_clis, new_video_carry, stage_start
         entry = state['phases'].setdefault(phase, {'state': None, 'turns': 0, 'carry_ons': 0, 'sessions': []})
         self._handoff_before(state, phase)       # T354: the hand-off this sub-step starts from, checked first
+        need_full = False
+        work = {}
+        if self.engine in ('codex', 'antigravity') and entry.get('session_id'):
+            transport = self._transport()
+            if self.engine == 'antigravity' and transport.uncertain_delivery(self._session_log(entry['session_id'])):
+                self._stop(state, 'start_unconfirmed',
+                           'Antigravity was interrupted without confirming the complete prompt. Its saved session '
+                           'must be reconciled before retrying; the edit will not be repeated automatically.', phase=phase)
+            work = self._check_unresolved(state, phase, entry['session_id'])
+            need_full = not transport.delivered(self._session_log(entry['session_id']), entry.get('sha256'),
+                                                entry.get('bytes'))
+        if not work:
+            self._wait_exports(state, phase)
         done, missing, newest = self._outputs(phase)
         done, missing = self._own_turn(entry, phase, done, missing)
         # the files are the test, whatever an attempt got to; but never while a later step's attachments are due
         # (T342: the AI went on past its step without them, so it checks its work against them first)
         checking = done and self._later_due(entry)
-        if done and not checking and not self._pending():
+        if done and not checking and not need_full and not work and not self._pending():
             gaps = self._close_unit(state, entry, phase)
             if not gaps:
                 self._phase_done(state, entry, phase, newest, found=True)
@@ -1128,12 +1391,12 @@ class Runner:
         resume, recovered = False, False
         if entry.get('state') in ('launching', 'created', 'acked') and entry.get('session_id'):
             # an attempt stopped inside this phase: Claude Code's own record says whether its session began
-            if claude_session.session_log(entry['session_id'], self.homes):
+            if self._session_log(entry['session_id']):
                 resume, recovered = True, True
             else:
                 entry['state'] = 'prepared'
         role, _ = self._turn_role(phase)
-        if not resume:
+        if not resume or need_full:
             split = self._split_after(phase)
             # T342 (its switch on): the step after which the phase's next step gets its own attachments, in the
             # message that starts it (with Auto's model split at the same step, one message does both)
@@ -1143,13 +1406,19 @@ class Runner:
             if phase == self._unit_first(CODE_CHECKS_PHASE):
                 self._code_checks(state, entry)
             try:
-                bundle = self._bundle(phase, state, end_turn_after=split,
-                                      by_step=step_split is not None and split == step_split)
+                saved = self.work_dir / (self.engine + '-sessions') / str(entry.get('session_id')) / 'initial-bundle.json'
+                if self.engine in ('codex', 'antigravity') and need_full and saved.is_file():
+                    bundle = json.loads(saved.read_text(encoding='utf-8-sig'))
+                    stage_start.verify(bundle)
+                else:
+                    bundle = self._bundle(phase, state, end_turn_after=split,
+                                          by_step=step_split is not None and split == step_split)
             except stage_start.IncompleteStart as e:
                 self._stop(state, 'start_incomplete', f'The {phase} phase\'s first message could not be made in full: '
                            f'{e} Nothing was cut.')
             entry.update(state='prepared', bytes=bundle['bytes'], sha256=bundle['sha256'], skills=bundle['skills'],
                          session_id=entry.get('session_id') or str(uuid.uuid4()))
+            self._save_initial_bundle(entry['session_id'], bundle)
             for key in ('later_step', 'later_from', 'later_sent', 'first_attached', 'later_bytes', 'later_skills',
                         'later_unconfirmed', 'split_sent', 'recheck'):
                 entry.pop(key, None)
@@ -1175,7 +1444,13 @@ class Runner:
         try:
             seen = len(session.replayed)
             later = False
-            if resume and checking:
+            recovery_work, recovery_text = {}, None
+            if need_full:
+                text = bundle['request']
+            elif work:
+                text = self._work_recovery_text(state, entry, phase, session_id, work)
+                recovery_work, recovery_text = work, text
+            elif resume and checking:
                 text, later = self._with_later(state, entry, phase, entry['later_step'],
                                                self._check_text(phase, entry['later_step']))
             elif resume and self._later_due(entry) and self._turn_role(phase)[1] == entry.get('split_after'):
@@ -1192,7 +1467,7 @@ class Runner:
                 self._confirm_later(state, entry, session, digest, echo)
             self._created(state, entry, session, session_id, phase)
             if echo is not None:
-                if not resume:
+                if not resume or need_full:
                     try:
                         stage_start.verify(bundle, delivered=echo)
                     except stage_start.IncompleteStart as e:
@@ -1202,20 +1477,51 @@ class Runner:
             self._save(state)
             carry_ons = int(entry.get('carry_ons') or 0)
             while True:
-                outcome = session.turn(PHASE_LIMIT_S, check=self.check) if sent else \
+                # Codex can fail required-server startup before stdin accepts the packet. Drain its reader
+                # anyway so that failure and stderr reach the caller, rather than treating it as a bare crash.
+                outcome = session.turn(PHASE_LIMIT_S, check=self.check) if sent or self.engine in ('codex', 'antigravity') else \
                     {'ended': 'exit', 'is_error': True, 'subtype': 'exit', 'text': '', 'held': False, 'steps': 0}
                 entry['turns'] = int(entry.get('turns') or 0) + 1
+                if self.engine in ('codex', 'antigravity'):
+                    from letitedit.app import run_cost
+                    log = self._session_log(session_id)
+                    row['provider_session_id'] = session.native_id
+                    row['usage'] = outcome.get('usage')
+                    calls = run_cost.codex_steps(log, since=row['started']) if log and self.engine == 'codex' else []
+                    row['steps'] = len(calls)
+                    row['tokens'] = sum(c['new'] + c['write'] + c['read'] + c['out'] for c in calls)
+                    if self.engine == 'antigravity':
+                        usage = outcome.get('usage') or {}
+                        count = usage.get('total_tokens') or usage.get('totalTokens')
+                        row['tokens'] = (row.get('tokens_total') or 0) + count if count is not None else None
+                        row['tokens_total'] = row['tokens']
+                        row['steps'] = outcome.get('steps', 0)
                 self._created(state, entry, session, session_id, phase)
                 if entry['state'] == 'created' and session.steps:
                     entry['state'], entry['ack'] = 'acked', 'reply'      # a program that doesn't echo
                 if session.denied:
                     entry['denied'] = [list(d) for d in session.denied][-20:]
                 self._save(state)
+                # Every boundary, including EOF: reconcile durable jobs, then allow one explicit collection turn
+                # in this same provider session before any completion, review round or ordinary carry-on.
+                if recovery_work and outcome['ended'] == 'result' and not outcome.get('is_error') and \
+                        recovery_text in self._transport().user_texts(self._session_log(session_id)):
+                    session.acknowledge_recovery(recovery_work)
+                recovery_work, recovery_text = {}, None
+                work = self._check_unresolved(state, phase, session_id, session)
+                if work:
+                    text = self._work_recovery_text(state, entry, phase, session_id, work)
+                    recovery_work, recovery_text = work, text
+                    session, row = self._relaunch(state, phase, session, row, session_id, tool_args, row.get('role'))
+                    sent = self._send(state, entry, session, text, False)
+                    self.note('Asked the AI to collect its unfinished tool calls in the same session.')
+                    continue
                 said = str(outcome.get('text') or '')
                 if outcome['ended'] == 'limit':
                     self._stop(state, 'turn_limit', f'The AI\'s turn ran past {PHASE_LIMIT_S // 3600} hours.',
                                phase=phase)
-                if (outcome.get('is_error') and outcome['ended'] == 'result') or outcome.get('api_error'):
+                if (outcome.get('is_error') and outcome['ended'] == 'result' and
+                        not (self.engine in ('codex', 'antigravity') and outcome.get('subtype') == 'uncollected_work')) or outcome.get('api_error'):
                     # T352: a failed API call (Claude Code names it on the message, even when its result says
                     # "success") is the turn's answer: a sign-in or a limit stops the run, never a carry-on
                     kind = ai_clis.failure_kind(said, outcome.get('api_error'))
@@ -1225,10 +1531,19 @@ class Runner:
                     if kind == 'signin':
                         self._stop(state, 'signin', signin_line(self.engine, said), phase=phase,
                                    said=said.strip()[:300], api_error=outcome.get('api_error'))
+                    if self.engine in ('codex', 'antigravity'):
+                        self._stop(state, 'ai_failed', said.strip()[:1000] or 'Codex could not finish this turn.',
+                                   phase=phase)
                 blocker = new_video_carry.plain_blocker(said)
                 if blocker:
                     self._stop(state, 'blocked', blocker, phase=phase)
-                pending = self._wait_exports()
+                if self.engine in ('codex', 'antigravity') and not self._transport().delivered(
+                        self._session_log(session_id), entry.get('sha256'), entry.get('bytes')) and \
+                        (outcome['ended'] != 'exit' or self._session_log(session_id)):
+                    self._stop(state, 'start_unconfirmed',
+                               'The AI has not recorded the complete initial stage packet. Retry will deliver the '
+                               'whole packet before using recovery instructions.', phase=phase)
+                pending = self._wait_exports(state, phase)
                 self._marks()
                 done, missing, newest = self._outputs(phase)
                 done, missing = self._own_turn(entry, phase, done, missing)
@@ -1296,7 +1611,7 @@ class Runner:
                     # Code's record says it began, else start it again under the same id with its first message
                     row['exit'] = session.close(wait_s=5)
                     row['ended'] = _now()
-                    began = claude_session.session_log(session_id, self.homes) is not None or resume
+                    began = self._session_log(session_id) is not None or resume
                     if not began:
                         text, later = bundle['request'], False
                     state['processes'] = [p for p in state.get('processes') or [] if p.get('pid') != session.pid]
@@ -1404,13 +1719,13 @@ class Runner:
     def _close_round(self, state, entry, unit, said, session_id):
         """At a round's end: the books (the marks, the why markers), then the next round's hand-off written and
         checked against the files. Returns its gaps, each named as the round's ([]: complete)."""
-        from letitedit.app import claude_session
         from letitedit.studio import round_handoff
         self._sub_books(state, entry, unit)
         number = round_handoff.rounds_done(self.project)
         try:
             made = round_handoff.write(self.project, self.request, number,
-                                       log=claude_session.session_log(session_id, self.homes), said=said,
+                                       log=(self.work_dir / (self.engine + '-sessions') / session_id / 'handoff.jsonl'
+                                            if self.engine in ('codex', 'antigravity') else self._session_log(session_id)), said=said,
                                        round_since=float(entry.get('round_started') or 0), since=self._since(state))
         except Exception as e:  # noqa: BLE001 - a hand-off that can't be made is a gap, never a silent pass
             made = {'gaps': [f'the hand-off itself ({type(e).__name__}: {e})'[:400]]}
@@ -1443,6 +1758,7 @@ class Runner:
             self._stop(state, 'start_incomplete', f'Review round {made["round"] + 1}\'s first message could not be made '
                        f'in full: {e} Nothing was cut.')
         session_id = str(uuid.uuid4())
+        self._save_initial_bundle(session_id, bundle)
         entry.setdefault('round_sessions', []).append(session_id)
         entry.update(state='launching', session_id=session_id, bytes=bundle['bytes'], sha256=bundle['sha256'],
                      skills=bundle['skills'], round_from=round_handoff.rounds_done(self.project),
@@ -1516,4 +1832,9 @@ class Runner:
     def sessions(self):
         """Every session id of every attempt (for run_cost.measure(..., sessions=...))."""
         state = self._load() or {}
+        if self.engine in ('codex', 'antigravity'):
+            transport = self._transport()
+            return list(dict.fromkeys(sid for row in state.get('sessions') or []
+                                      if (sid := row.get('provider_session_id') or
+                                          transport.provider_id(self._session_log(row.get('session_id'))))))
         return list(dict.fromkeys(row['session_id'] for row in state.get('sessions') or [] if row.get('session_id')))

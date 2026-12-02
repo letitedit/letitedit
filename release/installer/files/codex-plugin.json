@@ -1,0 +1,69 @@
+{
+  "name": "letitedit",
+  "version": "1.1.0+codex.20261020",
+  "description": "letitedit: video projects in the letitedit editor on this PC - footage, words, search, editable timelines, checks and MP4 exports (the same tools Claude Code has).",
+  "author": {
+    "name": "letitedit"
+  },
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "letitedit",
+    "video",
+    "editing",
+    "mlt",
+    "captions",
+    "voiceover"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "letitedit": {
+      "command": "python",
+      "args": [
+        "bridge/letitedit_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      },
+      "env_vars": [
+        "QT_SCALE_FACTOR_ROUNDING_POLICY",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "PROCESSOR_IDENTIFIER",
+        "PROCESSOR_LEVEL",
+        "PROCESSOR_REVISION",
+        "OS",
+        "COMPUTERNAME",
+        "PSModulePath",
+        "OneDrive",
+        "CUDA_PATH",
+        "HF_HOME",
+        "LETITEDIT_ACTOR",
+        "LETITEDIT_TOOLS",
+        "LETITEDIT_CACHE",
+        "LETITEDIT_APP"
+      ],
+      "startup_timeout_sec": 120,
+      "tool_timeout_sec": 3600
+    }
+  },
+  "interface": {
+    "displayName": "letitedit",
+    "shortDescription": "Video projects in letitedit on this PC",
+    "longDescription": "letitedit: footage, words, search, editable timelines, checks and MP4 exports in the letitedit editor on this PC.",
+    "developerName": "letitedit",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Make a 1 minute video from my footage folder",
+      "What is in my open letitedit project?",
+      "Export my current letitedit project"
+    ],
+    "brandColor": "#2E7D32",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
+  }
+}

@@ -27,8 +27,9 @@ Setup (Start menu > letitedit > letitedit setup, or setup\setup_wizard.py)
 
 Uninstall (Start menu > letitedit > Uninstall, or unins000.exe)
 - Removes what the installer put here, its Python, the models it downloaded, and the entries it added to Claude
-  Code / Codex (only if they still point here). It asks before removing working files (caches, job records,
-  editor settings, settings.json). Your projects, videos, music and anything else of yours are never removed.
+  Code / Codex (only if they still point here). An ordinary uninstall keeps settings, Studio jobs (including videos,
+  subtitles and projects), and New video runs. You can choose to remove those working folders and settings too.
+  Projects, videos, music and Looks stored elsewhere stay in place.
 
 Licences
 - letitedit (the editor, its AI tools and skills) is Copyright (C) 2026 letitedit, free software under the GNU

@@ -117,7 +117,8 @@ def _stage_capabilities(ctx, job_dir, job, attempt):
     import letitedit.studio.service as service
     home = service.home()
     inp = job.get('inputs') or {}
-    return capabilities.build(home, service.entry_points(home), inp.get('include'), inp.get('ai'))
+    return capabilities.build(home, service.entry_points(home), inp.get('include'), inp.get('ai'),
+                              job.get('contract_version'))
 
 
 def _checked(func):
@@ -268,6 +269,10 @@ def run(ctx):
     spent = float(ctx.checkpoint.get('spent_s', 0.0))
     first_t = started_t - spent
     try:
+        if job['kind'] in capabilities.USES_AI and (job.get('ai') or {}).get('engine') == 'antigravity':
+            from letitedit.app import antigravity_session
+            if not antigravity_session.activation_allowed():
+                raise state.StudioError('ai_unavailable', antigravity_session.INACTIVE_REASON + '.', stage='preflight')
         plan = stages_for(job)
         done = list(ctx.checkpoint.get('done') or [])
         for i, (name, func) in enumerate(plan):

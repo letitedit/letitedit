@@ -39,8 +39,7 @@ STAGE = HERE / 'out' / 'stage'
 
 
 def staged_at_build(pattern):
-    """True for a file build.ps1 writes into out\\stage while staging (the install marker, the Codex plugin's
-    manifest, Node): this check runs before staging, so on a fresh checkout those aren't there yet."""
+    """True for a file build.ps1 writes into out\\stage (the install marker or Node), absent before staging."""
     return pattern.parent == STAGE or STAGE in pattern.parents
 
 

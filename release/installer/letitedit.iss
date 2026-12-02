@@ -167,8 +167,8 @@ Source: "{#Src}\motion\LICENSE-node.txt"; DestDir: "{app}\motion\node"; DestName
 Source: "{#Src}\platforms\*"; DestDir: "{app}\platforms"; Flags: ignoreversion; Components: main
 Source: "{#Src}\codex\.agents\*"; DestDir: "{app}\codex\.agents"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
 Source: "{#Src}\codex\plugins\*"; DestDir: "{app}\codex\plugins"; Excludes: "\letitedit\.codex-plugin\plugin.json"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
-; the plugin manifest with a neutral server command (build.ps1, stage_plugin.py); setup points it at the install
-Source: "out\stage\codex-plugin.json"; DestDir: "{app}\codex\plugins\letitedit\.codex-plugin"; DestName: "plugin.json"; Flags: ignoreversion; Components: main
+; neutral manifest shared with Linux. Setup points the command at the installed Python.
+Source: "files\codex-plugin.json"; DestDir: "{app}\codex\plugins\letitedit\.codex-plugin"; DestName: "plugin.json"; Flags: ignoreversion; Components: main
 ; settings, model manifest, setup programs
 Source: "files\setup\default-settings.json"; DestDir: "{app}"; DestName: "settings.json"; Flags: onlyifdoesntexist uninsneveruninstall; Components: main
 ; the beat finder (T72): in the installer, so any song on any PC has beats with no download
@@ -218,9 +218,6 @@ Type: filesandordirs; Name: "{app}\envs"
 Type: filesandordirs; Name: "{localappdata}\letitedit\letitedit\cache"; Check: not IsSandbox
 Type: filesandordirs; Name: "{localappdata}\letitedit\playback-copies"; Check: not IsSandbox
 Type: filesandordirs; Name: "{localappdata}\letitedit\playback-previews"; Check: not IsSandbox
-; the Studio's job records and New video's run folders, job records like {app}\jobs (T377: 35.5 MB stayed)
-Type: filesandordirs; Name: "{localappdata}\letitedit\studio"; Check: not IsSandbox
-Type: filesandordirs; Name: "{localappdata}\letitedit\new-video-runs"; Check: not IsSandbox
 Type: dirifempty; Name: "{localappdata}\letitedit\letitedit"; Check: not IsSandbox
 Type: dirifempty; Name: "{localappdata}\letitedit"; Check: not IsSandbox
 Type: filesandordirs; Name: "{app}\env"
@@ -271,6 +268,7 @@ const
 var
   EnvOk: Boolean;
   CleanupWorking: Boolean;
+  PreserveWork: Boolean;
   StuckStep: String;
 
 function IsSandbox: Boolean;
@@ -425,9 +423,9 @@ begin
   Result := True;
   CleanupWorking := False;
   if not UninstallSilent then
-    CleanupWorking := MsgBox('Also remove your letitedit settings (editor settings, AI choices, chat history, ' +
-      'Look sharing choice)?' + #13#10#13#10 + 'Keep them if you will install letitedit again. Caches and downloaded ' +
-      'models are removed either way. Your projects, videos, music, Looks and other files are never removed.',
+    CleanupWorking := MsgBox('Also remove your letitedit settings, Studio jobs (including saved videos, subtitles ' +
+      'and projects), and New video runs?' + #13#10#13#10 + 'Choose No to keep these files. Caches and downloaded ' +
+      'models are removed either way. Projects, videos, music and Looks stored elsewhere stay in place.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES
   else
     CleanupWorking := Pos('/WORKINGFILES=1', Uppercase(GetCmdTail)) > 0;
@@ -440,6 +438,57 @@ begin
     Result := '--working-files'
   else
     Result := '';
+end;
+
+function WorkFolder(const Name: String): String;
+var
+  Local: String;
+begin
+  Local := GetEnv('LOCALAPPDATA');
+  if Local = '' then
+    Local := ExpandConstant('{localappdata}');
+  Result := Local + '\letitedit\' + Name;
+end;
+
+{ Inno keeps previous versions' uninstall log entries. Move the working folders to safe names while a legacy
+  delete rule can still run. A stopped uninstaller leaves recoverable data beside the original path. }
+procedure ProtectWorkFolder(const Name: String);
+var
+  Original, Kept: String;
+begin
+  Original := WorkFolder(Name);
+  Kept := Original + '.kept-on-uninstall';
+  if DirExists(Original) and not RenameFile(Original, Kept) then
+    RaiseException('Could not protect your working files in ' + Original + '. Close letitedit and try again.');
+end;
+
+procedure RestoreWorkFolder(const Name: String);
+var
+  Original, Kept: String;
+begin
+  Original := WorkFolder(Name);
+  Kept := Original + '.kept-on-uninstall';
+  if DirExists(Kept) and not RenameFile(Kept, Original) then
+  begin
+    Log('Your working files were kept in ' + Kept);
+    if not UninstallSilent then
+      MsgBox('Your working files were kept in ' + Kept, mbInformation, MB_OK);
+  end;
+end;
+
+procedure RestoreWorkFolders;
+begin
+  if PreserveWork then
+  begin
+    PreserveWork := False;
+    RestoreWorkFolder('studio');
+    RestoreWorkFolder('new-video-runs');
+  end;
+end;
+
+procedure DeinitializeUninstall;
+begin
+  RestoreWorkFolders;
 end;
 
 { Takes letitedit's .mlt association out (T288): the registration script puts back what it found when it registered
@@ -480,8 +529,22 @@ var
   App, Py, Params: String;
   Code, Outcome: Integer;
 begin
+  if CurUninstallStep = usPostUninstall then
+    RestoreWorkFolders;
   if CurUninstallStep = usUninstall then
   begin
+    if CleanupWorking then
+    begin
+      { Full removal also works if the Python environment is missing. }
+      DelTree(WorkFolder('studio'), True, True, True);
+      DelTree(WorkFolder('new-video-runs'), True, True, True);
+    end
+    else
+    begin
+      PreserveWork := True;
+      ProtectWorkFolder('studio');
+      ProtectWorkFolder('new-video-runs');
+    end;
     RemoveAssociation(ExpandConstant('{app}'));
     { before any file is deleted: take the Claude Code / Codex entries back out, delete downloaded models and,
       when asked, the working files (letitedit_setup.py cleanup) }

@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from letitedit.timeline.edit_script_base import clock, to_seconds
+from letitedit.core import host  # noqa: E402
 
 DEFAULTS = {
     'min_shot_s': 1.5,          # shorter shots are merged into a neighbour (pins excepted)
@@ -578,7 +579,7 @@ def _frames(shots, fps):
 def _decode(path, start, seconds, rate=16000):
     import numpy as np
     from letitedit.timeline.edit_script_base import FFPROBE
-    ff = str(Path(FFPROBE).with_name('ffmpeg.exe'))
+    ff = str(Path(FFPROBE).with_name(host.exe('ffmpeg')))
     r = subprocess.run([ff, '-v', 'error', '-ss', f'{max(0.0, start):.3f}', '-t', f'{seconds:.3f}', '-i', str(path),
                         '-vn', '-ac', '1', '-ar', str(rate), '-f', 's16le', '-'], capture_output=True,
                        creationflags=0x08000000, timeout=120)

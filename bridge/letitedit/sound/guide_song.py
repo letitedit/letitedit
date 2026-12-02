@@ -28,6 +28,7 @@ from pathlib import Path
 
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 import numpy as np
+from letitedit.core import host  # noqa: E402
 
 TRACK_NAME = 'Song (not in the export)'
 _NAME = re.compile(r'^\s*song \(not in the export\)', re.I)
@@ -583,7 +584,7 @@ def _lufs(path, start=0.0, end=None) -> float:
 
 
 def _duration(path) -> float:
-    run = subprocess.run([str(Path(_ffmpeg()).with_name('ffprobe.exe')), '-v', 'error', '-show_entries', 'format=duration', '-of',
+    run = subprocess.run([str(Path(_ffmpeg()).with_name(host.exe('ffprobe'))), '-v', 'error', '-show_entries', 'format=duration', '-of',
                           'csv=p=0', str(path)], capture_output=True, text=True,
                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     return float(run.stdout.strip() or 0.0)

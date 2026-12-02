@@ -1,0 +1,51 @@
+diff --git a/src/modules/sdl2/consumer_sdl2_audio.c b/src/modules/sdl2/consumer_sdl2_audio.c
+index 8866f03..031ad2e 100644
+--- a/src/modules/sdl2/consumer_sdl2_audio.c
++++ b/src/modules/sdl2/consumer_sdl2_audio.c
+@@ -68,6 +68,8 @@ struct consumer_sdl_s
+     int is_purge;
+ #ifdef _WIN32
+     int no_quit_subsystem;
++#else
++    SDL_AudioDeviceID audio_device;
+ #endif
+ };
+ 
+@@ -236,6 +238,11 @@ int consumer_stop(mlt_consumer parent)
+         pthread_mutex_unlock(&self->audio_mutex);
+ #ifdef _WIN32
+         if (!self->no_quit_subsystem)
++#else
++        if (self->audio_device) {
++            SDL_CloseAudioDevice(self->audio_device);
++            self->audio_device = 0;
++        }
+ #endif
+             SDL_QuitSubSystem(SDL_INIT_AUDIO);
+     }
+@@ -337,6 +344,15 @@ static int consumer_play_audio(consumer_sdl self, mlt_frame frame, int init_audi
+         int audio_buffer = mlt_properties_get_int(properties, "audio_buffer");
+         int audio_queue_size = 0;
+ 
++#ifndef _WIN32
++        // A device that timed out (or was left by audio_off) is still open and calls sdl_fill_audio
++        // again once it wakes. Close it first: two devices would drain the one audio buffer.
++        if (self->audio_device) {
++            SDL_CloseAudioDevice(self->audio_device);
++            self->audio_device = 0;
++        }
++#endif
++
+         // specify audio format
+         memset(&request, 0, sizeof(SDL_AudioSpec));
+         request.freq = frequency;
+@@ -373,6 +389,9 @@ static int consumer_play_audio(consumer_sdl self, mlt_frame frame, int init_audi
+                          got.channels,
+                          got.freq);
+             SDL_PauseAudioDevice(dev, 0);
++#ifndef _WIN32
++            self->audio_device = dev;
++#endif
+             init_audio = 0;
+             self->out_channels = got.channels;
+         }

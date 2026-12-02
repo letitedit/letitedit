@@ -27,6 +27,7 @@ from pathlib import Path
 import letitedit.core.media as media
 import letitedit.core.render_lock as render_lock
 import letitedit.studio.state as state
+from letitedit.core import host  # noqa: E402
 
 NO_WINDOW = 0x08000000
 HDR_TRANSFERS = {'smpte2084': 'pq', 'arib-std-b67': 'hlg'}
@@ -165,7 +166,7 @@ def _font():
     if _FONT is None:
         import letitedit.core.paths as paths
         for cand in (Path(paths.ROOT_TEXT) / 'fonts' / 'library' / 'Inter' / 'Inter[opsz,wght].ttf',
-                     Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts' / 'arialbd.ttf'):
+                     host.system_font('arialbd.ttf')):
             if cand.is_file():
                 _FONT = cand
                 break

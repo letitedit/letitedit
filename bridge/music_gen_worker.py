@@ -26,7 +26,7 @@ IDLE = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
 OUT = sys.stdout
 sys.stdout = sys.stderr
 
-MODELS = os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models'))
+MODELS = os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models'))
 CKPT = os.environ.get('LETITEDIT_ACESTEP_DIR', os.path.join(MODELS, 'ace-step-1.5'))
 CODE = os.environ.get('LETITEDIT_ACESTEP_CODE') or (
     sorted(glob.glob(os.path.join(MODELS, 'ace-step-1.5-code', 'ACE-Step-1.5-*', '')))[:1] or [''])[0]

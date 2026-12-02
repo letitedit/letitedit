@@ -67,6 +67,12 @@ jobs:
           (cd files && sha256sum -- *) > SHA256SUMS.txt
           pre=()
           case "$TAG" in *-alpha*|*-beta*|*-rc*) pre=(--prerelease) ;; esac
+          latest=()
+          if compgen -G 'files/*-linux-x86_64.run' >/dev/null; then
+            test -s files/LINUX-SOURCES.txt
+            (cd files && sha256sum --check --strict -- *-linux-x86_64.run.sha256)
+            latest=(--latest=false)
+          fi
           gh release create "$TAG" --repo "$REPO" --verify-tag --title "letitedit ${TAG#v}" \
-            --notes-file notes.md "${pre[@]}" files/* SHA256SUMS.txt
+            --notes-file notes.md "${pre[@]}" "${latest[@]}" files/* SHA256SUMS.txt
           gh api -X DELETE "repos/$REPO/releases/$DRAFT"

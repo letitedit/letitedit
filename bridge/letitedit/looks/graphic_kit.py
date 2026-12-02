@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import letitedit.core.memory_room as memory_room
+from letitedit.core import host  # noqa: E402
 
 FORMAT = 'letitedit-graphic-kit/1'
 TAG = '_look_kit'
@@ -1432,11 +1433,11 @@ def piece_base(kit_sha, composite):
         code = unresolved
     try:              # the engine, the libraries beside it, its modules (lib/mlt) and its frei0r plugins (lib/frei0r-1)
         app = Path(checks.MELT).parent
-        modules = sorted(app.glob('lib/mlt/*.dll')) + sorted(app.glob('lib/frei0r-1/*.dll'))
-        if not any(path.parent.name == 'mlt' for path in modules):
+        modules, libraries = host.engine_files(app)
+        if not any(path.parent.name == host.engine_modules(app).name for path in modules):
             raise OSError('no engine modules found')
         engine = [(str(path), path.stat().st_size, path.stat().st_mtime_ns) for path in
-                  sorted({Path(checks.MELT), *app.glob('*.dll'), *modules})]
+                  sorted({Path(checks.MELT), *libraries, *modules})]
     except OSError:
         engine = unresolved
     try:
@@ -1456,7 +1457,8 @@ RENDER_ENVIRONMENT = ('MLT_', 'FREI0R', 'LADSPA', 'QT_', 'FONTCONFIG', 'LETITEDI
 
 def _render_environment():
     return sorted((name.upper(), value) for name, value in os.environ.items()
-                  if name.upper().startswith(RENDER_ENVIRONMENT) or name.upper() == 'LOCALAPPDATA')
+                  if name.upper().startswith(RENDER_ENVIRONMENT) or name.upper() == 'LOCALAPPDATA'
+                  or (name == 'XDG_DATA_HOME' and not host.WINDOWS))
 
 
 def _font_inventory(unresolved):

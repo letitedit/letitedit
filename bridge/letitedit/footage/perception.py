@@ -16,6 +16,7 @@ Every analysis is cached by file content (size + hash of the first 2 MB, like fo
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import json
@@ -29,9 +30,9 @@ from pathlib import Path
 
 import numpy as np
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFMPEG, FFPROBE = APP / 'ffmpeg.exe', APP / 'ffprobe.exe'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFMPEG, FFPROBE = host.app_program('ffmpeg', APP), host.app_program('ffprobe', APP)
 CREATOR = _paths.CODE_ROOT / 'creator'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 

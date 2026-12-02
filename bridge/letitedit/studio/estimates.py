@@ -99,7 +99,7 @@ def choose(candidates, want):
 USES_AI = ('short', 'batch_shorts', 'still', 'revise', 'hooks', 'learn')
 
 
-def choose_all(typical, want, measured=None):
+def choose_all(typical, want, measured=None, *, engines=None):
     """capabilities.typical for `want`: every key's figure chosen from its reference (`typical`: a figure or a list of
     them, each with its `ai`) and the figures
     measured here (`measured`: {key: [figure, ...]}, each with `ai`). A kind that runs no AI ignores `want`."""
@@ -107,6 +107,8 @@ def choose_all(typical, want, measured=None):
     for k in sorted(set(typical) | set(measured or {})):
         ref = typical.get(k)                         # one reference figure, or a list of them (one per AI)
         cands = (list(ref) if isinstance(ref, list) else [ref] if ref else []) + list((measured or {}).get(k) or [])
+        if engines is not None:
+            cands = [c for c in cands if not (c.get('ai') or {}).get('engine') or c['ai']['engine'] in engines]
         got = choose(cands, want if k.split('.')[0] in USES_AI else None)
         if got:
             out[k] = got

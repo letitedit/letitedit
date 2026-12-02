@@ -46,6 +46,7 @@ _BUILT_IN = [
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 def _read_list():
     path = os.environ.get('LETITEDIT_AI_LIST') or _paths.BRIDGE / 'ai_list.json'
     try:
@@ -146,6 +147,13 @@ def _lighter(a, b):
     return a if EFFORT_SCALE.index(a) <= EFFORT_SCALE.index(b) else b
 
 
+def choice_labels(engine):
+    """The app's own names for an AI's models and efforts ({value: label}, ai_list.json), for one a connector no longer names."""
+    entry = AIS.get(engine) or {}
+    return {str(r['value']): str(r.get('label') or r['value']) for r in (entry.get('models') or []) + (entry.get('efforts') or [])
+            if isinstance(r, dict) and r.get('value')}
+
+
 def _default_pair(engine):
     entry = AIS.get(engine, {})
     return DEFAULT_CHOICE.get(engine) or (entry.get('default_model'), entry.get('default_effort'))
@@ -228,7 +236,7 @@ def codex_turn_params(picked):
 
 
 def _claude_places():
-    yield Path.home() / '.local' / 'bin' / 'claude.exe'     # Anthropic's own installer
+    yield Path.home() / '.local' / 'bin' / host.exe('claude')     # Anthropic's own installer
     appdata = os.environ.get('APPDATA')
     if appdata:
         yield Path(appdata) / 'npm' / 'node_modules' / '@anthropic-ai' / 'claude-code' / 'bin' / 'claude.exe'
@@ -260,7 +268,7 @@ def ai_home(engine, settings=None):
     chosen = (settings or {}).get(f'{engine}_ai_home')
     if chosen:
         return Path(chosen)
-    base = os.environ.get('LETITEDIT_AI_HOME') or Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'letitedit' / 'ai'
+    base = os.environ.get('LETITEDIT_AI_HOME') or host.local_data() / 'letitedit' / 'ai'
     return Path(base) / engine
 
 
@@ -335,7 +343,7 @@ def editing_tools_on(env=None, settings_path=None):
 def _chat_folder(env=None):
     environment = os.environ if env is None else env
     own_settings = environment.get('LETITEDIT_CHAT_SETTINGS')
-    return Path(own_settings).parent if own_settings else Path(environment.get('LOCALAPPDATA') or Path.home()) / 'letitedit/chat'
+    return Path(own_settings).parent if own_settings else host.local_data(environment) / 'letitedit/chat'
 
 
 def _program_key(exe):
@@ -375,6 +383,8 @@ def probe_editing_tools(exe=None, env=None, timeout=60, write=True):
     def stop():                                       # the whole tree: an npm shim's program holds the pipe too
         if os.name == 'nt':
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
+        else:
+            host.kill_tree(proc.pid)
         proc.kill()
 
     timer = threading.Timer(timeout, stop)            # a program that never answers is stopped, not waited on
@@ -441,7 +451,7 @@ def codex_model_metadata(env=None):
     environment = os.environ if env is None else env
     home = Path(environment.get('CODEX_HOME') or Path.home() / '.codex')
     own_settings = environment.get('LETITEDIT_CHAT_SETTINGS')
-    folder = Path(own_settings).parent if own_settings else Path(environment.get('LOCALAPPDATA') or Path.home()) / 'letitedit/chat'
+    folder = Path(own_settings).parent if own_settings else host.local_data(environment) / 'letitedit/chat'
     try:
         snapshot = json.loads((folder / 'codex-models.json').read_text(encoding='utf-8-sig'))
         fetched = snapshot['fetched_at']
@@ -620,16 +630,31 @@ def editor(settings=None):
     return who if who in ALL_AIS else None
 
 
+def background_engines():
+    """Background providers, including Antigravity's explicitly test-only activation when allowed."""
+    from letitedit.app import antigravity_session
+    if 'antigravity' in AIS and antigravity_session.activation_allowed() and 'antigravity' not in ENGINES:
+        return (*ENGINES, 'antigravity')
+    return ENGINES
+
+
 def critic_order(prefer=None, who=None):
     """The AIs to try for a review, in order: a named one first, else the person's selected AI, else Codex.
     The other always follows, so a name that isn't on this PC (an older skill's) just moves on."""
-    if prefer in ENGINES:
+    # ACP became available for the person who selected it (T405); older providers retain their existing order.
+    available = background_engines()
+    if os.environ.get('LETITEDIT_STUDIO_LEGACY_CRITIC') == '1':
+        available = tuple(e for e in available if e in ('claude', 'codex'))
+    if 'antigravity' in available and (prefer == 'antigravity' or not prefer and who == 'antigravity'):
+        return ['antigravity', 'claude', 'codex']
+    engines = tuple(e for e in available if e != 'antigravity')
+    if prefer in engines:
         first = [prefer]
     elif who in ALL_AIS:
-        first = [who] if who in ENGINES else []
+        first = [who] if who in engines else []
     else:
         first = ['codex']
-    return first + [e for e in ENGINES if e not in first]
+    return first + [e for e in engines if e not in first]
 
 
 def background_allowed(settings=None):
@@ -638,7 +663,7 @@ def background_allowed(settings=None):
     settings = chat_settings() if settings is None else settings
     if settings.get('background_jobs') is False:
         return False
-    if any(find(e, settings) for e in ENGINES):
+    if any(find(e, settings) for e in background_engines()):
         return True
     return not any(find(e, settings) for e in ALL_AIS if visible_only(e))
 

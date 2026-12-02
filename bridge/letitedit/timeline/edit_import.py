@@ -43,6 +43,8 @@ if str(HERE) not in sys.path:
 
 import letitedit.timeline.edit_script as es  # noqa: E402
 import letitedit.timeline.made as made  # noqa: E402
+import letitedit.timeline.text_fonts as text_fonts  # noqa: E402
+from letitedit.core import media  # noqa: E402
 
 
 # ---- this module's parts: every name in them imported back, so each is the same object as before
@@ -429,10 +431,19 @@ class _FFBuild:
             self.graph.append(f'[{mix[0]}]apad,atrim=duration={total:.4f}[{aout}]')
         vout = self._lab('vout')
         self.graph.append(f'[{base}]trim=duration={total:.4f},format=yuv420p[{vout}]')
-        argv = [str(made.ffmpeg_exe()), '-y', '-hide_banner']
+        try:
+            exe = made.ffmpeg_for(*self.graph)
+        except media.TextFFmpegMissing as ex:       # the command is still written; the note says what it needs
+            exe = made.ffmpeg_exe()
+            self.notes.append(f'This command draws text. {ex}')
+        argv = [str(exe), '-y', '-hide_banner']
         for a in self.args:
             argv += a
-        argv += ['-filter_complex', ';'.join(self.graph), '-map', f'[{vout}]', '-map', f'[{aout}]',
+        graph = ';'.join(self.graph)
+        if media.draws_text(graph):     # captions and drawtext in the same fonts as the project's own renders
+            graph, font_notes, _ = text_fonts.graph(graph)
+            self.notes += font_notes
+        argv += ['-filter_complex', graph, '-map', f'[{vout}]', '-map', f'[{aout}]',
                  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', f'{self.fps:g}',
                  '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', f'{total:.4f}', str(video_output)]
         return argv, total
@@ -552,7 +563,10 @@ def _compare(project, form, model, ff, profile, every, script):
     total = es.to_seconds(script['length'])
     cap = total + max(2.0, every)
     if form == 'ffmpeg':
-        argv = ff.reference_argv(ref, cap=cap)
+        try:
+            argv = ff.reference_argv(ref, cap=cap)
+        except media.TextFFmpegMissing as ex:
+            return {'error': str(ex)}
         what = f'the ffmpeg command as written (its output cut at {cap:g} s)'
         cwd = str(ff.base_dir)
     else:
@@ -573,7 +587,8 @@ def _compare(project, form, model, ff, profile, every, script):
     except subprocess.TimeoutExpired:
         return {'error': 'the reference render did not finish', 'reference_command': argv}
     if r.returncode != 0 or not ref.exists():
-        return {'error': 'the reference render failed: ' + r.stderr.strip()[-800:], 'reference_command': argv}
+        return {'error': media.missing_text_filter(r.stderr, argv[0])
+                or 'the reference render failed: ' + r.stderr.strip()[-800:], 'reference_command': argv}
     width = min(640, int(profile['width'])) // 2 * 2
     _, info = checks.range_clip(project, 0.0, total, width=width, strip=1)
     proj = info['clip']

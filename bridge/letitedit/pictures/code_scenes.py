@@ -49,9 +49,15 @@ def revision_dir(project, scene_id, revision):
     return scene_dir(project, scene_id) / 'revisions' / revision
 
 
+def read_spec(project, scene_id, revision):
+    """Read the pinned scene recipe without opening its page or rendering it."""
+    return _json(revision_dir(project, scene_id, revision) / 'scene.json')['spec']
+
+
 def favorites_home():
     """The person's own scene shelf, independent of any project or installer."""
-    roaming = Path(os.environ.get('APPDATA') or Path.home() / 'AppData' / 'Roaming')
+    roaming = Path(os.environ.get('APPDATA') or (Path.home() / 'AppData' / 'Roaming' if host.WINDOWS
+                                                 else host.local_data()))
     return roaming / 'letitedit' / 'my-scenes'
 
 
@@ -118,6 +124,7 @@ def text_edits(spec, edits):
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 def _person_room(project, samples=6):
     """The room around the person, measured on the project's cut-out pieces (frame pixels), for a scene to compose to: the top
     of the person, the head's left and right at its widest, where the shoulders start, and the free strips and band those
@@ -125,7 +132,7 @@ def _person_room(project, samples=6):
     import subprocess
     import numpy as np
     try:
-        ffmpeg = _paths.CODE_ROOT / 'app' / 'ffmpeg.exe'
+        ffmpeg = host.app_program('ffmpeg', _paths.CODE_ROOT / 'app')
         text = Path(project).read_text(encoding='utf-8', errors='replace')
         files = sorted(set(re.findall(r'<property name="resource">([^<]*vfx-cutout-[^<]*\.mov)</property>', text)))
         files = [Path(f) for f in files]
@@ -429,7 +436,6 @@ def _upper_fingerprint(project, track_name, start, count):
 @contextlib.contextmanager
 def _mask_lock(folder):
     """Serialize one scene's cache across the app helper and an AI edit."""
-    import msvcrt
     path = folder.parent.parent / 'upper-mask.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+b') as handle:
@@ -440,7 +446,7 @@ def _mask_lock(folder):
         while True:
             try:
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                host.lock_byte(handle)
                 break
             except OSError:
                 if time.monotonic() > deadline:
@@ -450,7 +456,7 @@ def _mask_lock(folder):
             yield
         finally:
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            host.unlock_byte(handle)
 
 
 class Superseded(RuntimeError):
@@ -539,7 +545,7 @@ def _draw_masks(upper, start, count, profile, out_dir, work, folder, fingerprint
     width, height = int(profile['width']), int(profile['height'])
     half = (width // 2, height // 2)
     root = _paths.CODE_ROOT
-    melt = Path(os.environ.get('LETITEDIT_APP', str(root / 'app'))) / 'melt.exe'
+    melt = host.app_program('melt', os.environ.get('LETITEDIT_APP', str(root / 'app')))
     out_dir.mkdir(parents=True, exist_ok=True)
     # One run's raw frames are width x height x 4 bytes each (about 750 MB for 90 frames at 1080x1920). They go in the
     # PC's temp folder (never the project's folder, which may be synced to a drive) and a run is made smaller when the
@@ -1120,7 +1126,7 @@ def run(action='create', project=None, scene_id=None, script=None, html=None, cs
             raise ValueError('scene_id is required')
         _, item = _item(timeline, scene_id)
         pinned = item['scene']['revision'] if not revision else revision
-        spec = _json(revision_dir(path, scene_id, pinned) / 'scene.json')['spec']
+        spec = read_spec(path, scene_id, pinned)
         return {'scene_id': scene_id, 'revision': pinned,
                 **{k: spec.get(k) for k in ('script', 'html', 'css', 'params', 'duration') if spec.get(k) is not None}}
     if action == 'look':
@@ -1285,7 +1291,7 @@ def save_favorite(project, marker, title='Code scene', favorite_id=None):
     thumb = target / 'thumbnail.gif'
     try:
         movie = render_full(project, marker)['file']
-        ffmpeg = _paths.CODE_ROOT / 'app' / 'ffmpeg.exe'
+        ffmpeg = host.app_program('ffmpeg', _paths.CODE_ROOT / 'app')
         # The middle of the scene: its first frames are usually an almost empty entrance.
         start = max(0.0, float(data['spec']['duration']) / 2 - 1)
         command = [str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-y', '-ss', f'{start:.3f}', '-i', movie,

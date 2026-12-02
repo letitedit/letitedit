@@ -36,6 +36,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,17 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get('LETITEDIT_ROOT', Path(__file__).resolve().parents[3]))
 APP = ROOT / 'app'
-FFMPEG, FFPROBE, WHISPER = APP / 'ffmpeg.exe', APP / 'ffprobe.exe', APP / 'whisper-cli.exe'
+
+
+def _program(name):
+    """The app folder's program: <name>.exe on Windows; elsewhere the app folder's own, else the one on PATH."""
+    if os.name == 'nt':
+        return APP / f'{name}.exe'
+    own = APP / name
+    return own if own.is_file() else Path(shutil.which(name) or own)
+
+
+FFMPEG, FFPROBE, WHISPER = _program('ffmpeg'), _program('ffprobe'), _program('whisper-cli')
 MODEL = next(iter(sorted((ROOT / 'models').glob('ggml-*.bin'), key=lambda p: p.stat().st_size)), None)
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 

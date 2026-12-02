@@ -165,7 +165,68 @@ that never shows an edge. Use them or write your own. Art, props and acting are 
 - Where `letitedit_image` can draw, a still plate or a character sheet can carry the art and code the movement: push or pan the plate 2-4%,
   write on its blank signs, draw the arms on an armless figure (letitedit-graphics, references/images.md). Where nothing can draw, all of it stays in code.
 
-## 10. Checks the AI runs on its own frames
+## 10. Code-made video that stands on its own: layers, transitions, hits
+With no footage, a frame has nothing to borrow its richness from: text on one flat colour, hard-cutting to the next
+card, reads as a slideshow. The bar for a code-made video is a good motion-design launch reel [OURS]. `M.craft` holds
+the parts (`letitedit_motion`'s tool text lists them); a recipe that asks for a plain, flat style on purpose keeps it.
+- **Three layers or more on every frame** [PRACT]: behind, something alive (moving light, a drifting grid or ghosted
+  giant type, particles, grain and a vignette: `C.atmosphere`); the hero in the middle (cards or type in 3D with soft
+  shadows and light sweeping across an edge: `C.card`, `sheen`); accents in front (a cursor with click ripples, badges,
+  a burst ring, near particles). Blur what is behind (`C.dof`) so the hero stays first.
+- **No bare colour field.** A light or bright ground needs its atmosphere too (a moving tint, a drifting texture, ghost
+  type, grain); `C.scene` gives every scene one unless it is turned off on purpose, and a colour flip swaps in a second
+  atmosphere rather than a flat fill [OURS].
+- **Use the whole uncovered frame.** On 9:16 the lower half of the uncovered area holds something on every beat: the
+  hero, echo type, the next beat's object, chips. A frame whose lower 40-50% is only glow reads as empty [OURS].
+- **Real depth, one camera per scene.** Put things in a `C.rig` at different depths (at 1080p, perspective about
+  1400-1800: background -400 to -800, hero -100 to 100, accents 150-400) and move the camera, not each layer: a dolly of
+  200-500 px and a 5-15 degree swing over 2-3 s, with `C.drift` so no frame freezes [PRACT]. Type nearer the camera
+  grows as the camera pushes: check the frame at the end of the push.
+- **A transition with a job, never the same twice in a row** [PRACT]: zoom through a letter or card (the next idea grows
+  out of this one), whip (the next item, energy), push (the next step), flip (the other side of the same thing:
+  problem and answer), swing (another place in the same world), iris (a reveal on one point), wipe or split (a hard turn,
+  a new chapter), drop (a punchline). A cut on the beat is right where the cut is the point (a slam). A fade between two
+  unrelated cards is the slide-deck tell (section 6).
+- **Meta transitions: the edit made of the editor** [OURS]. In a clip about editing, software or making something, a
+  move made of the product itself reads as the video being edited as you watch. In `C.scenes`: `dive` (the camera
+  pushes into a preview monitor, a timeline clip, a card or a phone screen of this scene and it grows into the next),
+  `pullout` (the reverse: pull back to find the scene was playing inside a frame of the next one; an ending), `playhead`
+  (a playhead sweeps across and the next scene is already behind it, as if the cut is being made there), `letter`
+  (through a giant letter's real counter: the hole of an O, A, D, e), `portal` (a click on a button, card or command
+  opens straight into the next scene). One to three in a 10-20 s clip, each a different kind; the other changes stay
+  ordinary ones, so the meta move is the one people remember.
+  - **Plan scene A for it:** the element B grows from is on screen from the scene's start, big enough to read (a
+    preview or card about 40% of the frame's width or more), inside the uncovered area, and settled for the last
+    0.2 s before the move (the camera may keep drifting). It shows a small version of B (B's colours and main shape) so
+    nothing jumps when B dissolves in inside it. A `letter`: a heavy face at 300 px or more, split by `chars`, the
+    letter alone or first in its word, with a closed counter (an L or T has none and becomes a plain zoom). A `portal`:
+    the cursor clicks the button on the transition's first frame, `color` is the button's fill. A `pullout`: the next
+    scene holds a frame (an app window, a phone) where the last one lands.
+  - **Timing at 30 fps:** `dive` and `pullout` 18-24 frames, `letter` 15-20, `portal` 15-18, `playhead` 14-18; the
+    window fills the frame on a beat, and a whoosh peaks on that frame (letitedit-sound section 6a).
+  - With `from` or `through`, call `seq.render(t)` after placing that scene's things for t, so the element is measured
+    where it is on this frame.
+  - Check: frames at the start, a quarter, the middle and the end of each one: the window lines up with the element
+    (no hard edge), and the next scene's first frames continue what the window showed.
+- **Timing in frames at 30 fps** [PRACT]: transitions 10-16 frames (whip 10-13, zoom 13-16, flip and iris 15-18); a
+  part's entrance 9-15 frames, 1-2 frames between letters and 2-4 between words; a slam 8-10 frames; then the reading
+  hold (section 2) from the settle. In a social clip something new lands every 0.5-1 s; on music every event sits on the
+  beat grid (at 120 BPM a beat is 15 frames). A letter-by-letter fill finishes in 8-12 frames unless something else
+  carries the frame meanwhile; a lone word typing for a second on an empty frame is a dead stretch.
+- **Weight** (section 3): cards and type arrive on springs (`M.springEase` 0.08-0.15, `C.play`'s default), never
+  linear; a big word slams in from large and blurred with a hard landing; badges and chips pop with more overshoot.
+- **Hits are few and mean something:** a slam with a camera recoil, an RGB split and a flash (`C.impact`,
+  `C.flashLayer`), and a sound on the contact frame (section 8). One every 1-3 s at most, or they numb. Keep the flash
+  under about 0.6 and never more than three flashes in any one second [STD: WCAG 2.3.1 three-flash threshold].
+- **Readable on a phone:** a line of headline at about 90-150 px on 1080x1920, a single word 150-400 px; nothing that
+  is read under about 44 px cap height (about 62 px of a sans like Inter) [OURS]. Readable text and chips stay inside the
+  apps' uncovered area (`C.safe()`; `letitedit_platforms` has each app's; letitedit-captions), only decorative pieces
+  cross it; `C.safeGuide` shades the covered areas on a draft. A 3D tilt or a camera push changes sizes and positions, so
+  check the frames at the end of each push.
+- **Cost** [OURS]: blur, motion blur and grain are the expensive parts; keep big blurs on few elements at once. A 13 s
+  1080x1920 page of four 3D scenes rendered in about 45-60 s on the build PC.
+
+## 11. Checks the AI runs on its own frames
 Looking is cheap: `letitedit_code_scene(look, times=[...])` accepts any seconds, so sample *around* each event (frames
 before, on and after) as well as across the scene, then `letitedit_check_range` on the export. Fail the scene on any:
 1. **Slide test.** Take a mid-scene frame: could it be a corporate slide as is? Does it have a world behind the text? Rewrite.
@@ -184,4 +245,10 @@ before, on and after) as well as across the scene, then `letitedit_check_range` 
 11. **Unreadable.** Text still moving when it should be read; shorter than its reading time; contrast fails at feed size.
 12. **Flat.** Every layer moving at the same speed; no atmosphere in front.
 13. **Dead ending.** The scene stops with nothing leaving or handing back; the last second is the same as the one before.
+14. **One layer** (code-made video, section 10): a frame that is only text or one card on a flat colour, with nothing
+    alive behind and nothing in front, or whose lower half is empty, unless the recipe asks for that plainness.
+15. **Slideshow:** scene changes that are all hard cuts or fades, or the same transition twice in a row; linear moves.
+16. **A meta move that shows its seams** (section 10): the window and the element it grows from disagree (a hard edge,
+    a jump in what it shows), the element is still moving or half off the uncovered area when the move starts, or
+    more than three meta moves in one clip.
 Then fix the single worst fault first and look again; a first draft is rarely the one that reaches the bar.

@@ -8,6 +8,7 @@ great-circle distance (KD-tree on unit vectors). A file without GPS gives None, 
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import hashlib
@@ -21,10 +22,10 @@ import threading
 import zipfile
 from pathlib import Path
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'geo'
-DATA = Path(os.environ.get('LETITEDIT_GEO', (_SAI_ROOT + '\\models\\geo')))
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFPROBE = APP / 'ffprobe.exe'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'geo'
+DATA = Path(os.environ.get('LETITEDIT_GEO', os.path.join(_SAI_ROOT, 'models', 'geo')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFPROBE = host.app_program('ffprobe', APP)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 EARTH_KM = 6371.0088
 INDEX_VERSION = 2

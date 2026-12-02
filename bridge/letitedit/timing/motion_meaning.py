@@ -62,9 +62,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
+from letitedit.core import host  # noqa: E402
 
 HERE = _paths.BRIDGE
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'meaning'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'meaning'
 THRESHOLDS_FILE = Path(os.environ.get('LETITEDIT_TIMING_THRESHOLDS', str(HERE / 'timing_thresholds.json')))
 ACCURACY_FILE = HERE / 'motion_meaning_accuracy.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -614,7 +615,8 @@ def _font(size, bold=False):
     from PIL import ImageFont
     lib = Path(_SAI_ROOT) / 'fonts' / 'library' / 'Atkinson Hyperlegible'
     for f in ([lib / ('AtkinsonHyperlegible-Bold.ttf' if bold else 'AtkinsonHyperlegible-Regular.ttf')] +
-              [Path(r'C:\Windows\Fonts') / ('arialbd.ttf' if bold else 'arial.ttf')]):
+              [Path(r'C:\Windows\Fonts') / ('arialbd.ttf' if bold else 'arial.ttf') if host.WINDOWS
+               else host.system_font('arialbd.ttf' if bold else 'arial.ttf')]):
         with contextlib.suppress(OSError):
             return ImageFont.truetype(str(f), int(size))
     return ImageFont.load_default()

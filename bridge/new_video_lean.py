@@ -30,6 +30,7 @@ if _here not in sys.path:
 
 import letitedit.core.quiet_subprocess  # noqa: E402,F401  (no console windows)
 from letitedit.core import paths  # noqa: E402
+from letitedit.core import host  # noqa: E402
 
 VIDEO = {'.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts', '.m2ts', '.mxf', '.wmv', '.3gp'}
 SKIP = {'cache', 'checks', 'review', 'made', 'source-check', 'takes', 'poster-still'}
@@ -97,7 +98,7 @@ def footage(request):
 
 
 def _probe():
-    exe = paths.CODE_ROOT / 'app' / 'ffprobe.exe'
+    exe = host.app_program('ffprobe', paths.CODE_ROOT / 'app')
     return str(exe) if exe.is_file() else shutil.which('ffprobe')
 
 

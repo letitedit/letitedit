@@ -23,6 +23,9 @@ SETTING = 'skill_sections'
 ENV = 'LETITEDIT_SKILL_SECTIONS'
 WHOLE = ('letitedit', 'letitedit-craft')       # read whole, with the Skill tool, every time
 SPLIT_AT = 5000                                 # characters; a longer `## ` section is split further
+REFERENCE_MAX_BYTES = 256 * 1024
+REFERENCE_TEXT_SUFFIXES = {'.md', '.txt', '.rst', '.json', '.yaml', '.yml', '.toml', '.csv', '.tsv',
+                           '.xml', '.html', '.css', '.py', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.srt', '.vtt'}
 CHARS_PER_TOKEN = 3.6
 RULE = re.compile(r'^\*\*([A-Z]+-[0-9][0-9A-Za-z]*) ([^*]+?)\*\*')
 # a skill's text before its first `## `: (the line it starts with, id, job)
@@ -164,6 +167,35 @@ def index(skills):
     return '\n\n'.join(blocks)
 
 
+def _reference(ref):
+    parts = ref.split('/')
+    if ('\\' in ref or ':' in ref or len(parts) < 3 or parts[1] != 'references' or
+            any(p in ('', '.', '..') for p in parts) or
+            not re.fullmatch(r'letitedit(-[a-z0-9]+)*', parts[0])):
+        raise ValueError('A reference is <installed-skill>/references/<file>; absolute paths and traversal are invalid.')
+    root = SKILLS.resolve()
+    path = root.joinpath(*parts).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError('The reference resolves outside the installed skills tree.')
+    if not (root / parts[0] / 'SKILL.md').is_file():
+        raise ValueError(f'No installed skill named {parts[0]}.')
+    if not path.is_file():
+        raise ValueError(f'The skill reference does not exist or is not a file: {ref}')
+    if path.suffix.lower() not in REFERENCE_TEXT_SUFFIXES:
+        raise ValueError('Skill references must be UTF-8 text files with a supported text extension.')
+    with path.open('rb') as stream:
+        raw = stream.read(REFERENCE_MAX_BYTES + 1)
+    if len(raw) > REFERENCE_MAX_BYTES:
+        raise ValueError('A skill reference is limited to 256 KiB.')
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeError as error:
+        raise ValueError('The skill reference is not UTF-8 text.') from error
+    if any(ord(c) < 32 and c not in '\n\r\t' for c in text):
+        raise ValueError('The skill reference contains binary control bytes.')
+    return text
+
+
 def read(refs):
     """The sections asked for, each under a line naming it, in each skill's own order; `<skill>` alone is the whole
     skill. Unknown ids are named in the reply, with the skill's ids."""
@@ -176,6 +208,11 @@ def read(refs):
         wanted[skill].add(sid or '*')
     out = []
     for skill in order:
+        if '/' in skill or '\\' in skill or ':' in skill:
+            if wanted[skill] != {'*'}:
+                raise ValueError('A reference file is read whole; section ids apply to SKILL.md only.')
+            out.append(f'--- {skill}\n{_reference(skill)}')
+            continue
         parts = sections(skill)
         ids = {p['id'] for p in parts}
         ask = wanted[skill]

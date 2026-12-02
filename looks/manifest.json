@@ -24,33 +24,6 @@
   ],
   "looks": [
     {
-      "id": "hands-at-work",
-      "style": "build-transformation",
-      "fits": [
-        "build-transformation",
-        "activity"
-      ],
-      "label": "Hands at work",
-      "line": "Real hands, changing material, and an honest stopping point.",
-      "themes": "film",
-      "needs": "The same object or material before, during and after a visible change.",
-      "recipe": "hands-at-work/recipe.md",
-      "works_with": "footage",
-      "approved": false,
-      "review": "new",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "role": "about",
-          "need": "recommended",
-          "label": "What should the viewer understand?",
-          "hint": "The task, change or function; include verified claims or limits."
-        }
-      ],
-      "cut": true
-    },
-    {
       "id": "clean",
       "style": "talking-head",
       "fits": [
@@ -274,38 +247,6 @@
       "approved": true,
       "preview": "drawn-story/preview.mp4",
       "poster": "drawn-story/poster.jpg"
-    },
-    {
-      "id": "orbit-stack",
-      "style": "talking-head",
-      "fits": [
-        "talking-head"
-      ],
-      "label": "Orbit Stack",
-      "line": "A commercial for your software: you talk, and cards of it in use float around you.",
-      "recipe": "orbit-stack/recipe.md",
-      "needs": "A steady talking head about the software, with a clean outline, and a recording of it in use. Needs the person cut out; the first time takes a while per second of video.",
-      "works_with": "footage",
-      "asks": [
-        {
-          "id": "product",
-          "kind": "files",
-          "need": "required",
-          "role": "product",
-          "label": "Your software in use",
-          "hint": "A screen recording, 15 to 60 seconds of what you talk about. Only what's in it gets shown. Screenshots or a logo can go here too."
-        },
-        {
-          "id": "about",
-          "kind": "text",
-          "need": "optional",
-          "role": "about",
-          "label": "Its name, spelled right",
-          "hint": "And anything else it should get right. It claims only what you say, write here or show."
-        }
-      ],
-      "approved": false,
-      "themes": "kits"
     },
     {
       "id": "flat-vector",
@@ -690,87 +631,6 @@
       "themes": "kits"
     },
     {
-      "id": "one-place-one-moment",
-      "style": "travel-event",
-      "fits": [
-        "travel-event",
-        "activity"
-      ],
-      "label": "One place, one moment",
-      "line": "Recognise the place, watch the event, leave on its natural release. Passed re-review after checker fixes.",
-      "themes": "none",
-      "needs": "One coherent place, an observable action and natural ending; real location sound.",
-      "works_with": "footage",
-      "approved": false,
-      "review": "new",
-      "recipe": "one-place-one-moment/recipe.md",
-      "preview": "../tests/t118/one-place-one-moment/attempt-5/preview.mp4",
-      "poster": "../tests/t118/one-place-one-moment/attempt-5/poster.jpg",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "label": "What's it about?",
-          "role": "about",
-          "need": "required"
-        }
-      ],
-      "cut": true
-    },
-    {
-      "id": "performance-first",
-      "style": "indie-short-film",
-      "fits": [
-        "indie-short-film"
-      ],
-      "label": "Performance first",
-      "line": "The actor leads the cut; light and framing serve the dramatic beat.",
-      "themes": "film",
-      "needs": "A scripted exchange with matching coverage and usable production dialogue.",
-      "works_with": "footage",
-      "approved": false,
-      "review": "new",
-      "recipe": "performance-first/recipe.md",
-      "preview": "../tests/t118/performance-first/attempt-2/preview.mp4",
-      "poster": "../tests/t118/performance-first/attempt-2/poster.jpg",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "label": "What's it about?",
-          "role": "about",
-          "need": "required"
-        }
-      ],
-      "cut": true
-    },
-    {
-      "id": "the-journey",
-      "style": "travel-event",
-      "fits": [
-        "travel-event",
-        "activity"
-      ],
-      "label": "The journey",
-      "line": "Arrive, explore, leave; the place has a voice between the music.",
-      "themes": "none",
-      "approved": false,
-      "review": "new",
-      "recipe": "the-journey/recipe.md",
-      "works_with": "footage",
-      "preview": "../tests/t122/the-journey/attempt-2/preview.mp4",
-      "poster": "../tests/t122/the-journey/attempt-2/poster.jpg",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "label": "What's it about?",
-          "role": "about",
-          "need": "required"
-        }
-      ]
-    },
-    {
       "id": "highlight-reel",
       "style": "event-highlight",
       "fits": [
@@ -797,32 +657,6 @@
       ]
     },
     {
-      "id": "before-and-after",
-      "style": "build-transformation",
-      "fits": [
-        "build-transformation",
-        "activity"
-      ],
-      "label": "Before and after",
-      "line": "Separate Webb assemblies become a telescope element through precision work, lifting and joining.",
-      "recipe": "before-and-after/recipe.md",
-      "themes": "none",
-      "works_with": "footage",
-      "approved": false,
-      "review": "new",
-      "preview": "../tests/t123/before-and-after/attempt-2/preview.mp4",
-      "poster": "../tests/t123/before-and-after/attempt-2/poster.jpg",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "label": "What is it about?",
-          "role": "about",
-          "need": "required"
-        }
-      ]
-    },
-    {
       "id": "trailer",
       "style": "indie-short-film",
       "fits": [
@@ -842,32 +676,6 @@
           "id": "about",
           "kind": "text",
           "label": "What is it about?",
-          "role": "about",
-          "need": "required"
-        }
-      ]
-    },
-    {
-      "id": "archive-story",
-      "style": "mini-documentary",
-      "fits": [
-        "mini-documentary"
-      ],
-      "label": "Archive story",
-      "line": "Apollo 11 through archive pictures and original mission voices.",
-      "themes": "none",
-      "works_with": "footage",
-      "needs": "Apollo 11 through archive pictures and original mission voices.",
-      "approved": false,
-      "review": "new",
-      "recipe": "archive-story/recipe.md",
-      "preview": "../tests/t121/archive-story/attempt-2/preview.mp4",
-      "poster": "../tests/t121/archive-story/attempt-2/poster.jpg",
-      "asks": [
-        {
-          "id": "about",
-          "kind": "text",
-          "label": "What's it about?",
           "role": "about",
           "need": "required"
         }
@@ -1209,6 +1017,66 @@
       "preview": "step-by-step/preview.mp4",
       "poster": "step-by-step/poster.jpg",
       "poster_s": 1.0
+    },
+    {
+      "id": "saas-launch-teaser",
+      "style": "ai-explainer",
+      "fits": [
+        "ai-explainer"
+      ],
+      "label": "SaaS / App Launch Teaser",
+      "line": "Launch software with no footage: a dark-mode UI on springs, a cursor that clicks, zoomed feature callouts, bold headlines, punchy synth hits.",
+      "kind": "both",
+      "works_with": "no-footage",
+      "themes": "none",
+      "approved": true,
+      "settings": "saas-launch-teaser/settings.json",
+      "recipe": "saas-launch-teaser/recipe.md",
+      "needs": "A piece of software or an app and what it does: its name, its features in a few words, and the facts you want said. Nothing is filmed.",
+      "asks": [],
+      "preview": "saas-launch-teaser/preview.mp4",
+      "poster": "saas-launch-teaser/poster.jpg",
+      "poster_s": 12.5
+    },
+    {
+      "id": "podcast-split-screen",
+      "style": "conversation",
+      "fits": [
+        "conversation"
+      ],
+      "label": "Podcast clip",
+      "line": "A conversation cut like the big podcast clip channels: the speaker solo, a 50/50 split for back-and-forth, the wide for laughs, punch-ins, quick cutaways and big animated captions in each speaker's colour.",
+      "kind": "short",
+      "works_with": "footage",
+      "themes": "none",
+      "approved": true,
+      "settings": "podcast-split-screen/settings.json",
+      "recipe": "podcast-split-screen/recipe.md",
+      "needs": "Two people in a real back-and-forth on two or three cameras in sync (one on each person and a wide of both is best; one wide shot with room to crop works), clear sound of both voices.",
+      "asks": [],
+      "preview": "podcast-split-screen/preview.mp4",
+      "poster": "podcast-split-screen/poster.jpg",
+      "poster_s": 9.63
+    },
+    {
+      "id": "kinetic-type-manifesto",
+      "style": "ai-explainer",
+      "fits": [
+        "ai-explainer"
+      ],
+      "label": "Kinetic Typography Manifesto",
+      "line": "A message made only of words: giant type that snaps, scales, flips colour and wipes on the beat, with an impact hit on every slam.",
+      "kind": "both",
+      "works_with": "no-footage",
+      "themes": "none",
+      "approved": true,
+      "settings": "kinetic-type-manifesto/settings.json",
+      "recipe": "kinetic-type-manifesto/recipe.md",
+      "needs": "A message, a manifesto or a few lines you want said, and the facts behind them. Nothing is filmed.",
+      "asks": [],
+      "preview": "kinetic-type-manifesto/preview.mp4",
+      "poster": "kinetic-type-manifesto/poster.jpg",
+      "poster_s": 11.8
     }
   ],
   "folders": [

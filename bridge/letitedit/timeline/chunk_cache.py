@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 import letitedit.core.quiet_subprocess as quiet_subprocess
 import numpy as np
+from letitedit.core import host  # noqa: E402
 
 VERSION = 2
 SIDE = 64
@@ -52,7 +53,8 @@ def record(path, expected, verified=True):
 
 
 def renderer_signature(app):
-    paths = [Path(app) / 'melt.exe', *Path(app).glob('*.dll'), *Path(app).glob('lib/mlt-7/*.dll')]
+    paths = [host.app_program('melt', app), *Path(app).glob('*.dll'), *Path(app).glob('lib/mlt-7/*.dll'),
+             *([] if host.WINDOWS else [p for group in host.engine_files(app) for p in group])]
     stats = [(str(path), path.stat().st_size, path.stat().st_mtime_ns) for path in sorted(set(paths))]
     return hashlib.sha256(json.dumps(stats).encode()).hexdigest()
 

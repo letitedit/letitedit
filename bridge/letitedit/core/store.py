@@ -19,6 +19,8 @@ import time
 import uuid
 from pathlib import Path
 
+from letitedit.core import host
+
 
 def read_json(path):
     # a cloud drive's Windows filesystem can briefly hide a file during an atomic replace: a progress poll must not
@@ -53,7 +55,6 @@ def inside(path, root):
 @contextlib.contextmanager
 def file_lock(path, busy='Another operation owns this project/editor; wait for its job.'):
     """An OS-owned lock: released when the program ends, even by a crash."""
-    import msvcrt
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a+b') as f:
@@ -62,11 +63,11 @@ def file_lock(path, busy='Another operation owns this project/editor; wait for i
             f.flush()
         f.seek(0)
         try:
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            host.lock_byte(f)
         except OSError:
             raise RuntimeError(busy)
         try:
             yield
         finally:
             f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            host.unlock_byte(f)

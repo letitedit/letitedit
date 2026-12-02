@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=letitedit
+GenericName=Video editor
+Comment=Edit videos with your own AI
+Exec="@ROOT@/letitedit" %f
+Icon=letitedit
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-letitedit-mlt;
+StartupWMClass=letitedit

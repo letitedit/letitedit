@@ -11,8 +11,11 @@ install, a test):
                      bridge\\ (a str: not normalised, LETITEDIT_ROOT not read).
     BRIDGE_TEXT      bridge\\ the same way, as dirname(abspath(__file__)) gave it from a module in bridge\\.
 """
+import hashlib
+import json
 import os
 from pathlib import Path
+import tempfile
 
 # bridge\letitedit\core\paths.py: four folders up is the install folder, as dirname(dirname(abspath(__file__))) was
 # from a module in bridge\ (abspath, not resolve: the same text the old one-liner gave, junctions and all)
@@ -22,9 +25,54 @@ BRIDGE_TEXT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
 _ROOT_TEXT = ROOT_TEXT
 
 CODE_ROOT = Path(__file__).resolve().parents[3]
+if os.name != 'nt' and (CODE_ROOT / '.prefix').is_symlink():
+    CODE_ROOT = (CODE_ROOT / '.prefix').resolve()
+    ROOT_TEXT = _ROOT_TEXT = str(CODE_ROOT)
+    BRIDGE_TEXT = str(CODE_ROOT / 'bridge')
 BRIDGE = CODE_ROOT / 'bridge'
 
 
 def install_root():
     """LETITEDIT_ROOT, else the folder above bridge\\: os.path.normpath of it, as a str."""
     return os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _ROOT_TEXT)
+
+
+def stage_grant_name(path, suffix):
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest() + suffix
+
+
+def record_stage_output(path, *, folder=False, listing=False, ledger=None):
+    """A tool minted this output for its caller. Only stage servers keep grants, outside the model's writable area."""
+    ledger = ledger or os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS')
+    if ledger:
+        try:
+            supplied = Path(path)
+            target = supplied.resolve()
+            if not supplied.is_symlink() and (target.is_dir() if folder or listing else target.is_file()):
+                suffix = '.listing' if listing else '.folder' if folder else '.file'
+                entry = Path(ledger) / stage_grant_name(target, suffix)
+                with entry.open('x', encoding='utf-8') as stream:
+                    json.dump(str(target), stream)
+        except (OSError, RuntimeError):
+            pass  # Already recorded, or the grant could not be saved. The tool's own result still stands.
+    return path
+
+
+def record_stage_outputs(*made):
+    """Receipts for what a render produced or reused from its verified cache: each existing file, or a folder of
+    frames as a folder. Nothing outside an unattended stage."""
+    if os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'):
+        for path in made:
+            if path:
+                record_stage_output(path, folder=Path(path).is_dir())
+    return made
+
+
+def create_tool_output_folder(path):
+    """An unattended tool gets its own empty output directory, even when two calls choose the same name."""
+    if not os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'):
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    own = Path(tempfile.mkdtemp(prefix=path.name + '-', dir=path.parent))
+    return record_stage_output(own, folder=True)

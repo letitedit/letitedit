@@ -447,7 +447,7 @@ void NewVideoDialog::scanMedia()
     const QString cache = leSettings().fileName() + QStringLiteral(".media-cache.json");
     scan->start(aiChatSettings().value("python").toString(),
         {aiRootPath(QStringLiteral("bridge/new_video_media.py")), path,
-         aiRootPath(QStringLiteral("app/ffprobe.exe")), cache});
+         aiAppProgram(QStringLiteral("ffprobe")), cache});
 }
 
 } // namespace NewVideo

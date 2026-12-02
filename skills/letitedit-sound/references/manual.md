@@ -44,6 +44,15 @@ every number is a default to tune.
 
 ## 7. Natural and protected sound
 
+- **When separation is unavailable:** clean handles, a lower/ducked original sound under music, or cutting only the
+  affected stretch's sound preserve more of the scene than putting every clip through a narrow band. This is an
+  editorial fallback, not a separation algorithm [GEN]. FFmpeg's [lowpass filter](https://ffmpeg.org/ffmpeg-filters.html#lowpass)
+  attenuates frequencies above its cutoff; its [highpass filter](https://ffmpeg.org/ffmpeg-filters.html#highpass)
+  attenuates those below it. Both act on the whole signal, including ambience and action, rather than isolating a
+  voice. Its [volume filter](https://ffmpeg.org/ffmpeg-filters.html#volume) scales the signal's level; quiet words can
+  remain intelligible. Choose per stretch, listen to the result, and state that separation was unavailable and where
+  original sound was cut. These filter facts support the caution; the fallback choice is editorial judgment.
+
 - **Protect what carries meaning:** the brief's `protected` ranges, `must_keep` sound moments, a punchline and the
   laugh after it, a proving sound. Pass each as a timeline range to soundtrack `protect` (`duck_deep`: music 20 dB
   under the natural sound; `drop_out`: the music leaves and returns), or a `score` zone at `quiet` (-24). Never a

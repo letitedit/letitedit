@@ -43,8 +43,9 @@ ROOT = Path(os.environ.get('LETITEDIT_ROOT', Path(__file__).resolve().parents[3]
 SOURCE_BRIDGE = Path(__file__).resolve().parents[3] / 'bridge'
 sys.path.insert(0, str(SOURCE_BRIDGE if (SOURCE_BRIDGE / 'ai_clis.py').exists() else ROOT / 'bridge'))
 import ai_clis  # noqa: E402 - from the bridge folder above
+from letitedit.core import host  # noqa: E402
 APP = ROOT / 'app'
-FFMPEG, WHISPER = APP / 'ffmpeg.exe', APP / 'whisper-cli.exe'
+FFMPEG, WHISPER = host.app_program('ffmpeg', APP), host.app_program('whisper-cli', APP)
 MODEL = next(iter(sorted((ROOT / 'models').glob('ggml-*.bin'), key=lambda p: p.stat().st_size)), None)
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
@@ -53,6 +54,14 @@ PANEL_POLL_S = 2      # how often to look for the answer of a review running in 
 TRANSCRIPT_MAX = 60000
 PLAN_MAX = 6000
 MOTION_SHEET_MAX = 12000   # the timing sheet of a dense video (about 150 events)
+# T396: a video made from code is held to a motion-design launch reel (letitedit-motion section 10), unless its Look asks
+# for plainness on purpose.
+CODE_MADE_BAR = (
+    "If the video is made from code (drawn or animated, with no filmed footage), hold it to a good motion-design launch reel. "
+    "Flag, with the times: frames that are one flat layer (only text or one card on a plain colour, nothing alive behind or in "
+    "front); scene changes that are all hard cuts or fades between unrelated cards, or one transition used again and again (a "
+    "slideshow); moves that are linear or arrive without weight. A whole video like that is a major. Not when the Look's recipe "
+    "asks for a plain, flat or still style on purpose: then judge it against the recipe.\n\n")
 # the kind of video (letitedit-modes): each mode file's gate section ends with the questions the critic should answer
 MODES = Path(__file__).resolve().parents[2] / 'letitedit-modes' / 'references'
 MODE_FILES = {'story': 'story-vlog.md', 'tutorial': 'tutorial-explainer.md', 'interview': 'interview-podcast.md',
@@ -315,7 +324,15 @@ def _ask_claude(exe, prompt, pages, cwd, model, effort):
                 input=f'Look at every one of these image files first, in order: {files}\n\n' + prompt)
 
 
-ASK = {'claude': _ask_claude, 'codex': _ask_codex}    # one entry per AI
+def _ask_antigravity(exe, prompt, pages, cwd, model, effort):
+    from letitedit.app import antigravity_session
+    try:
+        return antigravity_session.ask_once(prompt, images=pages, model=model, effort=effort, timeout=ASK_TIMEOUT)
+    except (ValueError, RuntimeError) as error:
+        return subprocess.CompletedProcess(['agy', 'acp'], 1, stdout='', stderr=str(error))
+
+
+ASK = {'claude': _ask_claude, 'codex': _ask_codex, 'antigravity': _ask_antigravity}    # one entry per AI
 
 
 def _ask(engine, exe, prompt, pages, cwd, model=None, effort=None):
@@ -339,9 +356,17 @@ def _show_in_panel(request_file, out, project):
     row = next((r for r in rows if same(r.get('project'), project)), None)         or next((r for r in rows if r['instance_id'] == os.environ.get('LETITEDIT_INSTANCE')), None)         or (rows[0] if len(rows) == 1 else None)
     if not row:
         return None
+    params = {'request': str(request_file), 'out': str(out)}
+    if os.environ.get('LETITEDIT_STUDIO_LEGACY_CRITIC') == '1':
+        settings = ai_clis.chat_settings()
+        order = ai_clis.critic_order(None, settings.get('engine'))
+        engine = next((e for e in order if ai_clis.find(e, settings)), None)
+        if engine is None:
+            return None
+        params['engine'] = engine
     try:
         with inst.scope(row['instance_id']), ShotcutBridge(timeout=30) as b:
-            answer = b.call('chat_review', {'request': str(request_file), 'out': str(out)})
+            answer = b.call('chat_review', params)
     except Exception:  # noqa: BLE001 - an older window, or one that went away
         return None
     return answer.get('engine') if answer.get('started') else None
@@ -441,6 +466,8 @@ def run_review(prompt, pages, out, prefer=None, project=None, tier='person'):
     failed, signed_out, tail = [], [], ''
     for engine in ai_clis.critic_order(prefer or os.environ.get('LETITEDIT_CRITIC_ENGINE'), who):
         exe = ai_clis.find(engine, settings)
+        if engine == 'antigravity':
+            exe = 'headless-acp'  # the adapter resolves only its own pinned copy, never the chat connector
         if not exe:
             continue          # not on this PC: never mentioned
         if ai_clis.signed_in(engine, exe) is False:
@@ -454,7 +481,8 @@ def run_review(prompt, pages, out, prefer=None, project=None, tier='person'):
         model, effort = picked['model'], picked['effort']
         if tier == 'cheap':
             import panel
-            model, effort = panel.CHEAP[engine]
+            default_model = ai_clis.AIS.get(engine, {}).get('default_model') or model
+            model, effort = panel.CHEAP.get(engine, (default_model, 'low'))
         try:
             # never in the video's folder: under a folder with an AGENTS.md (ours, in a test) a reviewer takes it as instructions
             result = _ask(engine, exe, prompt, pages, tempfile.gettempdir(), model or None, effort or None)
@@ -468,6 +496,10 @@ def run_review(prompt, pages, out, prefer=None, project=None, tier='person'):
         review = _answer(text)
         if review is not None:
             review.update(engine=engine, model=model or None, effort=effort or None, same_vendor=same, attempts=failed)
+            if engine == 'antigravity' and hasattr(result, 'model'):
+                review.update(model=result.model, effort=result.effort)
+                if result.model_note:
+                    review['model_note'] = result.model_note
             if getattr(result, 'speed_notice', None):
                 review['speed_notice'] = result.speed_notice
             if usage:
@@ -517,6 +549,7 @@ def run_panel(a, out, got):
            'look_recipe': got['look_recipe'], 'theme': panel.theme_text(brief), 'memory_text': got['memory_text'],
            'plan_text': got['plan_text'], 'questions': ' '.join(f'[{m}] {q}' for m, q in got['questions']),
            'mode_files': [MODES / MODE_FILES[m] for m in got['modes']], 'code_findings': bundle.get('code_findings'),
+           'review_questions': bundle.get('review_questions'),
            'words': got['words'], 'unheard_note': got.get('unheard_note') or '', 'numbers': got['numbers'],
            'motion': summary,
            'pages_for': {'story': got['pages'], 'captions': got['pages'] + text_frames,
@@ -549,7 +582,7 @@ def main():
     ap.add_argument('--kind', choices=['short', 'long'], required=True)
     ap.add_argument('--brief', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--engine', choices=['codex', 'claude'])
+    ap.add_argument('--engine', choices=['codex', 'claude', 'antigravity'])
     ap.add_argument('--bundle')
     ap.add_argument('--story-plan')
     ap.add_argument('--project')
@@ -649,6 +682,7 @@ def main():
            "at once, impact sounds against their picture, stutter and flashes; its findings are in the review already, so "
            "don't repeat them: add only what the frames show. You can't hear the sound effects: say nothing about how they "
            f"sound. The timing sheet:\n{motion_sheet}\n\n" if motion_pages or motion_sheet else '')
+        + CODE_MADE_BAR
         + "Consider story (can you retell it; does it keep its promise), pacing, shot choice, sound (from the "
         "transcript and measurements), on-screen text and captions (readable, correct, not covering the action), and "
         "every requirement in the brief. A caption or graphic that looks faint on one tile may be caught mid-fade: call it dim "

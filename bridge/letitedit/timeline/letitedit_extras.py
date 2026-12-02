@@ -1,14 +1,15 @@
 """Helpers that need no running editor: new empty projects, a profile written into project XML, the export
 engine's path and its render presets."""
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import os
 import re
 from math import gcd
 
-APP_DIR = (_SAI_ROOT + '\\app')
-MELT = os.path.join(APP_DIR, "melt.exe")
+APP_DIR = os.path.join(_SAI_ROOT, 'app')
+MELT = str(host.app_program('melt', APP_DIR))
 
 
 def new_project(path, width=1080, height=1920, fps=30, claim=True):

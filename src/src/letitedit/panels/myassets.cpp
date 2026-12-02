@@ -22,9 +22,9 @@
 #include "letitedit/workspace/focusworkspace.h"
 #include "letitedit/letitedit.h"
 #include "mainwindow.h"
+#include "util.h"
 
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -171,7 +171,7 @@ public:
             if (m_folder.isEmpty())
                 return;
             QDir().mkpath(m_folder);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(m_folder));
+            Util::openUrl(QUrl::fromLocalFile(m_folder));
         });
         top->addWidget(open);
         top->addStretch(1);

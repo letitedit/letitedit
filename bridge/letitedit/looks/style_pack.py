@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-STYLE_ROOT = Path(os.environ.get('LETITEDIT_STYLES', (_SAI_ROOT + '\\style-packs')))
+STYLE_ROOT = Path(os.environ.get('LETITEDIT_STYLES', os.path.join(_SAI_ROOT, 'style-packs')))
 FORMAT = 'letitedit-style/3'
 # formats load() reads: v3 is v2 plus fields, so v2 files (and the older dev copy's name for v2) read as they are
 READS = ('letitedit-style/3', 'letitedit-style/2', 'shotcut-ai-style/2')

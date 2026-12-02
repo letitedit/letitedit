@@ -122,11 +122,17 @@ These fields and rules hold at every stage and in every revision.
 - `song` (optional): a song file the video is cut to and the person adds in the phone app when posting, so it is never in the upload
   (letitedit-sound section 13). A person who gives a song and nothing else gets this; nothing more is asked.
 - Hard wishes become fields the gate checks on the render (`letitedit_review_bundle`), so they survive every revision:
-  `must_keep` (lines, or moments `{"source": <file>, "from": s, "to": s}`), `must_avoid`, `claims` (exact names and
+  `must_keep` (quoted lines `{"line": "the person's exact words"}`, or moments `{"source": <file>, "from": s, "to": s}`),
+  `required_moments` (semantic wishes `{"kind": "audiovisual", "description": "Show the setup before the failure"}`;
+  `kind` may also be `visual` or `sound`), `must_avoid`, `claims` (exact names and
   numbers, spelled right in captions: `"$12"`, `"Acme"`), `ending` (the last line or shot), `narration`
   (`"none"` | `"own voice"` | `"ai voice ok"`), `protected` (source ranges that stay whole when used),
   `required_lines`, `pace` (optional: the person's own limits, `{"cuts_per_min": 20}`; they make that check
   blocking). `tone` and `desired_response` go to the critic.
+  `required_lines` holds actual quoted speech, never your prose summary of what a speaker means. For a requested beat,
+  use `required_moments`; map its source range and transcript evidence in the log and its order in the story plan.
+  The reviewer judges whether the export delivers that meaning and order. A source-range requirement checks whether
+  that footage survives. Keep exact numbers in `claims`; do not invent an exact compound phrase from separate spoken clauses.
   "Keep the joke, no voiceover, end on the sunset" is three checked fields, not a hope. Only the person's own wishes
   go in these fields. Your choices (a moment you plan to use, the channel name, a line you like) belong in the story
   plan: as brief fields they make the gate block your own edit when you change your mind [OURS].

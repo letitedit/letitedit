@@ -261,9 +261,17 @@ def _check_known(job, knowledge, problems):
     layouts = knowledge.get('layouts')
     if layouts is not None and job.get('kind') == 'still' and inp.get('layout') not in layouts:
         problems.append(_problem('inputs.layout', 'layout_unknown', f'No stills layout "{inp.get("layout")}".'))
-    engines = knowledge.get('ai_available')
     engine = (job.get('ai') or {}).get('engine')
-    if engines is not None and engine and engine not in engines:
+    allowed = contract.ai_engines(job.get('contract_version'))
+    choices = [('ai.engine', engine)]
+    if job.get('kind') == 'capabilities':
+        choices.append(('inputs.ai.engine', (inp.get('ai') or {}).get('engine')))
+    for field, asked in choices:
+        if asked and asked not in allowed:
+            problems.append(_problem(field, 'invalid_job', f'{asked} needs Studio contract 1.7 or later.'))
+            return
+    engines = knowledge.get('ai_available') if engine else None
+    if engines is not None and engine not in engines:
         problems.append(_problem('ai.engine', 'ai_unavailable',
                                  f'{engine} is not installed or signed in on this PC; letitedit never switches to '
                                  'another AI by itself.'))

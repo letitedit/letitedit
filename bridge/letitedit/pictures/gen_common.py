@@ -16,9 +16,10 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 FORMATS = ('mp4', 'mov', 'png')   # mp4 = H.264 yuv420p; mov = ProRes 4444 with alpha; png = folder of RGBA PNGs
 
 
@@ -51,7 +52,8 @@ def font(name='Inter', size=32, weight=600):
         import letitedit.catalogs.fonts as fonts
         return fonts.pil_font(name, max(4, int(size)), weight=int(weight))
     except Exception:  # noqa: BLE001
-        for f in ('C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf'):
+        for f in (('C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf') if host.WINDOWS else
+                  (host.system_font('segoeuib.ttf'), host.system_font('arialbd.ttf'))):
             if Path(f).exists():
                 return ImageFont.truetype(f, max(4, int(size)))
         return ImageFont.load_default()

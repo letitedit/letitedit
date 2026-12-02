@@ -37,9 +37,10 @@ import time
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
-FFMPEG = ROOT / 'app' / 'ffmpeg.exe'
+FFMPEG = host.app_program('ffmpeg', ROOT / 'app')
 CACHE = Path(os.environ.get('LETITEDIT_CACHE', str(ROOT / 'cache'))) / 'what-was-filmed'
 YUNET = Path(os.environ.get('LETITEDIT_VFX', str(ROOT / 'vfx'))) / 'models' / 'yunet_2023mar.onnx'
 LOOKS = Path(os.environ.get('LETITEDIT_LOOKS') or (ROOT / 'looks'))
@@ -112,7 +113,7 @@ def _duration(cap):
 
 
 def _probe_duration(path):
-    probe = FFMPEG.with_name('ffprobe.exe')
+    probe = FFMPEG.with_name(host.exe('ffprobe'))
     try:
         r = subprocess.run([str(probe), '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(path)],
                            capture_output=True, text=True, timeout=5)

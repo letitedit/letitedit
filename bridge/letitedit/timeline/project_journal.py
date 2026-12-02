@@ -22,6 +22,7 @@ import re
 import time
 import uuid
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 ACTOR_ENV = 'LETITEDIT_ACTOR'
 DEFAULT_ACTOR = 'agent'
@@ -50,6 +51,9 @@ CLIENT_NAMES = (('codex', 'codex'), ('claude', 'claude'))   # (part of a process
 def client_actor(pid=None):
     """The actor name of the app this tool server runs under, from the names of the processes above this one
     (nearest first, CLIENT_NAMES), or None."""
+    if os.name != 'nt':
+        table = host.process_table()
+        return _actor_above({p: (parent, name.lower()) for p, (parent, name) in table.items()}, pid)
     try:
         import ctypes
         from ctypes import wintypes
@@ -72,8 +76,13 @@ def client_actor(pid=None):
                 ok = k32.Process32Next(snap, ctypes.byref(e))
         finally:
             k32.CloseHandle(snap)
-    except Exception:  # noqa: BLE001 - not Windows, or no snapshot
+    except Exception:  # noqa: BLE001 - no snapshot
         return None
+    return _actor_above(info, pid)
+
+
+def _actor_above(info, pid):
+    """The first of CLIENT_NAMES in the process names from `pid` upwards; info: {pid: (parent, name in lower case)}."""
     cur, seen = int(pid or os.getpid()), set()
     while cur and cur not in seen and len(seen) < 32:
         seen.add(cur)

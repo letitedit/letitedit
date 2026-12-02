@@ -34,6 +34,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 SETTING = 'new_video_runner'
 ENV = 'LETITEDIT_NEW_VIDEO_RUNNER'
@@ -60,27 +61,59 @@ def enabled():
     return session_runner.enabled()
 
 
+def selected_look_files(identity, given=()):
+    """The requested recipe and its named measurements. Never grant the whole My Looks folder."""
+    from letitedit.looks import look_check
+    return look_check.look_files(identity, given)
+
+
 def facts(request, folder):
     """The typed request's facts (the record New video keeps in the save folder), else the request text's, plus the
     footage paths."""
-    from letitedit.app import new_video_request as typed
+    from letitedit.app import new_video_request as typed, what_was_filmed
     record = None
     try:
         record = typed.read(folder) if folder else None
     except (typed.RequestError, OSError):
         record = None
+    found = re.search(r'from (?:these files:|the folder) (.+?)(?: \(use the letitedit skills| in Turbo mode\.)', request)
+    footage_paths = [p.strip() for p in found.group(1).split(';') if p.strip()] if found else []
     if record:
         out = dict(typed.facts(record))
         footage = record.get('footage') or {}
         out['footage'] = [p for p in (footage.get('files') or []) if p] or \
             ([footage['folder']] if footage.get('folder') else [])
         out['source'] = 'typed record'
-        return out
-    out = dict(typed.facts_from_text(request))
-    found = re.search(r'from these files: (.+?)(?: \(use the letitedit skills| in Turbo mode\.)', request) or \
-        re.search(r'from the folder (.+?)(?: \(use the letitedit skills| in Turbo mode\.)', request)
-    out['footage'] = [p.strip() for p in found.group(1).split(';') if p.strip()] if found else []
-    out['source'] = 'request text'
+        # A copied or stale record beside a project is not authority for the current launch.
+        if typed.render(record).strip() == request.strip():
+            r = typed.normalize(record)
+            look = r['look']
+            files = selected_look_files(look['id'] or look['style'], look['files'])
+            if not r['no_footage']:
+                files.extend(footage.get('files') or what_was_filmed.media_files(out['footage']))
+            inputs = r['inputs'] or {}
+            files.append(inputs.get('record_path'))
+            for box in inputs.get('boxes', []):
+                files.extend(box.get('files', []))
+            if r['modern']:
+                if r['no_footage']:
+                    files.extend(r['references'])
+                if r['music'] in ('own', 'trending'):
+                    files.append(r['music_file'])
+                theme = r['theme']
+                choices = theme['shown'] if theme['mode'] == 'pick' else theme['chosen']
+                if choices:
+                    for entry in choices:
+                        files.extend((entry['recipe'], entry['recipe_shared']))
+                elif theme['own']:
+                    files.append(theme['own']['recipe'])
+            out['source_files'] = [p for p in files if p]
+            return out
+    else:
+        out = dict(typed.facts_from_text(request), footage=footage_paths, source='request text')
+    # Older dialogs only sent text. Only the generated opening source field can grant media, never later prose.
+    if found and request[:found.start()] == 'Make a first cut ':
+        out['source_files'] = what_was_filmed.media_files(footage_paths)
     return out
 
 
@@ -158,8 +191,7 @@ def runner_request(request, project):
 
 
 def work_dir(project):
-    base = os.environ.get(RUNS_ENV) or str(Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'letitedit' /
-                                           'new-video-runs')
+    base = os.environ.get(RUNS_ENV) or str(host.local_data() / 'letitedit' / 'new-video-runs')
     return Path(base) / hashlib.sha1(str(Path(project).resolve()).lower().encode('utf-8')).hexdigest()[:16]
 
 
@@ -271,7 +303,8 @@ def run(options, emit, stop=None, runner_factory=None):
     wd.mkdir(parents=True, exist_ok=True)
     make = runner_factory or session_runner.Runner
     runner = make(project, runner_request(request, project), engine=engine, settings=settings, work_dir=wd,
-                  check=stop.check, note=lambda text: emit({'event': 'progress', 'message': text}), env=env)
+                  check=stop.check, note=lambda text: emit({'event': 'progress', 'message': text}), env=env,
+                  source_files=info.get('source_files', ()))
     try:
         runner.preflight()
     except session_runner.RunnerError as e:

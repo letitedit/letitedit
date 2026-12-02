@@ -38,28 +38,25 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
+from letitedit.core import media  # noqa: E402
 
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'fix'
-MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models')))
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-VIDSTAB_FFMPEG = Path(os.environ.get('LETITEDIT_VIDSTAB_FFMPEG', MODELS / 'ffmpeg-vidstab' / 'extracted' /
-                                     'ffmpeg-n8.1-latest-win64-gpl-8.1' / 'bin' / 'ffmpeg.exe'))
-if not os.environ.get('LETITEDIT_VIDSTAB_FFMPEG') and not VIDSTAB_FFMPEG.exists():
-    # a dated BtbN build (model_fetch pins one) unpacks into its own folder name
-    VIDSTAB_FFMPEG = next(iter(sorted((MODELS / 'ffmpeg-vidstab' / 'extracted').glob('ffmpeg-*/bin/ffmpeg.exe'))),
-                          VIDSTAB_FFMPEG)
-DEEP_FILTER = Path(os.environ.get('LETITEDIT_DEEP_FILTER', MODELS / 'deepfilternet' /
-                                  'deep-filter-0.5.6-x86_64-pc-windows-msvc.exe'))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'fix'
+MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+VIDSTAB_FFMPEG = media.fetched_ffmpeg()      # may not exist yet (_vidstab fetches it)
+DEEP_FILTER = Path(os.environ.get('LETITEDIT_DEEP_FILTER', MODELS / 'deepfilternet' / (
+    'deep-filter-0.5.6-x86_64-pc-windows-msvc.exe' if host.WINDOWS else 'deep-filter-0.5.6-x86_64-unknown-linux-musl')))
 WORKER = HERE / 'fix_worker.py'
 ENGINE_VERSION = 1
 KINDS = ('night', 'shake', 'punch', 'voice')
 VIDEO_KINDS = ('night', 'shake', 'punch')
-FONT = r'C:\Windows\Fonts\segoeui.ttf'
+FONT = str(host.system_font('segoeui.ttf'))
 
 COMMON = {
     'crf': 14,                  # x264 quality of the repaired copy (lower = bigger, closer to lossless)
@@ -254,17 +251,11 @@ FIX_MODELS = {'scunet': ['scunet'], 'realesrgan-x2plus': ['realesrgan'], 'reales
 
 
 def _vidstab(required):
-    """The vid.stab FFmpeg: on first use downloaded (manifest 'ffmpeg-vidstab', 184 MB) - required: errors raise;
-    otherwise a refused / failed download leaves ffmpeg's own deshake to be used."""
+    """The vid.stab FFmpeg (media.fetched_ffmpeg, the build text layers use too): on first use downloaded (manifest
+    'ffmpeg-vidstab', 184 MB) - required: errors raise; otherwise a refused / failed download leaves ffmpeg's own deshake
+    to be used. Off Windows there is no download: 'auto' is ffmpeg's own deshake."""
     global VIDSTAB_FFMPEG
-    if not VIDSTAB_FFMPEG.exists() and not os.environ.get('LETITEDIT_VIDSTAB_FFMPEG'):
-        import letitedit.core.first_use as first_use
-        if required:
-            first_use.need(models=['ffmpeg-vidstab'], feature='shake fix (vid.stab)')
-        else:
-            first_use.optional(['ffmpeg-vidstab'], feature='shake fix (vid.stab)')
-        VIDSTAB_FFMPEG = next(iter(sorted((MODELS / 'ffmpeg-vidstab' / 'extracted').glob('ffmpeg-*/bin/ffmpeg.exe'))),
-                              VIDSTAB_FFMPEG)
+    VIDSTAB_FFMPEG = media.fetched_ffmpeg('shake fix (vid.stab)', required)
     return VIDSTAB_FFMPEG
 
 

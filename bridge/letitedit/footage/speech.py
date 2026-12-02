@@ -16,6 +16,7 @@ when another process is waiting for GPU memory (the next transcription starts it
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import contextlib
@@ -29,9 +30,9 @@ import tempfile
 import threading
 from pathlib import Path
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'transcripts'
-FFMPEG = Path((_SAI_ROOT + '\\app\\ffmpeg.exe'))
-FFPROBE = Path((_SAI_ROOT + '\\app\\ffprobe.exe'))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'transcripts'
+FFMPEG = Path(str(host.app_program('ffmpeg', os.path.join(_SAI_ROOT, 'app'))))
+FFPROBE = Path(str(host.app_program('ffprobe', os.path.join(_SAI_ROOT, 'app'))))
 MODEL = os.environ.get('LETITEDIT_WHISPER_MODEL', 'medium.en')          # CPU model
 GPU_MODEL_ID = 'whisper-large-v3-turbo'     # the better model's entry in the model list
 CPU_MODEL_ID = 'faster-whisper-medium-en'    # its entry in the model list (models-manifest.json)
@@ -39,11 +40,11 @@ GPU_MODEL = os.environ.get('LETITEDIT_WHISPER_GPU_MODEL', 'large-v3-turbo')
 # GPU whisper's Python: LETITEDIT_WHISPER_GPU_PYTHON, else <root>\envs\whisper_gpu (built by env_build.py), else
 # the uv tool 'openai-whisper' in %APPDATA% (where the first one on the build PC lives).
 GPU_PYTHON = os.environ.get('LETITEDIT_WHISPER_GPU_PYTHON') or next(
-    (p for p in (os.path.join(os.environ.get('LETITEDIT_ENVS') or os.path.join(_SAI_ROOT, 'envs'), 'whisper_gpu',
-                              'Scripts', 'python.exe'),
-                 os.path.join(os.environ.get('APPDATA', ''), 'uv', 'tools', 'openai-whisper', 'Scripts', 'python.exe'))
+    (p for p in (str(host.venv_python(os.path.join(os.environ.get('LETITEDIT_ENVS') or os.path.join(_SAI_ROOT, 'envs'),
+                                                   'whisper_gpu'))),
+                 str(host.venv_python(host.uv_tool('openai-whisper'))))
      if os.path.exists(p)),
-    os.path.join(os.environ.get('APPDATA', ''), 'uv', 'tools', 'openai-whisper', 'Scripts', 'python.exe'))
+    str(host.venv_python(host.uv_tool('openai-whisper'))))
 WORKER = _paths.BRIDGE / 'whisper_gpu_worker.py'
 LONG = 20 * 60
 NO_WINDOW = 0x08000000
@@ -391,7 +392,7 @@ def bursts(path, start, end, min_pause=0.2):
     `stretched`) shows here as several bursts with pauses between them, each a word, a false start or a breath."""
     import subprocess
     import numpy as np
-    ffmpeg = _paths.CODE_ROOT / 'app' / 'ffmpeg.exe'
+    ffmpeg = host.app_program('ffmpeg', _paths.CODE_ROOT / 'app')
     a, b = float(start), float(end)
     raw = subprocess.run([str(ffmpeg), '-v', 'error', '-ss', f'{a:.3f}', '-t', f'{b - a:.3f}', '-i', str(path), '-vn', '-ac', '1',
                           '-ar', '16000', '-f', 's16le', '-'], capture_output=True, timeout=120).stdout

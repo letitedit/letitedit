@@ -55,6 +55,7 @@ def _when(text):
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 class Antigravity(acp_client.Adapter):
     def env(self, base, profile, temp):
         out = {k: v for k, v in base.items() if not STRIP.search(k)}
@@ -139,6 +140,8 @@ class Antigravity(acp_client.Adapter):
     # --- the download
     def install(self, home, say, url=None):
         """Downloads the pinned connector from Google's address, checks it, proves it by starting it, and only then puts it in place."""
+        if not host.WINDOWS and not (url or os.environ.get('LETITEDIT_ANTIGRAVITY_URL')):
+            raise ValueError(host.windows_only("letitedit's Antigravity connector"))
         home = Path(home)
         target = home / 'connector'
         note = target / INSTALLED_NOTE

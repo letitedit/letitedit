@@ -1940,8 +1940,9 @@ def _plans_dir():
 
 
 def _save_plan(plan):
-    (_plans_dir() / f"{plan['plan_id']}.json").write_text(json.dumps(plan, indent=1, default=_jsonable),
-                                                          encoding='utf-8')
+    path = _plans_dir() / f"{plan['plan_id']}.json"
+    path.write_text(json.dumps(plan, indent=1, default=_jsonable), encoding='utf-8')
+    _paths.record_stage_output(path)
 
 
 def _jsonable(o):

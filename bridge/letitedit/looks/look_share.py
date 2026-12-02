@@ -35,6 +35,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 REAL_URL = 'https://looks.letitedit.app'
 FORMAT = 'letitedit-shared-look/1'
@@ -80,8 +81,7 @@ def folder(explicit=None):
         return Path(named)
     name, instances = _instance()
     if name == 'main':
-        local = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')
-        return Path(local) / 'letitedit' / 'sharing'
+        return host.local_data(windows_default=lambda: Path.home() / 'AppData' / 'Local') / 'letitedit' / 'sharing'
     if instances is not None:
         try:
             profile = json.loads((instances.ROOT / name / 'editor.json').read_text(encoding='utf-8-sig'))
@@ -205,9 +205,13 @@ def app_version():
 # ----------------------------------------------------------------------------------------------- what is sent
 
 def _display_name():
-    """The Windows account's full name (\"First Last\"), when Windows has one."""
+    """The account's full name (\"First Last\"), when the system has one."""
     if os.name != 'nt':
-        return ''
+        try:
+            import pwd
+            return pwd.getpwuid(os.getuid()).pw_gecos.split(',')[0]
+        except (ImportError, KeyError, OSError):
+            return ''
     try:
         import ctypes
         size = ctypes.c_ulong(256)

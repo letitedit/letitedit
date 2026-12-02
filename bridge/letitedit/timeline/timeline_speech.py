@@ -26,6 +26,67 @@ def _muted(item):
     return any(e == 'mute' or (isinstance(e, dict) and 'mute' in e) for e in item.get('effects', []))
 
 
+def speech_suppression(item):
+    """An explicit, static item effect that removes intelligible speech, or None.
+
+    Only literal gain and a simple serial ffmpeg audio chain are understood. Expressions, enabled ranges,
+    keyframes and complex graphs are not interpreted. Unknown gain processing keeps the volume expectation.
+    """
+    if _muted(item):
+        return 'mute'
+    gain, gain_known, lowpass = 0.0, True, None
+    for effect in item.get('effects', []):
+        if not isinstance(effect, dict):
+            continue
+        if 'gain' in effect:
+            try:
+                gain += float(effect['gain'])
+            except (ValueError, TypeError):
+                gain_known = False
+        if 'filter' in effect:
+            gain_known = False
+        graph = effect.get('ffmpeg', {})
+        graph = graph.get('audio') if isinstance(graph, dict) else None
+        if not graph:
+            continue
+        if not isinstance(graph, str) or any(c in graph for c in "[];'\\"):
+            gain_known = False
+            continue
+        nodes = [node.strip().partition('=') for node in graph.split(',')]
+        if any(name not in ('lowpass', 'highpass', 'volume', 'anull') or 'enable=' in args
+               for name, _, args in nodes):
+            gain_known = False
+            continue
+        for name, _, args in nodes:
+            parts = args.split(':')
+            options = dict(p.split('=', 1) for p in parts if '=' in p)
+            value = parts[0] if '=' not in parts[0] else None
+            if name == 'lowpass':
+                value = options.get('f', options.get('frequency', value))
+                # Width/poles may change the slope; channel selection, mixes and expressions are not inferred.
+                if set(options) - {'f', 'frequency', 'p', 'poles', 'width', 'w', 't', 'width_type'}:
+                    continue
+                if isinstance(value, str) and re.fullmatch(r'\d+(?:\.\d+)?[kK]?', value):
+                    hz = float(value.rstrip('kK')) * (1000 if value[-1:] in ('k', 'K') else 1)
+                    if 0 < hz <= 1000:
+                        lowpass = hz
+            elif name == 'volume':
+                value = options.get('volume', value)
+                if isinstance(value, str) and re.fullmatch(r'-?\d+(?:\.\d+)?dB', value):
+                    gain += float(value[:-2])
+                elif isinstance(value, str) and re.fullmatch(r'0(?:\.0+)?', value):
+                    gain = float('-inf')
+                else:
+                    gain_known = False
+                if set(options) - {'volume', 'precision'}:
+                    gain_known = False
+    if lowpass is not None:
+        return f'low-pass at {lowpass:g} Hz'
+    if gain_known and gain <= -40:
+        return f'gain at {gain:g} dB'
+    return None
+
+
 def _effect_file(item):
     import letitedit.sound.music as music
     return music.is_sound_library_file(item.get('clip'))
@@ -91,10 +152,11 @@ def _has_sound(clip):
         return False
 
 
-def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=False, missing=None):
+def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=False, missing=None, suppressed=None):
     """Spoken words on the timeline between start_s and end_s (timeline seconds), each with its clip id. With
     cached_only and a `missing` list, the ids of the audible clips (an audio stream, not muted, on a speech track) whose
-    words aren't transcribed yet are added to it, so no words can be told apart from words not yet known."""
+    words aren't transcribed yet are added to it, so no words can be told apart from words not yet known.
+    `suppressed`, when given, collects the item ids, ranges and explicit effects excluding source speech."""
     import letitedit.footage.speech as speech
     lo = float(start_s) if start_s is not None else 0.0
     hi = float(end_s) if end_s is not None else float('inf')
@@ -104,10 +166,16 @@ def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=Fa
             continue
         for it, s, e in layout(t):
             it = played_clip(it)
-            if 'clip' not in it or it.get('reverse') or _muted(it) or e <= lo or s >= hi or _effect_file(it):
+            if 'clip' not in it or it.get('reverse') or e <= lo or s >= hi or _effect_file(it):
                 continue
             speed = float(it.get('speed', 1.0))
             if speed > 1.5:
+                continue
+            reason = speech_suppression(it)
+            if reason:
+                if suppressed is not None and reason != 'mute':     # a plain mute was always left out quietly
+                    suppressed.append({'id': it.get('id'), 'track': t['name'], 'start': max(s, lo),
+                                       'end': min(e, hi), 'effect': reason})
                 continue
             a, b = float(it['in']), float(it['out'])
             try:
@@ -174,7 +242,7 @@ def add_said(script, limit=400):
         if NOT_SPEECH.search(t['name']) or t.get('hide') in ('audio', 'both'):
             continue
         for it in t.get('items', []):
-            if 'clip' not in it or it.get('reverse') or _muted(it) or float(it.get('speed', 1.0)) > 1.5:
+            if 'clip' not in it or it.get('reverse') or speech_suppression(it) or float(it.get('speed', 1.0)) > 1.5:
                 continue
             a, b = float(it['in']), float(it['out'])
             ws = speech.cached_words(it['clip'], max(0.0, a - 1.0), b)
@@ -531,7 +599,7 @@ def timeline_voice(script):
             continue
         for it, s, e in layout(t):
             it = played_clip(it)
-            if 'clip' not in it or it.get('reverse') or _muted(it) or _effect_file(it):
+            if 'clip' not in it or it.get('reverse') or speech_suppression(it) or _effect_file(it):
                 continue
             speed = float(it.get('speed', 1.0))
             if speed > 1.5:

@@ -32,6 +32,8 @@ import letitedit.app.ai_clis as ai_clis
 import letitedit.review.review_memory as review_memory
 import letitedit.review.review_order as review_order
 import datetime
+from contextlib import contextmanager
+import ast
 import hashlib
 import importlib.util
 import json
@@ -46,6 +48,7 @@ import wave
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.environ.get('LETITEDIT_ROOT', _paths.CODE_ROOT))
 # the gate and the critic are this code's own scripts, from its own tree (as letitedit_quality_gate and
 # letitedit_critic run them); their programs and models still come from LETITEDIT_ROOT, which they read themselves.
@@ -91,7 +94,7 @@ def sample_every(duration):
 def _font(px):
     from PIL import ImageFont
     for name in ('seguisb.ttf', 'segoeui.ttf', 'arial.ttf'):
-        p = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / name
+        p = host.system_font(name)
         if p.exists():
             return ImageFont.truetype(str(p), px)
     return ImageFont.load_default()
@@ -417,24 +420,173 @@ def level_graph(ffmpeg, video, duration, silences, path):
 # ---------------------------------------------------------------- the verdict
 
 TEXT_PARAMS = ('text', 'title', 'subtitle', 'name', 'role', 'label', 'line', 'caption', 'number', 'heading')
+NUMBER_PARAMS = ('value', 'count', 'number', 'n')
+SCENE_LITERAL = re.compile(r"""//[^\n]*|/\*[\s\S]*?\*/|(["'\x60])((?:\\[\s\S]|(?!\1)[^\\])*)\1""")
+SCENE_FIELD = re.compile(r"""(?:^|,)\s*["']?([a-zA-Z_]\w*)["']?\s*:\s*(?:(["'])(.*?)\2|(-?\d+(?:\.\d+)?))\s*(?=,|$)""",
+                         re.S)
 
 
-def onscreen_text(project):
-    """The words graphics put on screen (word-by-word captions, titles, labels, lower thirds), one line each: the
-    brief's claims count there as in caption tracks."""
+def _labelled_amount(row):
+    label = next((row[k] for k in TEXT_PARAMS if isinstance(row.get(k), str) and row[k].strip()), '')
+    amount = next((row[k] for k in NUMBER_PARAMS if type(row.get(k)) in (int, float)), None)
+    return f'{amount} {label}' if label and amount is not None else ''
+
+
+def _scene_params(value):
+    """Read strings from nested scene params and keep a chart value with its own label."""
+    if isinstance(value, dict):
+        if line := _labelled_amount(value):
+            yield line
+        for child in value.values():
+            yield from _scene_params(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _scene_params(child)
+    elif isinstance(value, str):
+        yield value
+
+
+def _scene_text(project, marker):
+    """Read the pinned scene's static text. Computed strings still need a frame check."""
+    import letitedit.pictures.code_scenes as scenes
+    try:
+        spec = scenes.read_spec(project, marker['id'], marker['revision'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if not isinstance(spec, dict):
+        return
+    yield from _scene_params(spec.get('params'))
+    source = spec.get('script')
+    if not isinstance(source, str):
+        return
+    for match in SCENE_LITERAL.finditer(source):
+        if match[1] and not re.search(r'\$\{', match[2]):
+            yield re.sub(r"""\\([nrt"'\\\x60])""", lambda m: ' ' if m[1] in 'nrt' else m[1], match[2])
+    # Data series often draw a counter and its label separately from one record.
+    # Keep those pairs together without joining unrelated strings or running JS.
+    source = SCENE_LITERAL.sub(lambda m: m[0] if m[1] else ' ', source)
+    for obj in re.findall(r'\{([^{}]+)\}', source):
+        row = {k: text if quote else float(number) for k, quote, text, number in SCENE_FIELD.findall(obj)}
+        if line := _labelled_amount(row):
+            yield line
+
+
+def _custom_graphic_text(code, uncertain=None):
+    """Literal text in the unconditional draw(ctx) path, without running Python.
+
+    The graphics renderer keeps the recipe, but no verified visible-text receipt.
+    Computed text and uncertain control flow need frame review. Join lines only within
+    this graphic, so a title split over drawing calls remains one phrase.
+    """
+    if not isinstance(code, str):
+        return ''
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return ''
+    def text_call(node):
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == 'text' and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == 'ctx')
+
+    def contains_text(node):
+        return any(text_call(n) for n in ast.walk(node))
+
+    def opaque_call(node):
+        return any(isinstance(n, ast.Call) and not (
+            isinstance(n.func, ast.Name) and n.func.id in ('min', 'max', 'abs', 'round', 'int', 'float', 'str', 'len', 'bool')
+            or isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
+            and n.func.value.id in ('ctx', 'math')) for n in ast.walk(node))
+
+    draws = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'draw']
+    lines, unsure = [], False
+    if (len(draws) != 1 or draws[0].decorator_list
+            or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(draws[0]))
+            or any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == 'draw'
+                   for statement in tree.body if not isinstance(statement, ast.FunctionDef) for n in ast.walk(statement))):
+        if uncertain is not None:
+            uncertain.append('custom graphic entry point needs frame review')
+        return ''
+
+    def block(statements):
+        nonlocal unsure
+        for index, statement in enumerate(statements):
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                unsure |= bool(statement.decorator_list) or any(
+                    isinstance(n, ast.Call) for value in [*statement.args.defaults, *statement.args.kw_defaults]
+                    if value is not None for n in ast.walk(value))
+                continue                         # defining an uncalled helper draws nothing
+            if isinstance(statement, ast.ClassDef):
+                unsure = True                    # a class body executes while defining it
+                continue
+            if isinstance(statement, ast.If):
+                if isinstance(statement.test, ast.Constant):
+                    if block(statement.body if statement.test.value else statement.orelse):
+                        return True
+                else:
+                    if contains_text(statement) or opaque_call(statement):
+                        unsure = True
+                    # A conditional exit also makes the following calls uncertain.
+                    if any(isinstance(n, (ast.Return, ast.Raise, ast.Break, ast.Continue))
+                           for n in ast.walk(statement)):
+                        unsure |= any(contains_text(n) for n in statements[index + 1:])
+                        return True
+                continue
+            if isinstance(statement, (ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)):
+                unsure = True
+                return True
+            value = getattr(statement, 'value', None)
+            if text_call(value):
+                text = value.args[1] if len(value.args) > 1 else next(
+                    (kw.value for kw in value.keywords if kw.arg == 'text'), None)
+                if isinstance(text, ast.Constant) and isinstance(text.value, str):
+                    lines.append(text.value)
+                else:
+                    unsure = True                # could contradict a literal elsewhere in the same graphic
+            elif contains_text(statement):
+                unsure = True                    # nested expression / short-circuit / computed call
+            # An opaque helper can draw computed text, including through a closure.
+            if opaque_call(statement):
+                unsure = True
+            if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == 'ctx'
+                   for n in ast.walk(statement)):
+                unsure = True                    # ctx no longer certainly denotes the drawing API
+            if isinstance(statement, (ast.Return, ast.Raise)):
+                return True                      # code after an exit cannot draw
+        return False
+
+    block(draws[0].body)
+    if unsure:
+        if uncertain is not None:
+            uncertain.append('custom graphic text or reachability needs frame review')
+        return ''                                # never hide a possible computed contradiction
+    return ' '.join(lines)
+
+
+def _drawn_text(project, uncertain=None):
+    """Return drawn captions and other on-screen text as separate lists."""
     try:
         import letitedit.timeline.edit_script as es
         script = es.read(project)
     except Exception:  # noqa: BLE001 - no readable project: caption tracks only
-        return ''
-    lines = []
+        return [], []
+    captions, graphics = [], []
     for track in script.get('tracks') or []:
+        if track.get('kind') == 'audio' or track.get('hide') in ('video', 'both'):
+            continue
         for item in track.get('items') or []:
-            params = ((item.get('graphic') or {}).get('params')) or {}
+            graphic = item['graphic'] if isinstance(item.get('graphic'), dict) else {}
+            params = graphic['params'] if isinstance(graphic.get('params'), dict) else {}
+            is_caption = review_order.CAPTION_TRACK.search(track.get('name') or '') or graphic.get('template') == 'word_captions'
+            lines = captions if is_caption else graphics
+            if graphic.get('template') == 'custom' and (text := _custom_graphic_text(graphic.get('code'), uncertain)):
+                lines.append(text)
             words = params.get('words')
             if isinstance(words, list):
-                lines.append(' '.join(str(w[0] if isinstance(w, (list, tuple)) else w) for w in words))
+                lines.append(' '.join(str(w[0] if isinstance(w, (list, tuple)) else w) for w in words if w))
             lines += [str(params[k]) for k in TEXT_PARAMS if isinstance(params.get(k), (str, int, float))]
+            if line := _labelled_amount(params):
+                lines.append(line)
             motion = (item.get('motion') or {}).get('params') if isinstance(item.get('motion'), dict) else None
             if isinstance(motion, dict):     # word-by-word kinetic captions: rows of {text, start}
                 rows = [r for r in (list(motion.get('words') or []) + list(motion.get('phrases') or [])) if isinstance(r, dict)
@@ -442,7 +594,15 @@ def onscreen_text(project):
                 rows.sort(key=lambda r: float(r.get('start') or 0))
                 if rows:
                     lines.append(' '.join(r['text'] for r in rows))
-    return '\n'.join(l for l in lines if l.strip())
+            if item.get('scene'):
+                graphics.extend(_scene_text(project, item['scene']))
+    return [line for line in captions if line.strip()], [line for line in graphics if line.strip()]
+
+
+def onscreen_text(project):
+    """Words from drawn captions, graphics and code scenes."""
+    captions, graphics = _drawn_text(project)
+    return '\n'.join(captions + graphics)
 
 
 TIMING_LANES = ['edit', 'frame_features', 'motion', 'visual_beats', 'motion_events', 'attention', 'shots', 'audio',
@@ -767,8 +927,12 @@ def brief_findings(result):
                                 f"{r.get('why', '')}; {fix}"))
             continue
         if r['state'] == 'unknown' and r['kind'] == 'must_keep' and 'reviewer judges' in r.get('why', ''):
-            out.append(_finding('brief', 'minor', f"must_keep for the reviewer: {r['requirement']}", None, r.get('evidence', ''),
-                                r.get('why', '')))
+            out.append({**_finding('brief', 'minor', f"must_keep for the reviewer: {r['requirement']}", None,
+                                  r.get('evidence', ''), r.get('why', '')), 'review_question': True})
+            continue
+        if r['state'] == 'unknown' and r['kind'] == 'claim' and 'frame review' in r.get('why', ''):
+            out.append({**_finding('brief', 'minor', f"claim for frame review: {r['requirement']}", None,
+                                  r.get('evidence', ''), r.get('why', '')), 'review_question': True})
             continue
         if r['state'] == 'unknown' and r['kind'] == 'claim':        # probably misheard by the transcriber
             m = re.search(r'at (\d+(?:\.\d+)?)', r.get('evidence') or '')
@@ -958,6 +1122,56 @@ def sound_findings(project, spoken=True, notes=None):
                             evidence='no {fix: {kind: voice}} effect on any clip; finish_pass.md does not mention the voice',
                             fix="letitedit_fix(project, item=<clip>, fix='voice') on the talking clips, or say why not in finish_pass.md"))
     return out
+
+
+BED_LOW_HZ, BED_AIR_HZ = 120, 5000
+BED_MUDDY_LOW_PCT, BED_MUDDY_AIR_PCT = 75.0, 1.0
+
+
+def bed_balance(wav):
+    """Where a mix's energy sits across its whole length: {low_pct: below 120 Hz, air_pct: above 5 kHz} (% of the
+    spectrum's energy), or None for silence. A mono decode at 22.05 kHz or more."""
+    import numpy as np
+    import soundfile as sf
+    x, sr = sf.read(str(wav), dtype='float64', always_2d=True)
+    x = x.mean(axis=1)
+    if not len(x) or not np.any(x):
+        return None
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    tot = float(spec.sum()) or 1.0
+    return {'low_pct': round(100 * float(spec[f < BED_LOW_HZ].sum()) / tot, 1),
+            'air_pct': round(100 * float(spec[f > BED_AIR_HZ].sum()) / tot, 1)}
+
+
+def washed_out_finding(balance):
+    """A code-made clip with no speech whose sound is nearly all low end and has no air: the music and effects read as
+    muddy and washed out on a phone (booms, long tails and dark pads fill everything; nothing clicks or snaps)."""
+    if not balance or balance['low_pct'] < BED_MUDDY_LOW_PCT or balance['air_pct'] >= BED_MUDDY_AIR_PCT:
+        return None
+    return _finding('sound', 'major',
+                    f"The sound is muddy and washed out: {balance['low_pct']:g}% of its energy is below {BED_LOW_HZ} Hz and "
+                    f"{balance['air_pct']:g}% above {BED_AIR_HZ // 1000} kHz, so nothing in it is crisp.",
+                    evidence=f"the export's spectrum over its whole length (low {balance['low_pct']:g}%, air {balance['air_pct']:g}%)",
+                    fix='music with clear transients and top end (letitedit-sound: code-made social clips), effects with a '
+                        'short attack and a short tail, fewer long booms')
+
+
+def _check_bed(project, video, out, gate, spoken, findings, cover):
+    """The washed-out bed check, on a code-made clip with no speech (its sound is all music and effects)."""
+    try:
+        import letitedit.looks.look_inputs as look_inputs
+        if spoken or not (look_inputs.no_footage(project) or _has_code_scene(project)):
+            return
+        wav = Path(out) / 'bed.wav'
+        _run([gate.FFMPEG, '-v', 'error', '-y', '-i', video, '-vn', '-ar', '22050', '-ac', '1', wav], heavy=True)
+        bal = bed_balance(wav)
+        f = washed_out_finding(bal)
+        if f:
+            findings.append(f)
+        cover('sound bed', 'done', f['what'] if f else f"balance low {bal['low_pct']:g}%, air {bal['air_pct']:g}%" if bal else 'silent')
+    except Exception as exc:  # noqa: BLE001 - a review without this check is still a review
+        cover('sound bed', 'failed', f'{type(exc).__name__}: {exc}'[:300])
 
 
 def _editor_words(timeline):
@@ -1323,22 +1537,48 @@ def _check_project(project, video, cues, brief_data, kind, findings, cover, out=
     # the project: words cut at clip edges, graphics over captions, the captions' text
     timeline, captions = None, None
     if project:
-        try:
+        failed = []
+
+        @contextmanager
+        def step(name):
+            try:
+                yield
+            except Exception as e:  # noqa: BLE001 - keep the other checks running, never count this one as passed
+                failed.append(name)
+                cover(f'project checks: {name}', 'failed', f'{type(e).__name__}: {e}', required=True,
+                      plain=f'The review could not finish the project check for {name}.')
+
+        with step('reading the project'):
             import letitedit.review.checks as project_checks
             timeline, _ = project_checks.resolve(project)
-            captions = '\n'.join(text for cues_ in timeline.subtitle_feeds.values() for _, _, text in cues_)
-            captions = '\n'.join(t for t in (captions, onscreen_text(project)) if t)
+            # Subtitle feeds may only supply an upload SRT. Only a burn filter
+            # puts a feed's words in the picture and warrants a caption check.
+            burned = {f.get('feed', 'Subtitles') for f in timeline.burn_filters if f.get('disable') != '1'}
+            captions = '\n'.join(text for feed, cues_ in timeline.subtitle_feeds.items() if feed in burned
+                                 for _, _, text in cues_) or None
+        with step('word edges'):
+            import letitedit.review.checks as project_checks
             try:
                 pins = project_checks.edge_pins(project)
             except Exception:  # noqa: BLE001 - no pins read: the findings stand as measured
                 pins = {}
             tag = {'check': 'cut_words'} if review_order.enabled() else {}    # the review order tells these apart
             findings += cut_word_findings(project_checks.cut_words(project), pins, tag)
+        talk = None
+        with step('speech type'):
             talk = project_checks.talk_kind(project, brief_data)
+        with step('the ending'):
+            if talk is None:
+                raise ValueError('speech type could not be checked')
             for f in project_checks.ending_findings(project, talk[0] == 'natural' and kind != 'short'):
                 findings.append(_finding('project', f['severity'], f['problem'], f['at']))
+        with step('edit craft'):
             _craft_findings(project, video, findings, cover, out, brief_data)
+        with step('overlay words'):
             _overlay_findings(project, video, findings, cover, out)
+        with step('restarts'):
+            if talk is None:
+                raise ValueError('speech type could not be checked')
             restarts = project_checks.false_starts(project)
             # one restart found by both is said once
             spoken = [f for f in project_checks.spoken_restarts(cues or [])
@@ -1346,18 +1586,23 @@ def _check_project(project, video, cues, brief_data, kind, findings, cover, out=
             findings += restart_findings(project, restarts, talk, spoken if talk[0] == 'natural' else ())
             if talk[0] != 'natural':
                 findings += [_finding('project', 'major', f['problem'], f['at']) for f in spoken]
+        with step('edit quality'):
             for f in project_checks.edit_quality_findings(project):
                 findings.append(_finding('project', f.get('severity', 'major'), f['problem'], f['at']))
+        with step('caption collisions'):
+            if timeline is None:
+                raise ValueError('the project could not be read')
             for msg, frame in project_checks.graphic_caption_collisions(timeline):
                 findings.append(_finding('project', 'major', msg, frame / timeline.fps))
+        changed, how = None, 'not checked'
+        with step('export freshness'):
             changed, how = export_freshness(project, video)
-            cover('project checks', 'done', 'words cut at clip edges (and their tails), restarts left in the cut, the last line running on in the source (and, in a long talk video, a goodbye in the source left out just after the cut), caption grouping and face placement, effect timing and overlap'
-                  + ('' if changed is not None else f'; whether the project changed after this export: {how}'))
             if changed:
                 findings.append(_finding('freshness', 'major', 'the project changed after this export',
                                          fix='export again before judging'))
-        except Exception as e:  # noqa: BLE001
-            cover('project checks', 'failed', f'{type(e).__name__}: {e}')
+        if not failed:
+            cover('project checks', 'done', 'words cut at clip edges (and their tails), restarts left in the cut, the last line running on in the source (and, in a long talk video, a goodbye in the source left out just after the cut), caption grouping and face placement, effect timing and overlap'
+                  + ('' if changed is not None else f'; whether the project changed after this export: {how}'), required=True)
     else:
         cover('project checks', 'not done', 'no project given (cut words, caption collisions)')
     return timeline, captions
@@ -1438,7 +1683,7 @@ def _check_timing(video, out, checks, project, cover):
     return timing_images
 
 
-def _timeline_said(project):
+def _timeline_said(project, suppressed=None):
     """(words, complete): the editing transcript's words on the project's timeline, in its time, and whether every
     clip with sound on a speech track had its words transcribed; (None, False) without a project or a readable one.
     Only words already transcribed are read: it never runs the speech model. Placing them uses each source's voice
@@ -1451,14 +1696,21 @@ def _timeline_said(project):
         import letitedit.timeline.edit_script as es
         import letitedit.timeline.timeline_speech as timeline_speech
         missing = []
-        return timeline_speech.timeline_words(es.read(project), cached_only=True, missing=missing), not missing
+        return timeline_speech.timeline_words(es.read(project), cached_only=True, missing=missing,
+                                              suppressed=suppressed), not missing
     except Exception:  # noqa: BLE001 - no words: hearing is judged from the review's own transcript alone
         return None, False
 
 
-def _check_hearing(brief_result, deaf, cover):
+def _check_hearing(brief_result, deaf, cover, suppressed=()):
     """Name the speech check when the review couldn't hear the video, or a stretch of its talk: the why is technical
     (for not_checked and the log), the plain sentence is the person's."""
+    if suppressed:
+        plain = (f"Source speech is suppressed by the edit's own audio effects on {len(suppressed)} "
+                 "timeline items; those source words were excluded from the speech check. "
+                 "This does not check the remaining sound's quality or privacy.")
+        detail = '; '.join(f"{s.get('id')}: {s['start']:.2f}-{s['end']:.2f} s ({s['effect']})" for s in suppressed)
+        cover('speech suppressed by effects', 'done', plain + ' ' + detail, plain=plain)
     if not deaf:
         return
     unheard = (brief_result or {}).get('unheard') or []
@@ -1470,20 +1722,39 @@ def _check_hearing(brief_result, deaf, cover):
 
 
 def _check_brief(brief_data, project, cues, duration, kind, timeline, captions, info, findings, cover, said=None,
-                 deaf=None, said_complete=False):
+                 deaf=None, said_complete=False, drawn=(), drawn_uncertain=False):
     """Check the written requirements against the exported words and project."""
     # the brief
     brief_result = None
     if brief_data:
         import letitedit.review.brief_check as brief_check
         written_from = None
+        requested_from = None
         if project:
             import letitedit.looks.look_inputs as look_inputs
+            inputs = look_inputs.read(project)
+            # Request records can be partial: every saved source may carry a
+            # quotation that the others omit. Empty text supplies no provenance.
+            request_texts = [box.get('text') for box in (inputs or {}).get('inputs') or []]
+            from letitedit.app import new_video_request
+            try:
+                record = new_video_request.read(Path(project).with_suffix('.letitedit'))
+                if record is not None:
+                    request_texts += [record.get('about'), record.get('custom')]
+                    request_texts += [box.get('text') for box in (record.get('inputs') or {}).get('boxes') or []]
+            except (OSError, ValueError):
+                pass
+            try:
+                request_texts.append((Path(project).with_suffix('.letitedit') / 'studio-request.txt').read_text(encoding='utf-8-sig'))
+            except OSError:
+                pass
+            requested_from = '\n'.join(text.strip() for text in request_texts if text and text.strip()) or None
             if look_inputs.no_footage(project):
-                written_from = look_inputs.about_text(look_inputs.read(project))
+                written_from = look_inputs.about_text(inputs).strip() or None
         brief_result = brief_check.check(brief_data, cues or [], duration, kind, timeline, captions, _editor_words(timeline),
                                          written_from=written_from, fps=info.get('fps') or 30.0, said=said, deaf=deaf,
-                                         said_complete=said_complete, transcript_ran=cues is not None)
+                                         said_complete=said_complete, transcript_ran=cues is not None, drawn=drawn,
+                                         drawn_uncertain=drawn_uncertain, requested_from=requested_from)
         findings += brief_findings(brief_result)
         cover('brief', 'done', f"{brief_result['counts']['pass']} kept, {brief_result['counts']['fail']} broken, "
               f"{brief_result['counts']['unknown']} for the reviewer", required=True)
@@ -1642,7 +1913,10 @@ def _write_critic_bundle(video, kind, page_list, out, brief_data, checks, plan, 
                'brief': brief_data, 'checks': checks, 'story_plan': str(plan) if plan else None,
                'timing_images': timing_images}
     # what the code measured, so a reviewer never redoes it (the panel's reviewers get the list)
-    partial['code_findings'] = [{'at': f.get('at_s'), 'what': str(f.get('what'))[:200]} for f in findings][:120]
+    partial['code_findings'] = [{'at': f.get('at_s'), 'what': str(f.get('what'))[:200]}
+                                for f in findings if not f.get('review_question')][:120]
+    partial['review_questions'] = [{'what': f.get('what'), 'evidence': f.get('evidence'), 'question': f.get('fix')}
+                                   for f in findings if f.get('review_question')]
     if motion:
         partial['motion_summary'] = {'dense': motion['dense'], 'events_per_s': motion['events_per_s'],
                                      'arrivals': motion['counts'].get('arrivals and exits', 0) > 0}
@@ -2082,13 +2356,61 @@ def edit_after_handover(project):
 
 
 def bundle(video=None, kind=None, project=None, brief=None, out=None, critic=None, engine=None, detail_max=16,
-           final_of=None, final=False, render=None):
+           final_of=None, final=False, render=None, *, stage_grants=None):
     """_bundle, with the project read as an open letitedit window shows it (checks.as_window_shows): the state its
     export renders, so a join fixed in the window but not yet saved is never measured on the saved file's old cut.
     The result's project_read says which state the project checks read."""
     import letitedit.review.checks as project_checks
+    began = time.time()
     with project_checks.as_window_shows(project) as read:
-        return _bundle(video, kind, project, brief, out, critic, engine, detail_max, final_of, final, render, read)
+        result = _bundle(video, kind, project, brief, out, critic, engine, detail_max, final_of, final, render, read)
+    ledger = (stage_grants or os.environ.get('LETITEDIT_STAGE_REVIEW_GRANTS') or
+              os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'))
+    if ledger:
+        _grant_review(result, ledger, began)
+    return result
+
+
+def _grant_review(result, ledger, began=None):
+    """A review directory can already contain the person's files, or be caller-selected with out=."""
+    folder = Path(result['report']).parent
+    _paths.record_stage_output(folder, listing=True, ledger=ledger)
+    files = result['files']
+    names = ['review.md', 'review_bundle.json']
+    for key, name in (('details', 'details.jpg'), ('final_frames', 'final-frames.jpg'), ('final_check', 'final-check.json')):
+        if files.get(key):
+            names.append(name)
+    for page in files.get('pages') or []:
+        name = Path(page['file'] if isinstance(page, dict) else page).name
+        if re.fullmatch(r'(?:page|boundaries)-\d+\.jpg', name):
+            names.append(name)
+    for name in names:
+        _paths.record_stage_output(folder / name, ledger=ledger)
+    # Every other file this review made: each one its result names anywhere (strips, excerpts, timing pages, checks,
+    # the look check, the transcript, motion strips), and each file written in the folder while it ran (its reports
+    # and facts). Only files inside the review folder; the person's own older files there stay theirs.
+    inside = folder.resolve()
+    if began is not None:
+        for made in inside.rglob('*'):
+            try:
+                if made.is_file() and not made.is_symlink() and made.stat().st_mtime >= began - 1:
+                    _paths.record_stage_output(made, ledger=ledger)
+            except OSError:
+                pass
+    stack = [{k: v for k, v in result.items() if k != 'report'}]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            stack.extend(value)
+        elif isinstance(value, (str, Path)) and str(value):
+            made = Path(value)
+            try:
+                if made.is_absolute() and made.is_file() and made.resolve().is_relative_to(inside):
+                    _paths.record_stage_output(made, ledger=ledger)
+            except (OSError, RuntimeError):
+                pass
 
 
 def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=None, engine=None, detail_max=16,
@@ -2130,7 +2452,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     every = sample_every(duration)
     head = video.read_bytes()[:1 << 20]
     identity = {'file': str(video), 'bytes': video.stat().st_size, 'modified': time.ctime(video.stat().st_mtime),
-                'sha1_first_mb': hashlib.sha1(head).hexdigest()}
+                'sha1_first_mb': hashlib.sha1(head).hexdigest(), 'sha256': review_order.export_hash(video)}
     coverage, findings, errors = [], [], []
 
     def cover(name, state, detail='', required=False, plain=''):
@@ -2175,6 +2497,9 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
           'excerpts/ or the whole export')
 
     timeline, captions = _check_project(project, video, cues, brief_data, kind, findings, cover, out)
+    drawn_uncertain = []
+    drawn_captions, drawn = _drawn_text(project, drawn_uncertain) if project else ([], [])
+    captions = '\n'.join(([captions] if captions else []) + drawn_captions) or None
 
     stage_progress, recent_changes, findings = _firstcut_progress(project, checks, ctx, brief_data, findings, cover)
 
@@ -2185,13 +2510,14 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     timing_images = _check_timing(video, out, checks, project, cover)
 
     # did the review hear the video? (its transcript against what the timeline's own words say is there)
-    said, said_complete = _timeline_said(project)
+    suppressed = []
+    said, said_complete = _timeline_said(project, suppressed=suppressed)
     deaf = brief_check.hearing(cues, said, duration, audio=info['has_audio'], wordless=brief_check.wordless(brief_data),
                                why='; '.join(no_transcript), said_complete=said_complete,
                                plain='; '.join(no_transcript_plain))
     brief_result = _check_brief(brief_data, project, cues, duration, kind, timeline, captions, info, findings, cover,
-                                said, deaf, said_complete)
-    _check_hearing(brief_result, deaf, cover)
+                                said, deaf, said_complete, drawn=drawn, drawn_uncertain=bool(drawn_uncertain))
+    _check_hearing(brief_result, deaf, cover, suppressed=suppressed)
 
     _check_look(project, video, out, brief_data, findings, cover)
 
@@ -2209,6 +2535,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
                   or 'mix measured, voice clean-up on or reasoned')
         except Exception as exc:  # noqa: BLE001 - a review without this check is still a review
             cover('sound steps', 'failed', f'{type(exc).__name__}: {exc}'[:300])
+        _check_bed(project, video, out, gate, bool(brief_check.speech_cues(cues or [])) or not info.get('has_audio'), findings, cover)
 
     note_checks = _check_note_targets(project, duration, findings, cover)
 
@@ -2224,7 +2551,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     explicit_again = critic == 'again'
     limit_reached = critic == 'run' and review_memory.rounds_done(memory) >= round_limit
     project_hash = reviewed_hash(project, read)
-    video_hash = review_order.export_hash(video)
+    video_hash = identity['sha256']
     facts = review_order.round_facts(video_hash, brief_data, timeline)     # what a full round records, to compare with
     # the review order (review_order, behind its switch): the code checks first, then one critic; a second round only
     # for a real picture, story or sound problem; no critic on a video that hasn't changed
@@ -2246,7 +2573,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
         final_export = _start_final(project, errors)
     looked, look_note = None, ''
     unseen = None       # past the round limit: why no reviewer saw this cut, when none did
-    shown = shown_text(captions, cues)
+    shown = shown_text('\n'.join(([captions] if captions else []) + drawn), cues)
     if limit_reached:
         critic = last_review if last_review and Path(last_review).is_file() else None
         unseen, looked = _look_at_cut(gate, memory, video, project, kind, out, duration, portrait, page_list, engine,
@@ -2413,26 +2740,75 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
               'reviewer': reviewer, 'errors': errors, 'seconds': round(time.monotonic() - t0, 1),
               **({'project_read': {k: v for k, v in read.items() if k != 'project'}} if project and read else {}),
               **({'next': next_step} if next_step else {})}
-    (out / 'review_bundle.json').write_text(json.dumps(result, indent=1, default=str), encoding='utf-8')
-    (out / 'review.md').write_text(markdown(result), encoding='utf-8')
-    result['report'] = str(out / 'review.md')
+    write_report(result, out)
     return result
+
+
+def _keep_report(path):
+    """Retain the earlier report verbatim before replacing the current one."""
+    if path.is_file():
+        data = path.read_bytes()
+        history = path.parent / 'review-history'
+        history.mkdir(exist_ok=True)
+        (history / f'{path.stem}-{hashlib.sha256(data).hexdigest()}{path.suffix}').write_bytes(data)
+
+
+def _report_text(result, out):
+    """Render the settled findings, checking that the export is still the reviewed file."""
+    out = Path(out)
+    video = result['video']
+    expected = video.get('sha256')
+    if expected:
+        try:
+            current = review_order.export_hash(video['file'])
+        except OSError:
+            current = None
+        result['export_identity'] = {'matches': current == expected, 'reviewed_sha256': expected,
+                                     'current_sha256': current}
+    result['report'] = str(out / 'review.md')
+    if (out / 'review.md').is_file():
+        result['files']['history'] = str(out / 'review-history')
+    return markdown(result)
+
+
+def refresh_report(result, out):
+    """Refresh only this bundle's plain report; reading it never republishes review evidence."""
+    out = Path(out)
+    plain = _report_text(result, out)
+    _keep_report(out / 'review.md')
+    (out / 'review.md').write_text(plain, encoding='utf-8')
+
+
+def write_report(result, out):
+    """Publish the settled bundle and plain report together, retaining their earlier versions."""
+    out = Path(out)
+    # Render first: a formatting failure must not leave a new bundle beside the old plain verdict.
+    plain = _report_text(result, out)
+    data = json.dumps(result, indent=1, default=str)
+    for path in (out / 'review_bundle.json', out / 'review.md'):
+        _keep_report(path)
+    (out / 'review_bundle.json').write_text(data, encoding='utf-8')
+    (out / 'review.md').write_text(plain, encoding='utf-8')
 
 
 def markdown(r):
     reviewer = r.get('reviewer')
+    left = _person_left(r)
     lines = [f"# Review of {Path(r['video']['file']).name}", '', '## For the person', '',
-             _person_verdict(r), '', *([reviewer, ''] if reviewer and _person_text_is_current(reviewer, r['duration_s']) else []),
+             _person_verdict(r), '', *([reviewer, ''] if reviewer and _person_text_fits(reviewer, r['duration_s']) else []),
+             *[c['plain'] for c in r.get('coverage', []) if c['check'] == 'speech suppressed by effects' and c.get('plain')],
              *_person_for_you(r),
              '**What is working:** ' + _person_good(r), '',
              '**What was fixed or adjusted:** ' + _person_changes(r), '',
-             '**What is left:** ' + _person_left(r), '',
+             *(['**What is left:** ' + left, ''] if left else []),
              *(['**Kept as your notes asked:** ' + _person_settled(r), ''] if r.get('settled_by_notes') else []),
              '**What still needs a person:** Listen to the video for harsh sound, awkward joins and music that '
              'does not fit. Watch it all the way through for story and pacing.', '',
              '## Technical detail for the AI', '',
              f"**Verdict: {r['verdict']}** ({r['kind']}, {fmt(r['duration_s'])}, {r['size']}): "
              f"{r['counts']['critical']} critical, {r['counts']['major']} major, {r['counts']['minor']} minor.", '',
+             *([f"Reviewed export SHA-256: {r['video']['sha256']}. This verdict applies only to that file.", '']
+               if r['video'].get('sha256') else []),
              *([f"Reviewed on a preview ({r['preview_of']['size']}) drawn by the export engine for the "
                 f"{r['preview_of']['full_size']} final, with the final's sound.", ''] if r.get('preview_of') else []),
              *([('The final file matches the reviewed preview' if r['final_check'].get('matches') else
@@ -2493,7 +2869,7 @@ def markdown(r):
     lines += [f"- page {i + 1}: {p['file']} ({fmt(p['from_s'])} to {fmt(p['to_s'])})"
               for i, p in enumerate(r['files']['pages'])]
     lines += [f'- timing page: {p}' for p in r['files'].get('timing_images') or []]
-    for key in ('details', 'audio', 'transcript', 'checks', 'timing', 'review'):
+    for key in ('details', 'audio', 'transcript', 'checks', 'timing', 'review', 'history'):
         if r['files'].get(key):
             lines.append(f"- {key}: {r['files'][key]}")
     lines += [f'- {p}' for p in r['files']['strips'] + r['files']['excerpts']]
@@ -2503,6 +2879,9 @@ def markdown(r):
 
 
 def _person_verdict(r):
+    if (r.get('export_identity') or {}).get('matches') is False:
+        return ('The export changed or is missing since this review. The verdict below describes the earlier file; '
+                'the current export has not been reviewed.')
     stages_missing = any(not s.get('done') for s in (r.get('stage_progress') or {}).values())
     said = {'ready': ('This video is ready, apart from the short list for you below.' if r.get('for_you')
                       else 'The checks found no reason to hold this video.'),
@@ -2513,10 +2892,16 @@ def _person_verdict(r):
                            'it is not reviewed.' if (r.get('rounds') or {}).get('seen_by_reviewer') is False
                            else 'The review is not finished: a required check did not run.')}.get(
                 r['verdict'], 'The review could not finish.')
+    project_gaps = [c for c in r.get('coverage') or []
+                    if c['check'].startswith('project checks: ') and c['state'] != 'done' and c.get('required')]
+    if project_gaps:
+        said += ' ' + ' '.join(c['plain'] for c in project_gaps)
     speech = next((c for c in r.get('coverage') or [] if c['check'] == 'speech' and c['state'] != 'done'), None)
     if speech:
-        heard = speech.get('plain') or "The review couldn't hear the speech in this video, so what is said wasn't checked."
-        return heard if r['verdict'] == 'incomplete' and not stages_missing else f'{said} {heard}'
+        heard = speech.get('plain')
+        if not heard or not _person_text_fits(heard, r['duration_s']):
+            heard = "The review couldn't hear the speech in this video, so what is said wasn't checked."
+        return heard if r['verdict'] == 'incomplete' and not stages_missing and not project_gaps else f'{said} {heard}'
     return said
 
 
@@ -2544,15 +2929,18 @@ SHOW_THE_SOFTWARE = re.compile(
     rf'\bshow(s|ing)?( it| a| the| your| their)? (real |actual )?{_THING}s?\b( (in use|working|running))?', re.I)
 
 
-def _person_text_is_current(text, duration):
-    return review_memory.GONE_WORDS not in text.casefold() and all(
-        int(m) * 60 + float(s) <= duration for m, s in review_memory.TIMECODE.findall(text))
+AI_WORDS = re.compile(r'letitedit_|\bops?\b|the details are below', re.I)
+
+
+def _person_text_fits(text, duration=math.inf):
+    return (not AI_WORDS.search(text) and review_memory.GONE_WORDS not in text.casefold()
+            and all(int(m) * 60 + float(s) <= duration for m, s in review_memory.TIMECODE.findall(text)))
 
 
 def _person_at(f, duration):
     """Keep a timestamp only if both its position and its displayed value fit this cut."""
     at, seconds = f.get('at'), f.get('at_s')
-    if at and (seconds is None or 0 <= seconds <= duration) and _person_text_is_current(at, duration):
+    if at and (seconds is None or 0 <= seconds <= duration) and _person_text_fits(at, duration):
         return f'At {at}: '
     return ''
 
@@ -2563,7 +2951,7 @@ def _person_needs(f, duration=math.inf):
     what = str(f.get('what') or '')
     if what.startswith('claim to confirm'):
         claim = what.split(':', 1)[-1].strip()
-        if _person_text_is_current(claim, duration):
+        if _person_text_fits(claim, duration):
             return [f"Listen and confirm the words: {claim}. The speech check wasn't sure of them."]
         return ['Listen to the video and confirm what was said. The speech check was uncertain.']
     needs = []
@@ -2575,7 +2963,7 @@ def _person_needs(f, duration=math.inf):
         needs.append('The ending asks people to act but does not say where. Tell the AI the real link or instruction.')
     said = str(f.get('fix') or what)
     at = _person_at(f, duration)
-    if 'letitedit_' in said or not _person_text_is_current(said, duration):
+    if not _person_text_fits(said, duration):
         said = LOOK_AGAIN if at else 'A reviewer flagged a possible issue. Watch the video to see if it needs a change.'
     return needs or [at + said[:160]]
 
@@ -2589,11 +2977,10 @@ def _person_good(r):
     size = str(r.get('size') or '').lower().split('x')
     portrait = len(size) == 2 and all(x.isdigit() for x in size) and int(size[1]) > int(size[0])
     if r.get('kind') == 'short' and portrait:
-        return ('It is a vertical Short at the length you asked for.' if length_ok else
-                'It is a vertical Short. The review below says what still needs work.')
+        return 'It is a vertical Short at the length you asked for.' if length_ok else 'It is a vertical Short.'
     if length_ok:
-        return 'Its length fits the request. The review below says what still needs work.'
-    return 'The video was reviewed from beginning to end. The review below says what still needs work.'
+        return 'Its length fits the request.'
+    return 'The video was reviewed from beginning to end.'
 
 
 def _person_changes(r):
@@ -2632,6 +3019,8 @@ def _person_issue(f):
         return 'The video changed after this export. Export it again.'
     if f.get('check') == 'overlay_over_own_text' and f.get('plain'):
         return str(f['plain'])                  # T357: the overlay line, the platform, roughly where and when
+    if f.get('check') == 'opening_busy':
+        return 'The subject is hard to make out in the cluttered opening shot.'
     if 'caption covers the face or mouth' in lower:
         return "A caption covers someone's face or mouth."
     if lower.startswith('captions sit high'):
@@ -2641,8 +3030,10 @@ def _person_issue(f):
     if 'caption ends on a dangling word' in lower:
         return 'A caption breaks a phrase in an awkward place.'
     if source == 'project' and ('sound is still going' in lower or 'middle of a sound' in lower or
-                                'middle of the word' in lower):
+                                'middle of the word' in lower or 'starts after the soft opening of' in lower):
         return 'A cut clips a spoken word or other sound.'
+    if source == 'motion' and lower.startswith('stutter:'):
+        return 'Motion stutters because some frames repeat.'
     if source == 'brief' and lower.startswith('length:'):
         return 'The video length does not fit the request.'
     if source == 'gate':
@@ -2667,14 +3058,14 @@ def _person_issue(f):
         body = what[len(review_memory.LOOK_CHANGE):] if what.startswith(review_memory.LOOK_CHANGE) else \
             what.split(':', 1)[1] if re.match(r'^[a-z]+:\s', what) else what
         first = _first_sentence(body.strip())
-        if first and len(first) <= 220:
+        if first and len(first) <= 220 and _person_text_fits(first):
             return first[0].upper() + first[1:] + '.'
-    fix = str(f.get('fix') or '').strip()
-    if fix:
-        first = _first_sentence(fix)
-        if len(first) <= 180:
-            return first + '.'
-    return 'This part needs a closer look; the details are below.'
+    first = _first_sentence(str(f.get('fix') or '').strip())
+    if first and len(first) <= 180 and _person_text_fits(first):
+        return first + '.'
+    if source == 'critic' and lower.startswith('text:') and 'caption' in lower and 'low position' in lower:
+        return 'The captions sit too low in the frame.'
+    return ''
 
 
 def _person_settled(r):
@@ -2684,7 +3075,7 @@ def _person_settled(r):
     for f in held:
         notes.setdefault((f['note'], f.get('asked') or ''), []).append(f)
     against = '; '.join(f'{len(fs)} against your note ' +
-                        (f'"{asked}"' if asked and _person_text_is_current(asked, r['duration_s']) else str(note + 1))
+                        (f'"{asked}"' if asked and _person_text_fits(asked, r['duration_s']) else str(note + 1))
                         for (note, asked), fs in sorted(notes.items()))
     return (f"The review raised {len(held)} thing{'s' if len(held) != 1 else ''} that would undo what your notes asked "
             f"({against}), so {'they are' if len(held) != 1 else 'it is'} left as you asked, not changes to make.")
@@ -2699,14 +3090,27 @@ def _person_left(r):
              ('s' if len(missing) > 1 else '') + '.'] if missing else []
     duration = r.get('duration_s', math.inf)
     seen = set()
-    for f in r.get('findings') or []:
+    findings = r.get('findings') or []
+    for f in findings:
         issue = _person_issue(f)
-        if not _person_text_is_current(issue, duration):
-            issue = 'This part needs a closer look; the details are below.'
-        if issue in seen:
+        if not issue or issue in seen or not _person_text_fits(issue, duration):
             continue
         seen.add(issue)
         items.append(_person_at(f, duration) + issue)
         if len(seen) == 4:
             break
-    return ' '.join(items) if items else 'Nothing else was flagged by the checks that ran.'
+    if findings and not seen and r.get('verdict') in ('revise', 'blocked'):
+        items.append(_person_flagged(findings, duration))  # a held video always gives the person a reason to read
+    return ' '.join(items) if findings or items else 'Nothing else was flagged by the checks that ran.'
+
+
+def _person_flagged(findings, duration):
+    """One plain sentence for findings that have no plain wording: that they exist, and where."""
+    times = []
+    for f in findings:
+        if _person_at(f, duration) and f['at'] not in times:
+            times.append(f['at'])
+    where = (' at ' + (', '.join(times[:-1]) + ' and ' + times[-1] if len(times) > 1 else times[0])) if times else ''
+    return (f'The checks flagged something to change{where}. Watch '
+            f"{'those moments' if len(times) > 1 else 'that moment' if times else 'the video'}, then tell your AI "
+            'what to change, or ask it to fix what the review found.')

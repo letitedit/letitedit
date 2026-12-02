@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from letitedit.core import host  # noqa: E402
 
 VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.webm', '.mxf'}
 AUDIO = {'.wav', '.mp3', '.m4a', '.flac', '.aac', '.ogg'}
@@ -97,7 +98,7 @@ def scan(folder, ffprobe, cache_file):
                 if not thumbnail.is_file():
                     thumbnails.mkdir(parents=True, exist_ok=True)
                     temporary = thumbnail.with_suffix('.part.png')
-                    ffmpeg = str(Path(ffprobe).with_name('ffmpeg.exe'))
+                    ffmpeg = host.sibling(Path(ffprobe), 'ffmpeg')
                     result = subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', entry.path,
                                              '-an', '-frames:v', '1', '-vf',
                                              'scale=64:44:force_original_aspect_ratio=decrease', '-y', str(temporary)],

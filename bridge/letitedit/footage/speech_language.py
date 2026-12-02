@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT)
 
 # for the AI, in the replies of letitedit_words and letitedit_footage
@@ -21,6 +22,8 @@ CARD = 'Listening for speech (on this PC, English only)'
 # for the person, once, if their Windows isn't in English
 UP_FRONT = ("Your Windows isn't in English, and speech on this PC is read by a model that understands English only. If you speak another "
             "language in your videos, its captions and word-based cuts will come out wrong. Everything else works.")
+if not host.WINDOWS:
+    UP_FRONT = UP_FRONT.replace("Your Windows isn't", "Your computer's language isn't")
 
 
 def windows_is_english():
@@ -29,6 +32,9 @@ def windows_is_english():
     own = os.environ.get('LETITEDIT_QA_DISPLAY_LANGUAGE')
     if own:
         return own.lower().startswith('en')
+    if not host.WINDOWS:
+        name = _locale_name()
+        return not name or name.lower().startswith('en')
     try:
         return ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x09
     except (AttributeError, OSError):
@@ -36,11 +42,17 @@ def windows_is_english():
 
 
 def _locale_name():
+    if not host.WINDOWS:           # the session's language ('es_ES.UTF-8'); none set, or the plain C locale: unknown
+        name = next((v for v in (os.environ.get(k) for k in ('LC_ALL', 'LC_MESSAGES', 'LANG')) if v), '')
+        name = name.split('.')[0].split('@')[0]
+        return '' if name in ('C', 'POSIX') else name
     buf = ctypes.create_unicode_buffer(85)
     return buf.value if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85) else ''
 
 
 def _keyboard_languages():
+    if not host.WINDOWS:
+        return []                  # not read off Windows: the language above is the only sign
     user32 = ctypes.windll.user32
     n = user32.GetKeyboardLayoutList(0, None)
     layouts = (ctypes.c_void_p * max(1, n))()

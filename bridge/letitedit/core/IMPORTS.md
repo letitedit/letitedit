@@ -18,9 +18,11 @@ package code does not import them; existing imports are named exceptions.
 ## Modules available to other jobs
 
 - `letitedit.core.cache_budget`
+- `letitedit.core.call_records` (T412: the server writes completed MCP calls; session transports match durable results)
 - `letitedit.core.first_use`
 - `letitedit.core.font_env`
 - `letitedit.core.hardware`
+- `letitedit.core.host`
 - `letitedit.core.jobs`
 - `letitedit.core.long_paths`
 - `letitedit.core.media`

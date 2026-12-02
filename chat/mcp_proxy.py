@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 LOG_LOCK = threading.Lock()
 
@@ -27,8 +28,10 @@ def stop_tree(child):
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
-    else:
-        child.kill()
+    else:                  # /proc's tree, from the tool server's own one place for what differs there
+        sys.path.append(str(Path(__file__).resolve().parent.parent / "bridge"))
+        from letitedit.core import host
+        host.kill_tree(child.pid)
 
 
 def main():

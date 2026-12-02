@@ -32,6 +32,7 @@ import uuid
 from pathlib import Path
 
 import numpy as np
+from letitedit.core import host  # noqa: E402
 
 cv2 = None
 
@@ -72,7 +73,7 @@ def _ff():
 
 
 def probe(clip):
-    ffprobe = _ff().with_name('ffprobe.exe')
+    ffprobe = _ff().with_name(host.exe('ffprobe'))
     r = subprocess.run([str(ffprobe), '-v', 'error', '-select_streams', 'v:0', '-show_entries',
                         'stream=width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:format=duration',
                         '-of', 'json', str(clip)], capture_output=True, text=True)
@@ -148,7 +149,7 @@ def _raw_range(clip, first, count, info, folder):
 # ---------------------------------------------------------------------------- SAM 2, in the models environment
 
 def _models_python():
-    p = ROOT / 'envs' / 'models' / 'Scripts' / 'python.exe'
+    p = host.venv_python(ROOT / 'envs' / 'models')
     return p if p.is_file() else Path(sys.executable)
 
 

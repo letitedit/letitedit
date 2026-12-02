@@ -212,7 +212,7 @@ void NewVideoDialog::requestFacts(const QStringList &paths)
     });
     connect(process, &QProcess::finished, process, &QObject::deleteLater);
     QStringList args{aiRootPath(QStringLiteral("bridge/look_inputs.py")), QStringLiteral("facts"),
-                     aiRootPath(QStringLiteral("app/ffprobe.exe")),
+                     aiAppProgram(QStringLiteral("ffprobe")),
                      leSettings().fileName() + QStringLiteral(".media-cache.json")};
     args << ask;
     process->start(aiChatSettings().value("python").toString(), args);

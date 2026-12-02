@@ -6,6 +6,7 @@ so `takes.X` is the same object it always was.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 import os
 import re
 import subprocess
@@ -14,10 +15,10 @@ from pathlib import Path
 import letitedit.timeline.cutpoints as cutpoints  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 OUT = CACHE / 'takes'
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFMPEG = APP / 'ffmpeg.exe'
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFMPEG = host.app_program('ffmpeg', APP)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 SCHEMA_VERSION = 1

@@ -10,22 +10,138 @@
                                         an export's checks: a video stream, the length within 0.15 s, the project's size,
                                         frame rate and scan, and a full decode; raises ValueError or RuntimeError on a
                                         failure, else returns what it measured
+
+A fuller FFmpeg, for features missing from a particular build:
+    own_full_ffmpeg()                   LETITEDIT_FULL_FFMPEG, else ~/.local/bin/ffmpeg, when it exists; else None
+    fetched_ffmpeg(feature=None, required=True)
+                                        the build letitedit downloads on first use (manifest 'ffmpeg-vidstab', BtbN's
+                                        GPL build): LETITEDIT_VIDSTAB_FFMPEG, else the one unpacked under <models>. With
+                                        a feature named, a missing one is fetched through first_use. The path may not exist
+    text_ffmpeg(feature)                on Linux the bundled program if it has the filters (an explicit override wins);
+                                        elsewhere own_full_ffmpeg(), else fetched_ffmpeg(). Raises TextFFmpegMissing
+    draws_text(*graphs)                 whether filter chains or graphs use drawtext, ass or subtitles
+    missing_text_filter(stderr, program)
+                                        plain words when a run failed because its FFmpeg lacks one of those; else None
 """
 from __future__ import annotations
 
+import functools
 import json
+import os
+import re
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 from . import paths
 from .proc import run_tool
+from letitedit.core import host
+
+FETCHED_FFMPEG = 'ffmpeg-vidstab'
+_TEXT_FILTER = re.compile(r'(?:^|[,;\]])\s*(?:drawtext|ass|subtitles)(?=\s*(?:[=@,;\[]|$))')
+_fetching = threading.Lock()     # one thread downloads and unpacks; none runs a half-unpacked program
+_WITHOUT_IT = ('What works without it: put the words in a {graphic} item (text_pop, title_card, lower_third or custom '
+               'code) or in captions.')
 
 
 def ffmpeg():
-    return Path(paths.install_root()) / 'app' / 'ffmpeg.exe'
+    return host.app_program('ffmpeg', Path(paths.install_root()) / 'app')
 
 
 def ffprobe():
-    return Path(paths.install_root()) / 'app' / 'ffprobe.exe'
+    return host.app_program('ffprobe', Path(paths.install_root()) / 'app')
+
+
+class TextFFmpegMissing(RuntimeError):
+    """Text asked of FFmpeg can't be drawn on this PC just now; the message says what it needs and what works instead."""
+
+
+def own_full_ffmpeg():
+    path = Path(os.environ.get('LETITEDIT_FULL_FFMPEG') or Path.home() / '.local' / 'bin' / host.exe('ffmpeg'))
+    return path if path.is_file() else None
+
+
+def _fetched_path():
+    if os.environ.get('LETITEDIT_VIDSTAB_FFMPEG'):
+        return Path(os.environ['LETITEDIT_VIDSTAB_FFMPEG'])
+    from letitedit.core import model_fetch
+    unpacked = model_fetch.MODELS_HOME / FETCHED_FFMPEG / 'extracted'
+    usual = unpacked / 'ffmpeg-n8.1-latest-win64-gpl-8.1' / 'bin' / host.exe('ffmpeg')
+    if usual.is_file():
+        return usual
+    # a dated BtbN build (model_fetch pins one) unpacks into its own folder name
+    return next(iter(sorted(unpacked.glob('ffmpeg-*/bin/' + host.exe('ffmpeg')))), usual)
+
+
+def fetched_ffmpeg(feature=None, required=True):
+    if not feature:
+        return _fetched_path()      # only looking: never waits for a download
+    with _fetching:
+        path = _fetched_path()
+        # the download is a Windows build; an explicit LETITEDIT_VIDSTAB_FFMPEG is never replaced by one
+        if host.WINDOWS and not path.is_file() and not os.environ.get('LETITEDIT_VIDSTAB_FFMPEG'):
+            from letitedit.core import first_use
+            if required:
+                first_use.need(models=[FETCHED_FFMPEG], feature=feature)
+            else:
+                first_use.optional([FETCHED_FFMPEG], feature=feature)
+            path = _fetched_path()
+        return path
+
+
+def _no_text(why):
+    return ("Drawing this text needs an FFmpeg with libass and drawtext, which the editor's own doesn't have. "
+            f'{why.strip().rstrip(".")}. {_WITHOUT_IT}')
+
+
+@functools.lru_cache(maxsize=8)
+def _has_text_filters(program, modified_ns):
+    listing = run_tool([program, '-hide_banner', '-filters'], timeout=10)
+    filters = {cols[1] for line in listing.splitlines() if len(cols := line.split()) >= 3}
+    return {'ass', 'subtitles', 'drawtext'} <= filters
+
+
+def text_ffmpeg(feature='text layers'):
+    own = own_full_ffmpeg()
+    if sys.platform.startswith('linux') and not host.WINDOWS and not (own and os.environ.get('LETITEDIT_FULL_FFMPEG')):
+        bundled = Path(paths.install_root()) / 'app' / 'ffmpeg'
+        try:
+            if _has_text_filters(bundled.resolve(strict=True), bundled.stat().st_mtime_ns):
+                return bundled
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass  # older or incomplete install: try the existing alternatives
+    if own:
+        return own
+    try:
+        path = fetched_ffmpeg(feature)
+    except Exception as ex:  # noqa: BLE001 - declined, offline or no room: said in plain words
+        from letitedit.core import model_fetch
+        why = ("it didn't finish; check that this PC is online, then try again"
+               if isinstance(ex, model_fetch.FetchError) else str(ex))
+        raise TextFFmpegMissing(_no_text(f"The one letitedit downloads on first use isn't available: {why}")) from ex
+    if path.is_file():
+        return path
+    if not host.WINDOWS:
+        raise TextFFmpegMissing(_no_text('letitedit has none to download for this system; LETITEDIT_FULL_FFMPEG names '
+                                         'one to use'))
+    raise TextFFmpegMissing(_no_text(f"The one letitedit downloads on first use isn't at {path}"))
+
+
+def draws_text(*graphs):
+    # quoted values and escaped characters are option values, never filter names
+    return any(_TEXT_FILTER.search(re.sub(r"\\.|'[^']*'", '', g)) for g in graphs if isinstance(g, str))
+
+
+def missing_text_filter(stderr, program):
+    found = re.search(r"No such filter: '(drawtext|ass|subtitles)'", stderr or '')
+    if not found:
+        return None
+    if sys.platform.startswith('linux') and not host.WINDOWS:
+        return (f"Drawing this text needs an FFmpeg with libass and drawtext. {program} has no {found[1]} filter. "
+                f"Clear LETITEDIT_FULL_FFMPEG to try the packaged FFmpeg, or name a build with those filters. {_WITHOUT_IT}")
+    return _no_text(f'The one in use, {program}, has no {found.group(1)} filter (LETITEDIT_FULL_FFMPEG or '
+                    "~/.local/bin/ffmpeg is used before letitedit's download)")
 
 
 class UnreadableMedia(OSError):

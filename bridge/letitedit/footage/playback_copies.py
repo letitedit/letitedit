@@ -24,6 +24,7 @@ import time
 import letitedit.core.quiet_subprocess as quiet_subprocess
 import letitedit.core.render_lock as render_lock
 import letitedit.core.cache_budget as cache_budget
+from letitedit.core import host  # noqa: E402
 
 GIB = 1024 ** 3
 CACHE_LIMIT = 8 * GIB
@@ -67,11 +68,13 @@ def local_path(path):
                     part.lower().startswith('onedrive - ') for part in path.parts)
         if drive_type != 3 or cloud:
             raise ValueError('Playback copies require a local fixed disk outside cloud folders')
+    elif host.on_network(path):
+        raise ValueError('Playback copies require a local fixed disk outside cloud folders')
     return path
 
 
 def default_cache():
-    base = os.environ.get('LOCALAPPDATA')
+    base = os.environ.get('LOCALAPPDATA') if host.WINDOWS else host.local_data()
     if not base:
         raise ValueError('LOCALAPPDATA is required for the playback cache')
     return local_path(Path(base) / 'letitedit' / 'playback-copies')
@@ -134,7 +137,8 @@ def pc_test(folder, ffmpeg):
     record_file = Path(folder) / 'pc-test.json'
     cpus = usable_cpus()
     threads = max(1, min(4, cpus))
-    identity = {'version': PC_TEST_VERSION, 'processor': platform.processor(), 'cpus': cpus}
+    processor = platform.processor() if os.name == 'nt' else host.cpu_name()    # no program started to ask it
+    identity = {'version': PC_TEST_VERSION, 'processor': processor, 'cpus': cpus}
     try:
         record = json.loads(record_file.read_text(encoding='utf-8-sig'))
         if record.get('identity') == identity and record.get('size') in SIZES:
@@ -201,6 +205,8 @@ def heavy_reasons(info, source):
     network = path.startswith('//')
     if os.name == 'nt' and Path(source).anchor:
         network = network or ctypes.windll.kernel32.GetDriveTypeW(str(Path(source).anchor)) == 4
+    elif os.name != 'nt':
+        network = network or host.on_network(Path(source).resolve())
     if cloud or network:
         reasons.append('cloud or network drive')
     return reasons

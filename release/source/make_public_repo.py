@@ -3,7 +3,8 @@
 Nothing is pushed, uploaded or published.
 
     python -I release/source/make_public_repo.py --sources <make_release_sources.py's folder> \
-        --tag v1.0.0-beta-20261124.12 --installer <letitedit-Setup-....exe> [--out <new folder>]
+        --tag v1.0.0-beta-20261124.12 --installer <letitedit-Setup-....exe> --repo letitedit/letitedit \
+        --shotcut-source <shotcut-src-26.9.27.txz> [--out <new folder>]
 
 What it writes, in <out> (default: <sources>.public):
   letitedit.git/  a bare git repo: branch main with one commit and the annotated tag <tag>, both by
@@ -11,17 +12,28 @@ What it writes, in <out> (default: <sources>.public):
                   at the top and the editor snapshot in src/ (the two snapshot repos' exact trees), plus
                   .github/workflows/release.yml (release/public-repo/release.yml), .github/release/notes.md (the
                   Release's text, from release/public-repo/notes.md) and .github/release/assets.txt (the Release's
-                  files, one name per line).
-  staging.tsv     each of the Release's files and where it is on this PC: the installer, MLT's source, and the MSYS2
+                  files, one name per line). Files of the tools snapshot are replaced with their public form:
+                  README.md (from release/public-repo/repo-readme.md, filled in with --repo),
+                  LETITEDIT.md (from release/public-repo/letitedit.md) and
+                  release/source/WRITTEN-OFFER.txt (this checkout's offer, its link in brackets filled in), and
+                  release/source/BUILD.txt says Shotcut's source archive is attached to the release. The
+                  README's pictures and badges go in .github/media/ (from release/public-repo/media/).
+  staging.tsv     each of the Release's files and where it is on this PC: the installer, MLT's source, Shotcut's own
+                  source archive (checked against release/source/upstream/sha256sums-<version>.txt) and the MSYS2
                   source archives that go into one tar. It holds this PC's paths and stays here.
+  release.json    the same for release/public-repo/publish.py: the repo's address, the tag, the commit and each
+                  Release file with its size, SHA-256 and path here. It stays here too.
 It refuses (exit 1) when a snapshot repo's or the new repo's git metadata is not clean
 (tools/release/make_source_snapshot.py, check_git), when the new files hold a private term, or when a Release file
-is missing. How the repo is pushed and the Release published: release/public-repo/README.md.
+or required snapshot file is missing or empty. How the repo is pushed and the Release published: release/public-repo/README.md.
 """
 import argparse
 import glob
 import hashlib
+import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,9 +44,14 @@ TEMPLATES = os.path.join(ROOT, "release", "public-repo")
 sys.path.insert(0, os.path.join(ROOT, "tools", "release"))
 import make_source_snapshot as snap  # noqa: E402
 
+OFFER_DRAFT = " (draft - fill in the source link in brackets before use)"
+OFFER_LINK = "[URL, if hosted]"
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+SHOTCUT_SRC_RE = re.compile(r"^shotcut-src-([0-9]+\.[0-9]+\.[0-9]+)\.txz$")
+BUILD_TXT = "release/source/BUILD.txt"
+
 
 def holder():
-    import re
     text = open(os.path.join(ROOT, "release", "installer", "letitedit.iss"), encoding="utf-8-sig").read()
     return re.search(r'^#define Holder "([^"]+)"', text, re.M).group(1)
 
@@ -47,9 +64,87 @@ def sha256(path):
     return h.hexdigest()
 
 
+def megabytes(n):
+    """The size as Windows shows it (1 MB = 1,048,576 bytes)."""
+    return "%d MB" % round(n / 2 ** 20)
+
+
+def written_offer(path, url):
+    """This checkout's written offer with its link filled in and its draft line dropped."""
+    snap.require_file(path, "Restore the file in the release tooling checkout.")
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    for mark in (OFFER_DRAFT, OFFER_LINK):
+        if text.count(mark) != 1:
+            raise SystemExit("%s: want %r exactly once, found %d" % (path, mark, text.count(mark)))
+    text = text.replace(OFFER_DRAFT, "").replace(OFFER_LINK, url)
+    if "[" in text:
+        raise SystemExit("%s still has a part in brackets to fill in" % path)
+    return text
+
+
+def shotcut_source(path, sums=None):
+    """Shotcut's own source archive (shotcut-src-<version>.txz, as Shotcut's GitHub release has it), checked against
+    the SHA-256 recorded for it in release/source/upstream/sha256sums-<version>.txt (or `sums`)."""
+    path = os.path.abspath(path)
+    found = SHOTCUT_SRC_RE.match(os.path.basename(path))
+    if not found:
+        raise SystemExit("--shotcut-source must be Shotcut's shotcut-src-<version>.txz: %s" % path)
+    snap.require_file(path, "Download it from Shotcut's GitHub release (release/source/BUILD.txt).")
+    sums = sums or os.path.join(ROOT, "release", "source", "upstream", "sha256sums-%s.txt" % found.group(1))
+    snap.require_file(sums, "Restore the file in the release tooling checkout.")
+    with open(sums, encoding="utf-8-sig") as f:
+        rows = [line.split() for line in f]
+    listed = [r[0].lower() for r in rows if len(r) == 2 and r[1].lstrip("*") == os.path.basename(path)]
+    if len(listed) != 1:
+        raise SystemExit("%s: want one SHA-256 for %s, found %d" % (sums, os.path.basename(path), len(listed)))
+    digest = sha256(path)
+    if digest != listed[0]:
+        raise SystemExit("REFUSED: %s's SHA-256 is %s, not the %s that %s records. Download it again from "
+                         "Shotcut's GitHub release." % (path, digest, listed[0], sums))
+    return {"name": os.path.basename(path), "bytes": os.path.getsize(path), "sha256": digest, "from": path}
+
+
+def build_txt(data, name):
+    """The snapshot's BUILD.txt (bytes), pointing at the release's own copy of Shotcut's source archive."""
+    old = ("source = upstream" + chr(92) + name).encode()     # BUILD.txt writes Windows paths: upstream\<name>
+    new = ("source = %s, attached to each letitedit release" % name).encode()
+    if new in data:
+        return data
+    if data.count(old) != 1:
+        raise SystemExit("%s: want %r exactly once, found %d" % (BUILD_TXT, old.decode(), data.count(old)))
+    return data.replace(old, new)
+
+
+def repo_metadata(path):
+    """release/public-repo/repo.json, checked: what the publish step sets on the repository."""
+    snap.require_file(path, "Restore the file in the release tooling checkout.")
+    with open(path, encoding="utf-8-sig") as f:
+        meta = json.load(f)
+    topics = meta.get("topics") or []
+    settings = meta.get("settings") or {}
+    problems = []
+    if not 0 < len(meta.get("description", "")) <= 350 or not meta.get("homepage", "").startswith("https://"):
+        problems.append("a description (350 characters at most) and an https homepage")
+    if len(topics) > 20 or not all(re.match(r"^[a-z0-9][a-z0-9-]{0,49}$", t) for t in topics):
+        problems.append("at most 20 lowercase topics")
+    if set(settings) - {"has_issues", "has_discussions", "has_projects", "has_wiki"} or \
+            not all(isinstance(v, bool) for v in settings.values()):
+        problems.append("settings only has_issues, has_discussions, has_projects, has_wiki, each true or false")
+    if meta.get("fork_pr_approval") not in (None, "first_time_contributors_new_to_github", "first_time_contributors",
+                                            "all_external_contributors"):
+        problems.append("fork_pr_approval as GitHub names it")
+    invite = meta.get("discord_invite") or ""
+    if invite and not re.match(r"^https://discord\.(gg|com/invite)/[A-Za-z0-9-]+$", invite):
+        problems.append("discord_invite empty or a https://discord.gg/<code> invite")
+    if problems:
+        raise SystemExit("%s: want %s" % (path, "; ".join(problems)))
+    return meta
+
+
 def git(gitdir, *args, env=None, data=None):
-    return subprocess.run(["git", "--git-dir", gitdir] + list(args), check=True, capture_output=True, env=env,
-                          input=data).stdout.decode("utf-8", "replace").strip()
+    return snap.run(["git", "--git-dir", gitdir, *args], env=env,
+                    input=data).stdout.decode("utf-8", "replace").strip()
 
 
 def one(pattern, what):
@@ -63,28 +158,61 @@ def msys2_archives(sources, archive_dir):
     """The MSYS2 source archives msys2-sources.tsv names, deduplicated (several packages share one source), each
     checked against its listed SHA-256."""
     out, seen = [], set()
-    with open(os.path.join(sources, "msys2-sources.tsv"), encoding="utf-8") as f:
+    manifest = os.path.join(sources, "msys2-sources.tsv")
+    fix = "Regenerate the source bundle with make_release_sources.py."
+    snap.require_file(manifest, fix)
+    with open(manifest, encoding="utf-8-sig") as f:
         head = f.readline().rstrip("\n").split("\t")
-        for line in f:
+        if not {"source_url", "sha256"}.issubset(head):
+            raise SystemExit(f"Missing source_url or sha256 columns in {manifest}. {fix}")
+        for number, line in enumerate(f, 2):
             row = dict(zip(head, line.rstrip("\n").split("\t")))
+            if not row.get("source_url") or not row.get("sha256"):
+                raise SystemExit(f"Missing source_url or sha256 in {manifest}, line {number}. {fix}")
             name = row["source_url"].rsplit("/", 1)[-1]
-            if name in seen:
+            key = (name, row["sha256"])
+            if key in seen:
                 continue
-            seen.add(name)
+            seen.add(key)
             path = os.path.join(archive_dir, name)
-            if not os.path.isfile(path):
-                raise SystemExit("an MSYS2 source archive is missing: %s" % path)
+            snap.require_file(path, "Restore the listed source archive or point --msys2-dir at its folder.")
             if sha256(path) != row["sha256"]:
-                raise SystemExit("an MSYS2 source archive differs from msys2-sources.tsv: %s" % path)
+                raise SystemExit(f"MSYS2 source archive differs from {manifest}: {path}. Restore the listed archive.")
             out.append(path)
+    if not out:
+        raise SystemExit(f"No source archives listed in {manifest}. {fix}")
     return out
+
+
+def readme_downloads(downloads, repo):
+    """The Windows download always describes its own release, even in a Linux-only snapshot."""
+    win = downloads["windows"]
+    linux = downloads.get("linux")
+    install = ""
+    status = "Unavailable in this tag"
+    if linux:
+        url = "https://github.com/%s/releases/download/%s/%s" % (repo, linux["tag"], linux["name"])
+        install = Path(TEMPLATES, "install-linux.md").read_text(encoding="utf-8-sig").format(
+            url=url, installer=linux["name"], tag=linux["tag"]).strip() + "\n\n"
+        status = "Available in [%s](%s)" % (linux["tag"], url)
+    return dict(tag=win["tag"], version=win["tag"][1:], installer=win["name"], installer_size=megabytes(win["bytes"]),
+                linux_install=install, linux_status=status)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--sources", required=True, help="the folder make_release_sources.py wrote")
     ap.add_argument("--tag", required=True, help="the release's tag, v<version>")
-    ap.add_argument("--installer", required=True, help="the installer this release ships")
+    packages = ap.add_mutually_exclusive_group(required=True)
+    packages.add_argument("--installer", help="the Windows .exe this release ships")
+    packages.add_argument("--linux-package", help="the Linux .run, beside its .run.sha256 and LINUX-SOURCES.txt")
+    ap.add_argument("--previous-public", help="previous prepared public folder, used as the release commit parent")
+    ap.add_argument("--rehearse", action="store_true", help="prepare a dry-run-only record without creating a tag")
+    ap.add_argument("--repo", required=True, help="the release repository's address on GitHub, <owner>/<name>")
+    ap.add_argument("--shotcut-source", required=True,
+                    help="Shotcut's own source archive, shotcut-src-<version>.txz, from Shotcut's GitHub release")
+    ap.add_argument("--shotcut-sums", help="the SHA-256 list it is checked against "
+                                           "(default: release/source/upstream/sha256sums-<version>.txt)")
     ap.add_argument("--msys2-dir", help="where the MSYS2 source archives are (default: beside --sources)")
     ap.add_argument("--out", help="a folder that does not exist yet (default: <sources>.public)")
     ap.add_argument("--private-terms", default=snap.DEFAULT_TERMS)
@@ -93,6 +221,8 @@ def main(argv=None):
     out = os.path.abspath(a.out or sources.rstrip(os.sep) + ".public")
     if not a.tag.startswith("v") or not all(c.isalnum() or c in ".+-" for c in a.tag[1:]):
         raise SystemExit("the tag must be v<version>, letters, digits and . + - only: %r" % a.tag)
+    if not REPO_RE.match(a.repo):
+        raise SystemExit("the repo must be <owner>/<name> as GitHub spells it: %r" % a.repo)
     if os.path.exists(out):
         raise SystemExit("%s exists; choose a new folder" % out)
     version = a.tag[1:]
@@ -103,30 +233,121 @@ def main(argv=None):
 
     tools = one(os.path.join(sources, "letitedit-tools-*"), "tools snapshot repo")
     editor = one(os.path.join(sources, "letitedit-editor-*"), "editor snapshot repo")
-    for repo in (tools, editor):
+    commits = {}
+    for kind, repo in (("tools", tools), ("editor", editor)):
+        commits[kind] = snap.resolve_commit(repo, "HEAD")
         problems = snap.check_git(repo, terms)
         if problems:
             raise SystemExit("REFUSED: %s's git metadata:\n  %s" % (repo, "\n  ".join(problems)))
+        snap.check_committed_snapshot(repo, kind, commits[kind])
 
-    installer = os.path.abspath(a.installer)
-    mlt = glob.glob(os.path.join(sources, "mlt-*-src.tar.gz"))
-    if not os.path.isfile(installer) or len(mlt) != 1:
-        raise SystemExit("the installer (%s) or MLT's source archive in %s is missing" % (installer, sources))
-    msys2 = msys2_archives(sources, a.msys2_dir or os.path.dirname(sources))
+    linux = bool(a.linux_package)
+    source_note = Path(sources, "SOURCES.txt")
+    platforms = re.findall(r"^Platforms: (.*)$", source_note.read_text(encoding="utf-8-sig"), re.M) if source_note.exists() else []
+    if linux and platforms not in (["linux"], ["both"]):
+        raise SystemExit("A Linux package needs a source bundle made with --platforms linux or both")
+    if not linux and platforms and platforms not in (["windows"], ["both"]):
+        raise SystemExit("A Windows installer needs a Windows source bundle")
+    installer = os.path.abspath(a.linux_package or a.installer)
+    if not linux and not installer.lower().endswith(".exe"):
+        raise SystemExit("--installer is for a Windows .exe; use --linux-package for a .run")
+    snap.require_file(installer, "Point --installer at the completed release installer.")
+    mlt_pattern = os.path.join(sources, "mlt-*-src.tar.gz")
+    mlt = glob.glob(mlt_pattern)
+    if len(mlt) != 1:
+        raise SystemExit(f"Expected one MLT source archive at {mlt_pattern}, found {len(mlt)}. "
+                         "Regenerate the source bundle with make_release_sources.py.")
+    snap.require_file(mlt[0], "Regenerate the source bundle with make_release_sources.py.")
+    msys2 = [] if linux else msys2_archives(sources, a.msys2_dir or os.path.dirname(sources))
     msys2_tar = "letitedit-%s-msys2-sources.tar" % version
-    assets = sorted([os.path.basename(installer), msys2_tar, os.path.basename(mlt[0])])
+    shotcut = shotcut_source(a.shotcut_source, a.shotcut_sums)
+    installer_bytes, installer_sha = os.path.getsize(installer), sha256(installer)
+    package = {"name": os.path.basename(installer), "bytes": installer_bytes, "sha256": installer_sha, "from": installer}
+    files = [package]
+    if linux:
+        from linux_release_asset import check_package
+        inventory = Path(installer).with_name("LINUX-SOURCES.txt")
+        snap.require_file(inventory, "Run release/linux/source_inventory.py in the Linux build image.")
+        files.append(check_package(installer, installer_sha, a.private_terms, inventory=inventory))
+        files.append({"name": inventory.name, "bytes": inventory.stat().st_size, "sha256": sha256(inventory),
+                      "from": str(inventory)})
+    files.extend([{"name": os.path.basename(mlt[0]), "bytes": os.path.getsize(mlt[0]), "sha256": sha256(mlt[0]),
+                   "from": mlt[0]}, shotcut])
+    assets = sorted([f["name"] for f in files] + ([msys2_tar] if msys2 else []))
 
-    with open(os.path.join(TEMPLATES, "notes.md"), encoding="utf-8") as f:
-        notes = f.read().format(version=version, installer=os.path.basename(installer), msys2=msys2_tar,
-                                mlt=os.path.basename(mlt[0]), holder=holder())
-    with open(os.path.join(TEMPLATES, "release.yml"), encoding="utf-8") as f:
+    previous_commit = None
+    downloads = {}
+    if a.previous_public:
+        previous = json.loads(Path(a.previous_public, "release.json").read_text(encoding="utf-8-sig"))
+        previous_dir = str(Path(a.previous_public, "letitedit.git").resolve())
+        previous_commit = git(previous_dir, "rev-parse", "refs/heads/main")
+        if (previous["repo"], previous["commit"]) != (a.repo, previous_commit) or a.tag == previous["tag"]:
+            raise SystemExit("Choose the preceding release of the same repository and a new tag")
+        downloads.update(previous.get("downloads", {}))
+        if not downloads:  # the original Windows release record predates platform fields
+            win, = [f for f in previous["assets"] if f["name"].endswith(".exe")]
+            downloads["windows"] = {"name": win["name"], "bytes": win["bytes"], "tag": previous["tag"]}
+    if linux and "windows" not in downloads:
+        raise SystemExit("Use --previous-public for the existing Windows download and public main")
+    downloads["linux" if linux else "windows"] = {"name": package["name"], "bytes": installer_bytes, "tag": a.tag}
+
+    notes_path = os.path.join(TEMPLATES, "notes-linux.md" if linux else "notes.md")
+    readme_path = os.path.join(TEMPLATES, "repo-readme.md")
+    overview_path = os.path.join(TEMPLATES, "letitedit.md")
+    workflow_path = os.path.join(TEMPLATES, "release.yml")
+    for path in (notes_path, readme_path, overview_path, workflow_path,
+                 os.path.join(ROOT, "release", "installer", "letitedit.iss")):
+        snap.require_file(path, "Restore the file in the release tooling checkout.")
+    meta = repo_metadata(os.path.join(TEMPLATES, "repo.json"))
+    if "linux" in downloads and "linux" not in meta["topics"]:
+        meta["topics"].append("linux")
+    discord = ("\n\nChat with other creators on [Discord](%s)." % meta["discord_invite"]
+               if meta.get("discord_invite") else "")   # no invite yet: no Discord line, never a dead link
+    fields = dict(version=version, tag=a.tag, repo=a.repo, installer=os.path.basename(installer), msys2=msys2_tar,
+                  mlt=os.path.basename(mlt[0]), holder=holder(), installer_size=megabytes(installer_bytes),
+                  installer_sha256=installer_sha, discord=discord, shotcut_src=shotcut["name"],
+                  shotcut_src_size=megabytes(shotcut["bytes"]), shotcut_src_sha256=shotcut["sha256"])
+    forms_dir = os.path.join(TEMPLATES, "issue-templates")
+    issue_forms = {}
+    for fname in sorted(os.listdir(forms_dir)):
+        with open(os.path.join(forms_dir, fname), encoding="utf-8-sig") as f:
+            issue_forms[fname] = f.read().replace("{repo}", a.repo)
+    contributing_path = os.path.join(TEMPLATES, "contributing.md")
+    snap.require_file(contributing_path, "Restore the file in the release tooling checkout.")
+    with open(contributing_path, encoding="utf-8-sig") as f:
+        contributing = f.read()
+    with open(notes_path, encoding="utf-8-sig") as f:
+        notes = f.read().format(**fields)
+    with open(readme_path, encoding="utf-8-sig") as f:
+        readme = f.read().format(**dict(fields, **readme_downloads(downloads, a.repo)))
+    with open(overview_path, encoding="utf-8-sig") as f:
+        overview = f.read().format(tag=downloads["windows"]["tag"])
+    with open(workflow_path, encoding="utf-8-sig") as f:
         workflow = f.read()
+    offer = written_offer(os.path.join(ROOT, "release", "source", "WRITTEN-OFFER-linux.txt" if linux else "WRITTEN-OFFER.txt"),
+                          "https://github.com/%s/releases/tag/%s" % (a.repo, a.tag))
+    public = {"README.md": readme, "LETITEDIT.md": overview,
+              "release/source/WRITTEN-OFFER.txt": offer}                    # in place of the snapshot's own
+    added = {"CONTRIBUTING.md": contributing}                                   # new at the top
     extra = {
         ".github/workflows/release.yml": workflow,
         ".github/release/notes.md": notes,
         ".github/release/assets.txt": "# The Release's files: the draft release staging-<tag> must hold exactly these.\n"
                                       + "".join(n + "\n" for n in assets),
+        **public,
+        **added,
     }
+    extra["repo.json (the repository's description, topics and settings)"] = json.dumps(meta)
+    for fname, text in issue_forms.items():
+        extra[".github/ISSUE_TEMPLATE/" + fname] = text
+    media_dir = os.path.join(TEMPLATES, "media")
+    media = {}
+    for fname in sorted(os.listdir(media_dir)) if os.path.isdir(media_dir) else []:
+        if not re.match(r"^[a-z0-9][a-z0-9.-]*\.(png|jpg|svg)$", fname):
+            raise SystemExit("unexpected file in %s: %s" % (media_dir, fname))
+        with open(os.path.join(media_dir, fname), "rb") as f:
+            media[fname] = f.read()
+        extra[".github/media/" + fname] = media[fname].decode("latin-1")   # the term check reads its bytes too
     for path, text in extra.items():
         hits = [t for t in terms if t.lower() in text.lower()]
         if hits:
@@ -134,9 +355,11 @@ def main(argv=None):
 
     os.makedirs(out)
     gitdir = os.path.join(out, "letitedit.git")
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", gitdir], check=True)
-    git(gitdir, "fetch", "-q", "--no-tags", tools, "HEAD:refs/snapshot/tools")
-    git(gitdir, "fetch", "-q", "--no-tags", editor, "HEAD:refs/snapshot/editor")
+    snap.run(["git", "init", "-q", "--bare", "-b", "main", gitdir])
+    git(gitdir, "fetch", "-q", "--no-tags", tools, f"{commits['tools']}:refs/snapshot/tools")
+    git(gitdir, "fetch", "-q", "--no-tags", editor, f"{commits['editor']}:refs/snapshot/editor")
+    if previous_commit:
+        git(gitdir, "fetch", "-q", "--no-tags", previous_dir, "refs/heads/main")
     os.remove(os.path.join(gitdir, "FETCH_HEAD"))   # it names this PC's folders
     epoch = max(int(git(gitdir, "show", "-s", "--format=%ct", r)) for r in ("refs/snapshot/tools",
                                                                           "refs/snapshot/editor"))
@@ -149,22 +372,61 @@ def main(argv=None):
         return git(gitdir, "mktree", "-z", data=data)
 
     def blob(text):
-        return git(gitdir, "hash-object", "-w", "--no-filters", "--stdin", data=text.encode("utf-8"))
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
+        return git(gitdir, "hash-object", "-w", "--no-filters", "--stdin", data=data)
 
-    # the tools snapshot's tree as it is, with the editor snapshot's tree as src/ and the release files in .github/
-    top = [tuple(line.split(" ", 2)[:2]) + tuple(line.split(" ", 2)[2].split("\t", 1))
-           for line in git(gitdir, "ls-tree", "-z", "refs/snapshot/tools^{tree}").split("\0") if line]
-    if {e[3] for e in top} & {"src", ".github"}:
-        raise SystemExit("the tools snapshot has its own src/ or .github/: they would collide")
+    def entries(tree):
+        return [tuple(line.split(" ", 2)[:2]) + tuple(line.split(" ", 2)[2].split("\t", 1))
+                for line in git(gitdir, "ls-tree", "-z", tree).split("\0") if line]
+
+    def replace(tree, parts, blob_id):
+        """tree with its existing file at parts (a path split on /) holding blob_id instead."""
+        old = entries(tree)
+        hit = [e for e in old if e[3] == parts[0]]
+        if len(hit) != 1 or (len(parts) == 1) != (hit[0][1] == "blob"):
+            raise SystemExit("the tools snapshot has no file %s to replace" % "/".join(parts))
+        mode, kind, oid, name = hit[0]
+        new = blob_id if len(parts) == 1 else replace(oid, parts[1:], blob_id)
+        return mktree([e if e[3] != name else (mode, kind, new, name) for e in old])
+
+    # the tools snapshot's tree with its public README and written offer, the editor snapshot's tree as src/ and the
+    # release files in .github/
+    tools_tree = git(gitdir, "rev-parse", "refs/snapshot/tools^{tree}")
+    got = subprocess.run(["git", "--git-dir", gitdir, "cat-file", "blob", "refs/snapshot/tools:" + BUILD_TXT],
+                         capture_output=True)
+    try:
+        if got.returncode or not got.stdout:
+            raise SystemExit("the tools snapshot has no %s. Regenerate the source bundle with make_release_sources.py."
+                             % BUILD_TXT)
+        public[BUILD_TXT] = (Path(TEMPLATES, "BUILD-linux.txt").read_bytes() if linux else build_txt(got.stdout, shotcut["name"]))
+        hits = [t for t in terms if t.lower() in public[BUILD_TXT].decode("latin-1").lower()]
+        if hits:
+            raise SystemExit("REFUSED: %s holds a private term (%s)" % (BUILD_TXT, ", ".join(hits)))
+    except SystemExit:
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    for path, text in public.items():
+        tools_tree = replace(tools_tree, path.split("/"), blob(text))
+    top = entries(tools_tree)
+    if {e[3] for e in top} & ({"src", ".github"} | set(added)):
+        raise SystemExit("the tools snapshot has its own src/, .github/ or %s: they would collide" % ", ".join(added))
+    top += [("100644", "blob", blob(text), name) for name, text in added.items()]
     workflows = mktree([("100644", "blob", blob(extra[".github/workflows/release.yml"]), "release.yml")])
     release = mktree([("100644", "blob", blob(extra[".github/release/notes.md"]), "notes.md"),
                       ("100644", "blob", blob(extra[".github/release/assets.txt"]), "assets.txt")])
-    github = mktree([("040000", "tree", workflows, "workflows"), ("040000", "tree", release, "release")])
+    github_entries = [("040000", "tree", workflows, "workflows"), ("040000", "tree", release, "release"),
+                      ("040000", "tree", mktree([("100644", "blob", blob(text), fname)
+                                                 for fname, text in issue_forms.items()]), "ISSUE_TEMPLATE")]
+    if media:
+        github_entries.append(("040000", "tree", mktree([("100644", "blob", blob(data), fname)
+                                                         for fname, data in media.items()]), "media"))
+    github = mktree(github_entries)
     tree = mktree(top + [("040000", "tree", git(gitdir, "rev-parse", "refs/snapshot/editor^{tree}"), "src"),
                          ("040000", "tree", github, ".github")])
-    commit = git(gitdir, "commit-tree", tree, "-m", title, env=env)
+    commit = git(gitdir, "commit-tree", tree, *(["-p", previous_commit] if previous_commit else []), "-m", title, env=env)
     git(gitdir, "update-ref", "refs/heads/main", commit, env=env)
-    git(gitdir, "tag", "-a", a.tag, "-m", "letitedit %s" % version, commit, env=env)
+    if not a.rehearse:
+        git(gitdir, "tag", "-a", a.tag, "-m", "letitedit %s" % version, commit, env=env)
     for ref in ("refs/snapshot/tools", "refs/snapshot/editor"):
         git(gitdir, "update-ref", "-d", ref)
     git(gitdir, "reflog", "expire", "--expire=now", "--all")
@@ -177,12 +439,20 @@ def main(argv=None):
 
     with open(os.path.join(out, "staging.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("asset\tbytes\tsha256\tfrom\n")
-        for path in (installer, mlt[0]):
-            f.write("%s\t%d\t%s\t%s\n" % (os.path.basename(path), os.path.getsize(path), sha256(path), path))
-        f.write("%s\t\t\ta tar of these %d archives, each under its own name: %s\n" % (
-            msys2_tar, len(msys2), ";".join(msys2)))
-    print("tag %s -> commit %s (tree %s)\nrepo %s\nRelease files: %s\nnothing pushed" % (
-        a.tag, commit[:10], tree[:10], gitdir, ", ".join(assets)))
+        for row in files:
+            f.write("%s\t%d\t%s\t%s\n" % (row["name"], row["bytes"], row["sha256"], row["from"]))
+        if msys2:
+            f.write("%s\t\t\ta tar of these %d archives, each under its own name: %s\n" % (
+                msys2_tar, len(msys2), ";".join(msys2)))
+    record = {"format": "letitedit-public-release/1", "repo": a.repo, "tag": a.tag, "version": version,
+              "commit": commit, "tree": tree, "metadata": meta, "assets": files,
+              "downloads": downloads, "previous_commit": previous_commit, "rehearsal": a.rehearse,
+              "msys2_tar": {"name": msys2_tar, "archives": msys2} if msys2 else None}
+    with open(os.path.join(out, "release.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(record, f, indent=1)
+        f.write("\n")
+    print("version %s -> commit %s (tree %s)\nrepo %s (for github.com/%s)\nRelease files: %s\nnothing pushed" % (
+        a.tag, commit[:10], tree[:10], gitdir, a.repo, ", ".join(assets)))
     return 0
 
 

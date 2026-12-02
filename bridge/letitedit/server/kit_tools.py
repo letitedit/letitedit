@@ -180,6 +180,12 @@ def register(mcp, Image):
         result = look_library.query(action, id, kind=kind, title=title, changes=changes,
                                     expected_revision=expected_revision, project=project, inputs=inputs,
                                     unused=unused, popups=popups, assets=assets)
+        if action == 'get' and id and isinstance(result, dict) and not result.get('error'):
+            # An unattended stage that reads a Look (a Look the AI picked itself) may open that Look's own recipe and
+            # measured files; never a whole folder of Looks. Nothing outside a stage.
+            from letitedit.core import paths as stage_outputs
+            from letitedit.looks import look_check
+            stage_outputs.record_stage_outputs(*look_check.look_files(id))
         import letitedit.server.next_step_replies as next_step_replies         # T345 C2, behind its own switch
         short = next_step_replies.looks_get_reply if action == 'get' else (lambda r: r)
         if action == 'get' and sheet and result.get('preview'):

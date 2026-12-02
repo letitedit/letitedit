@@ -312,7 +312,7 @@ def handover_text(project, request, phase, since, why=None, books=None):
     if brief:
         lines += ['', '## The brief (brief.json)']
         for key in ('purpose', 'mode', 'look', 'deliverables', 'target_s', 'feel', 'must_keep', 'must_avoid',
-                    'required_lines', 'claims', 'ending', 'protected', 'narration', 'captions', 'music'):
+                    'required_lines', 'required_moments', 'claims', 'ending', 'protected', 'narration', 'captions', 'music'):
             if brief.get(key) not in (None, '', [], {}):
                 lines.append(f'- {key}: {_line(brief[key])}')
     plan = _json(work / 'story_plan.json') or {}

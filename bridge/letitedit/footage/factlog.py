@@ -46,7 +46,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = _paths.BRIDGE
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'shot_log' / 'facts'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'shot_log' / 'facts'
 ACCURACY_FILE = HERE / 'factlog_accuracy.json'
 VERSION = 1              # fact log entries
 SEGMENT_VERSION = 2      # segment maps (2: words of long clips read over the whole clip)
@@ -881,7 +881,9 @@ def segment_map(paths, build=True, progress=None, model=None, facts_kw=None, use
     folder = CACHE / 'segments' / key
     jf = folder / 'segments.json'
     if jf.exists():
-        return json.loads(jf.read_text(encoding='utf-8-sig'))
+        result = json.loads(jf.read_text(encoding='utf-8-sig'))
+        _grant_segment_files(folder, result)
+        return result
     if cached_only:
         return None
     t0 = time.time()
@@ -943,11 +945,23 @@ def segment_map(paths, build=True, progress=None, model=None, facts_kw=None, use
            'footage_s': round(sum(entries[f]['duration'] for f in files), 1), 'version': VERSION,
            'seconds': round(time.time() - t0, 1), 'folder': str(folder)}
     res['text_file'] = text_file(res, entries, folder / 'factlog.txt')
+    _grant_segment_files(folder, res)
     if unavailable:                          # not kept: a PC that can build the missing logs makes the whole map
         res['unavailable'] = unavailable
         return res
     jf.write_text(json.dumps(res, indent=1), encoding='utf-8')
     return res
+
+
+def _grant_segment_files(folder, result):
+    if os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'):
+        # The cache may predate the stage. Derive the paths from the computed cache key and segment number,
+        # never grant a path copied from cached JSON or a whole shared directory.
+        _paths.record_stage_output(folder / 'factlog.txt')
+        for segment in result.get('segments', []):
+            number = segment.get('n')
+            if segment.get('frame') and type(number) is int:
+                _paths.record_stage_output(folder / f'seg{number:03d}.jpg')
 
 
 def _where(seg, many):

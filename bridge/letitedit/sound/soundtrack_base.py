@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 WORK = CACHE / 'soundtrack'
 SCHEMA = 'letitedit-soundtrack/1'
 ANALYSIS_VERSION = 6

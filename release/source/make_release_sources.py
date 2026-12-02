@@ -2,8 +2,8 @@
 """make_release_sources.py - the corresponding source of one letitedit release, in one new folder, ready to attach.
 
     python -I release/source/make_release_sources.py --version 1.0.0-beta --out <new folder> \
-        --editor-repo <editor checkout> --editor-ref <the commit the installer's editor was built from> \
-        --tools-repo <tools checkout> --tools-ref <the commit the installer was built from> \
+        --editor-repo <editor checkout> --editor-ref <revision used for the installer> \
+        --tools-repo <tools checkout> --tools-ref <revision used for the installer> \
         [--mlt-repo <an MLT clone holding 63218a28>]
 
 What it writes (nothing is uploaded, pushed or published):
@@ -13,17 +13,18 @@ What it writes (nothing is uploaded, pushed or published):
   letitedit-editor-<version>-src.tar.gz, letitedit-tools-<version>-src.tar.gz
                                     each repo's one commit as an archive (git archive: no other metadata)
   mlt-63218a28-src.tar.gz, mlt-patches/
-                                    upstream MLT at 63218a28 (the bundled 7.41.0) and letitedit's six patches, the
+                                    upstream MLT at 63218a28 (the bundled 7.41.0) and letitedit's eight patches, the
                                     source of app/libmlt-7.dll and the three patched modules
   msys2-sources.tsv, app-binaries-manifest.tsv
                                     the MSYS2 source archives of the bundled MSYS2 DLLs; every program file's origin
-  WRITTEN-OFFER.txt, SOURCES.txt, SHA256SUMS.txt
+  WRITTEN-OFFER.txt, SOURCES.txt (including both original commit hashes), SHA256SUMS.txt
 Each snapshot's report (what was kept, what was left out and why) is written beside the folder, not in it.
 Exit code 0 when both snapshots are clean or only review items remain (read them in the reports).
 """
 import argparse
 import hashlib
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -31,34 +32,53 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SNAPSHOT = os.path.join(ROOT, "tools", "release", "make_source_snapshot.py")
+sys.path.insert(0, os.path.dirname(SNAPSHOT))
+import make_source_snapshot as snap  # noqa: E402
+sys.path.insert(0, HERE)  # python -I leaves the script directory off sys.path
+import make_binary_manifest as binaries  # noqa: E402
+
 MLT_COMMIT = "63218a28d21f1e64b5b9e6671b4ff9146023282c"
+MLT_PATCHES = (
+    "0001-mlt-qt-fontdirs.patch", "0002-mlt-qtext-weight.patch", "0003-mlt-subtitle-feed-range.patch",
+    "0004-mlt-chain-normalizer-ref.patch", "0005-mlt-cache-held-item.patch", "0006-mlt-resample-close.patch",
+    "0007-mlt-cache-item-close.patch", "0008-mlt-sdl2-audio-reopen.patch",
+)
+SOURCE_FILES = ("msys2-sources.tsv", "app-binaries-manifest.tsv", "WRITTEN-OFFER.txt")
 AUTHOR = {"GIT_AUTHOR_NAME": "letitedit", "GIT_AUTHOR_EMAIL": "teamletitedit@gmail.com",
           "GIT_COMMITTER_NAME": "letitedit", "GIT_COMMITTER_EMAIL": "teamletitedit@gmail.com"}
 
 
 def run(cmd, **kw):
     print("+", " ".join(cmd), flush=True)
-    return subprocess.run(cmd, check=True, **kw)
+    return subprocess.run(cmd, check=True, creationflags=snap.NO_WINDOW, **kw)
 
 
 def snapshot(kind, repo, ref, version, out, work):
     dest = os.path.join(out, "letitedit-%s-%s" % (kind, version))
-    rc = subprocess.run([sys.executable, "-I", SNAPSHOT, "--repo", repo, "--ref", ref, "--kind", kind,
-                         "--version", version, "--out", dest, "--git", "--accept-review"]).returncode
+    # its output is captured and passed on: run without a console (an agent's shell, say), a snapshot whose git
+    # commands write to the inherited handles exited 1 after a clean report (T388)
+    got = subprocess.run([sys.executable, "-I", SNAPSHOT, "--repo", repo, "--ref", ref, "--kind", kind,
+                          "--version", version, "--out", dest, "--git", "--accept-review"],
+                         creationflags=snap.NO_WINDOW, capture_output=True)
+    sys.stdout.write(got.stdout.decode("utf-8", "replace"))
+    sys.stdout.flush()
+    sys.stderr.write("".join(line for line in got.stderr.decode("utf-8", "replace").splitlines(True)
+                             if "will be replaced by CRLF" not in line))
+    rc = got.returncode
     if rc != 0:
-        raise SystemExit("the %s snapshot was refused (exit %d): read %s.report.txt" % (kind, rc, dest))
+        report = dest + ".report.txt"
+        detail = f"Read {report}." if os.path.isfile(report) else "See the error above."
+        raise SystemExit(f"The {kind} snapshot was refused (exit {rc}). {detail}")
     for ext in (".report.txt", ".report.json"):   # the reports stay beside the release folder, not in it
         shutil.move(dest + ext, os.path.join(work, os.path.basename(dest) + ext))
-    head = subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True).stdout.strip()
-    who = subprocess.run(["git", "-C", dest, "log", "-1", "--format=%an <%ae> / %cn <%ce>"], check=True,
-                         capture_output=True, text=True).stdout.strip()
+    head = snap.resolve_commit(dest, "HEAD")
+    who = snap.run(["git", "-C", dest, "log", "-1", "--format=%an <%ae> / %cn <%ce>"], text=True).stdout.strip()
     if who != "letitedit <teamletitedit@gmail.com> / letitedit <teamletitedit@gmail.com>":
         raise SystemExit("the %s snapshot's commit is by %r" % (kind, who))
     archive = dest + "-src.tar.gz"
     run(["git", "-C", dest, "archive", "--format=tar.gz", "--prefix=%s/" % os.path.basename(dest), "-o", archive,
          "HEAD"])
-    return dest, head
+    return head
 
 
 def holder():
@@ -76,6 +96,19 @@ def sha256(path):
     return h.hexdigest()
 
 
+def check_linux_sources(repo, commit):
+    """The Linux recipes and the patch set shipped alongside the snapshots must exist in the binary's tools ref."""
+    for rel in ("release/linux/build-engine.sh", *("release/source/mlt-patches/" + name for name in MLT_PATCHES)):
+        result = subprocess.run(["git", "-C", repo, "cat-file", "blob", commit + ":" + rel],
+                                capture_output=True, creationflags=snap.NO_WINDOW)
+        if result.returncode or not result.stdout:
+            raise SystemExit(f"Missing Linux build source at {commit}: {rel}")
+        if rel.endswith(".patch"):
+            packed = Path(HERE, "mlt-patches", Path(rel).name).read_bytes()
+            if packed.replace(b"\r\n", b"\n") != result.stdout.replace(b"\r\n", b"\n"):
+                raise SystemExit(f"Linux source patch differs from the release tooling copy: {rel}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--version", required=True)
@@ -85,27 +118,50 @@ def main(argv=None):
     ap.add_argument("--tools-repo", required=True)
     ap.add_argument("--tools-ref", required=True)
     ap.add_argument("--mlt-repo", default=os.path.join(ROOT, "engine-patches", "mlt-build", "mlt"))
+    ap.add_argument("--platforms", choices=("windows", "linux", "both"), default="windows",
+                    help="which binaries this source describes (default: windows)")
     a = ap.parse_args(argv)
+    windows = a.platforms in ("windows", "both")
+    linux = a.platforms in ("linux", "both")
     out = os.path.abspath(a.out)
     if os.path.exists(out):
         raise SystemExit("%s exists; choose a new folder" % out)
+    # SOURCES.txt below claims these patches for the framework in the Windows installer.
+    if windows:
+        try:
+            binary_manifest = binaries.check_release_manifest(
+                Path(HERE, 'app-binaries-manifest.tsv'), Path(a.tools_repo, 'engine-patches/modules/libmlt-7.dll'),
+                ('0004', '0005', '0007'))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(str(exc)) from None
+    editor_commit = snap.resolve_commit(a.editor_repo, a.editor_ref)
+    tools_commit = snap.resolve_commit(a.tools_repo, a.tools_ref)
+    if linux:
+        check_linux_sources(a.tools_repo, tools_commit)
+    snap.check_build_root(a.tools_repo, snap.linked_files())
+    mlt_commit = snap.resolve_commit(a.mlt_repo, MLT_COMMIT)
+    source_files = (SOURCE_FILES if windows else ()) + (("WRITTEN-OFFER-linux.txt",) if linux else ())
+    for name in (*source_files, *(os.path.join("mlt-patches", p) for p in MLT_PATCHES)):
+        snap.require_file(os.path.join(HERE, name), "Restore the release source inputs in the tooling checkout.")
+    snap.require_file(os.path.join(ROOT, "release", "installer", "letitedit.iss"),
+                      "Restore the installer definition from the release tooling checkout.")
     work = out + ".reports"
     os.makedirs(out)
     os.makedirs(work, exist_ok=True)
     os.environ.update(AUTHOR)
 
-    editor_dir, editor_head = snapshot("editor", a.editor_repo, a.editor_ref, a.version, out, work)
-    tools_dir, tools_head = snapshot("tools", a.tools_repo, a.tools_ref, a.version, out, work)
-    editor_commit = subprocess.run(["git", "-C", a.editor_repo, "rev-parse", a.editor_ref], check=True,
-                                   capture_output=True, text=True).stdout.strip()
-    tools_commit = subprocess.run(["git", "-C", a.tools_repo, "rev-parse", a.tools_ref], check=True,
-                                  capture_output=True, text=True).stdout.strip()
+    editor_head = snapshot("editor", a.editor_repo, editor_commit, a.version, out, work)
+    tools_head = snapshot("tools", a.tools_repo, tools_commit, a.version, out, work)
 
     run(["git", "-C", a.mlt_repo, "archive", "--format=tar.gz", "--prefix=mlt-63218a28/", "-o",
-         os.path.join(out, "mlt-63218a28-src.tar.gz"), MLT_COMMIT])
+         os.path.join(out, "mlt-63218a28-src.tar.gz"), mlt_commit])
     shutil.copytree(os.path.join(HERE, "mlt-patches"), os.path.join(out, "mlt-patches"))
-    for name in ("msys2-sources.tsv", "app-binaries-manifest.tsv", "WRITTEN-OFFER.txt"):
-        shutil.copyfile(os.path.join(HERE, name), os.path.join(out, name))
+    for name in source_files:
+        if name == 'app-binaries-manifest.tsv':
+            Path(out, name).write_bytes(binary_manifest)
+        else:
+            dest = "WRITTEN-OFFER.txt" if not windows else name
+            shutil.copyfile(os.path.join(HERE, name), os.path.join(out, dest))
 
     with open(os.path.join(out, "SOURCES.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""letitedit {v}: the corresponding source
@@ -113,23 +169,38 @@ def main(argv=None):
 letitedit is Copyright (C) 2026 {holder}, free software under the GNU GPL version 3 or later. Every bundled part
 keeps its own copyright and licence (THIRD-PARTY-NOTICES.md in the tools source, COPYING in the editor source).
 
+Platforms: {platforms}
+Original editor commit: {editor_commit}
+Original tools commit:  {tools_commit}
+
 letitedit-editor-{v}-src.tar.gz  the editor (a custom build of Shotcut 26.9.27), one tree with no history
                                   (letitedit-editor-{v}/ is the same tree as a git repo with one commit)
-letitedit-tools-{v}-src.tar.gz   the tool server, skills, Looks, motion and VFX code and the installer's scripts
-                                  (letitedit-tools-{v}/ the same as a git repo); release/installer/build.ps1 and
-                                  letitedit.iss build the installer, build.ps1 the editor
+letitedit-tools-{v}-src.tar.gz   the tool server, skills, Looks and build scripts
 mlt-63218a28-src.tar.gz           MLT at commit {mlt} (the bundled MLT 7.41.0)
-mlt-patches/                      letitedit's six MLT patches: 0001-0003 build lib/mlt/libmltqt6.dll and
-                                  libmltplus.dll, 0004-0005 libmlt-7.dll, 0006 lib/mlt/libmltresample.dll
+WRITTEN-OFFER.txt                 the written offer for corresponding source
+""".format(v=a.version, platforms=a.platforms, mlt=mlt_commit, holder=holder(),
+           editor_commit=editor_commit, tools_commit=tools_commit))
+        if linux:
+            f.write("""
+Linux x86-64 .run package: release/linux/build-engine.sh builds its MLT engine from the pinned commit above
+with all eight patches in mlt-patches/, including 0007 in the Linux framework and 0008 in its SDL2 module. release/linux/build-editor.sh,
+stage.sh and package/make-package.sh build the editor and assemble the .run. The engine build records its
+dependency revisions in its own SOURCES.txt.
+""")
+        if windows:
+            f.write("""
+Windows installer:
+mlt-patches/                      letitedit's eight MLT patches: 0001-0003 build lib/mlt/libmltqt6.dll and
+                                  libmltplus.dll, 0004, 0005 and 0007 libmlt-7.dll, 0006
+                                  lib/mlt/libmltresample.dll; 0008 changes no Windows code
                                   (the build scripts: engine-patches/ in the tools source)
 msys2-sources.tsv                 the MSYS2 source archives of the MSYS2-built DLLs the app bundles (Qt, x264,
                                   x265, ...): name, version, licence, address, size, SHA-256
 app-binaries-manifest.tsv         where each program file in app/ comes from
-WRITTEN-OFFER.txt                 the written offer for the source of these components
 
 Everything else in app/ is the official Shotcut 26.9.27 Windows build, unchanged; its own dependency source
 (FFmpeg, frei0r, movit, OpenCV, rubberband, whisper.cpp ...) is Shotcut's shotcut-src-26.9.27.txz.
-""".format(v=a.version, mlt=MLT_COMMIT, holder=holder()))
+""")
 
     sums = []
     for base, dirs, files in os.walk(out):

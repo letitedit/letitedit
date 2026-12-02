@@ -31,6 +31,7 @@ perception.content_key), model and sampling, so a second search over the same fo
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import difflib
@@ -49,15 +50,15 @@ from pathlib import Path
 
 import numpy as np
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 INDEX = CACHE / 'index'
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFMPEG, FFPROBE = APP / 'ffmpeg.exe', APP / 'ffprobe.exe'
-MODELS_PY = os.environ.get('LETITEDIT_MODELS_PYTHON', (_SAI_ROOT + '\\envs\\models\\Scripts\\python.exe'))
-HF_HOME = os.environ.get('LETITEDIT_HF_HOME', (_SAI_ROOT + '\\models\\hf'))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFMPEG, FFPROBE = host.app_program('ffmpeg', APP), host.app_program('ffprobe', APP)
+MODELS_PY = os.environ.get('LETITEDIT_MODELS_PYTHON', str(host.venv_python(os.path.join(_SAI_ROOT, 'envs', 'models'))))
+HF_HOME = os.environ.get('LETITEDIT_HF_HOME', os.path.join(_SAI_ROOT, 'models', 'hf'))
 WORKER = _paths.BRIDGE / 'index_worker.py'
 IDLE_S = float(os.environ.get('LETITEDIT_INDEX_IDLE_S', 600))
-GPU_LOCK = Path(os.environ.get('LETITEDIT_GPU_LOCK', (_SAI_ROOT + '\\cache\\models\\gpu.lock')))   # one model job at a time on this PC (all processes, any cache)
+GPU_LOCK = Path(os.environ.get('LETITEDIT_GPU_LOCK', os.path.join(_SAI_ROOT, 'cache', 'models', 'gpu.lock')))   # one model job at a time on this PC (all processes, any cache)
 NAMES_FILE = INDEX / 'names.json'            # remembered speaker / face ids: centroids and names
 SPEAKERS_DIR = INDEX / 'speakers'            # each file's last speaker assignment (for speaker_words)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -110,22 +111,20 @@ class _GpuLock:
     """One heavy model job at a time across processes on this PC (a lock file under the index cache)."""
 
     def __enter__(self):
-        import msvcrt
         GPU_LOCK.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(GPU_LOCK, 'a+b')
         while True:
             try:
                 self.fh.seek(0)
-                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                host.lock_byte(self.fh)
                 return self
             except OSError:
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
-        import msvcrt
         try:
             self.fh.seek(0)
-            msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            host.unlock_byte(self.fh)
         finally:
             self.fh.close()
 
@@ -713,7 +712,7 @@ def _nms(cands, count, min_gap_s, per_kind_limit=None):
 def _font(size, bold=False):
     from PIL import ImageFont
     try:
-        return ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf' if bold else r'C:\Windows\Fonts\arial.ttf', size)
+        return ImageFont.truetype(str(host.system_font('arialbd.ttf' if bold else 'arial.ttf')), size)
     except OSError:
         return ImageFont.load_default()
 

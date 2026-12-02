@@ -17,6 +17,7 @@ from letitedit.timeline.effects_catalog_yaml import (  # noqa: E402
     APP, CACHE, CATALOG_VERSION, CONTROLS_QML, FILTERS_QML, MELT, MLT_LIBS, MLT_SHARE, NO_WINDOW, SERVICES_FILE,
     yaml_load
 )
+from letitedit.core import host  # noqa: E402
 
 
 # =============================================================================== MLT service metadata
@@ -117,7 +118,7 @@ def _query_service(service, link=False):
 
 def _services_stamp():
     parts = [f'v{CATALOG_VERSION}']
-    for p in (MELT, MLT_SHARE, *MLT_LIBS, APP / 'avfilter-12.dll'):
+    for p in (MELT, MLT_SHARE, *MLT_LIBS, APP / 'avfilter-12.dll' if host.WINDOWS else APP / 'lib' / 'libavfilter.so'):
         try:
             st = p.stat()
             parts.append(f'{p.name}:{st.st_mtime_ns}:{st.st_size if p.is_file() else 0}')

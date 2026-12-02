@@ -15,7 +15,7 @@ _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITED
 
 SCHEMA = 'letitedit-reframe/1'
 ENGINE = 1                         # solver + detection version: stored in plans and caches (a change re-plans)
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 SPLIT_TRACK = 'Reframe split'
 INSET_TRACK = 'Reframe inset'
 NAMED = {'vertical': (1080, 1920), '9:16': (1080, 1920), 'portrait': (1080, 1350), '4:5': (1080, 1350),

@@ -19,7 +19,8 @@ PARAMS = {'image': '', 'emoji': '', 'text': 'WOW', 'x': 0.73, 'y': 0.22, 'size':
           'font': 'heading', 'fill': 'secondary', 'stroke': 'dark', 'stroke_width': 10, 'asset_stamp': ''}
 ANIMATED = True
 DEFAULT_LEN = 1.6
-EMOJI_FONT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'seguiemj.ttf')
+EMOJI_FONT = (os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'seguiemj.ttf') if os.name == 'nt'
+              else '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf')    # Linux: the Noto colour emoji, if installed
 
 _base = {}       # (what, size px, look) -> the sticker at full size (RGBA), drawn once per render
 

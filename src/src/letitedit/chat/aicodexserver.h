@@ -372,6 +372,7 @@ static bool aiCodexAppSend(AiChat *c, const QString &content)
     c->proc->setWorkingDirectory(aiCodexWork());
     auto env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("LETITEDIT_OWNER"));
+    aiCleanChildEnvironment(env);
     const QString path = aiChatPythonPath(s);
     if (!path.isEmpty())
         env.insert(QStringLiteral("PATH"), path);

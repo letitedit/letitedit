@@ -84,7 +84,7 @@ def root() -> Path:
         # A test never writes the PC's real feed (a person's card reads it). Its children inherit the folder.
         override = os.environ['LETITEDIT_PROGRESS_DIR'] = str(Path(tempfile.gettempdir()) / 'letitedit-test-progress'
                                                               / str(os.getpid()))
-    base = Path(override) if override else Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / 'letitedit/progress'
+    base = Path(override) if override else host.local_data(windows_default=lambda: Path.home() / 'AppData/Local') / 'letitedit/progress'
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -138,6 +138,7 @@ def _source(args: dict) -> str:
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 def _media_size(source: str, selected=None) -> tuple[int, float, float]:
     """Video count, size and summed source minutes (capped work, no decoding)."""
     if not source:
@@ -145,7 +146,7 @@ def _media_size(source: str, selected=None) -> tuple[int, float, float]:
     p = Path(source)
     candidates = [Path(item) for item in selected] if selected else ([p] if p.is_file() else list(p.glob('*')) if p.is_dir() else [])
     video = [x for x in candidates if x.suffix.lower() in {'.mov', '.mp4', '.mkv', '.avi', '.webm', '.m4v'}]
-    probe = _paths.CODE_ROOT / 'app' / 'ffprobe.exe'
+    probe = host.app_program('ffprobe', _paths.CODE_ROOT / 'app')
     durations = []
     if probe.exists():
         for file in video[:24]:

@@ -31,6 +31,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from letitedit.core import paths
 
 ENV = 'LETITEDIT_COMPACT_REPLIES'
 SETTING = 'compact_check_replies'
@@ -66,8 +67,7 @@ def chars(x):
 
 
 def _root():
-    from letitedit.core import paths as _paths
-    return Path(os.environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)
+    return Path(os.environ.get('LETITEDIT_ROOT') or paths.ROOT_TEXT)
 
 
 def detail_folder(kind):
@@ -92,7 +92,7 @@ def write_json_atomic(path, data):
         except OSError:
             pass
         raise
-    return str(path)
+    return paths.record_stage_output(str(path))
 
 
 def write_detail(kind, full, path=None):

@@ -44,9 +44,10 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+from letitedit.core import host  # noqa: E402
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
-FFMPEG = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app'))) / 'ffmpeg.exe'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
+FFMPEG = host.app_program('ffmpeg', os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 MUSIC_NAME = re.compile(r'music|song|score|bed', re.I)
 NOT_SPEECH_NAME = re.compile(r'music|song|score|bed|sfx|effect|sound|foley|ambien', re.I)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

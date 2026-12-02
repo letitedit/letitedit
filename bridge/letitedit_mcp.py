@@ -200,6 +200,27 @@ def _plain_returned_error(name, result):
     """Some older tools return {'error': ...} as a successful result; make that a plain MCP error too."""
     import json
 
+    # Export status is a record of a job, even when the job failed. Both clients need its identity,
+    # output and terminal state to reconcile it; the legacy plain-error conversion loses those fields.
+    if name in ('letitedit_export', 'letitedit_export_job'):
+        def unsuccessful(value):
+            if isinstance(value, list):
+                return any(unsuccessful(item) for item in value)
+            return isinstance(value, dict) and value.get('job_id') and value.get('state') in (
+                'failed', 'error', 'cancelled', 'interrupted')
+
+        values = [getattr(result, 'structured_content', None)]
+        for item in getattr(result, 'content', ()):
+            if isinstance(item, TextContent):
+                try:
+                    values.append(json.loads(item.text))
+                except (TypeError, ValueError):
+                    pass
+        if any(unsuccessful(value) for value in values):
+            # A successful status read can describe an unsuccessful job. Keep its original MCP flag too:
+            # letitedit_wait must remain collectable when it returns that terminal record.
+            return result
+
     data = getattr(result, 'structured_content', None)
     if not isinstance(data, dict):
         for item in getattr(result, 'content', ()):
@@ -227,13 +248,21 @@ PICTURE_DIR = Path(tempfile.gettempdir()) / 'letitedit_ai' / 'tools'
 
 def _save_picture(img, tool, n):
     """The file an Image is (its own path) or is saved to (PICTURE_DIR/<date-time>/<tool>-<n>.<fmt>)."""
-    if getattr(img, 'path', None):
+    stage = os.environ.get('LETITEDIT_STAGE_PICTURES')
+    if getattr(img, 'path', None) and not stage:
         return str(img.path)
     fmt = (getattr(img, '_format', None) or 'png').lower().replace('jpg', 'jpeg')
-    d = PICTURE_DIR / time.strftime('%Y%m%d-%H%M%S')
+    if getattr(img, 'path', None):
+        fmt = Path(img.path).suffix.lstrip('.').lower() or fmt
+    d = (Path(stage) if stage else PICTURE_DIR) / time.strftime('%Y%m%d-%H%M%S')
     d.mkdir(parents=True, exist_ok=True)
     out = d / f'{tool.removeprefix("letitedit_")}-{uuid.uuid4().hex[:6]}-{n}.{"jpg" if fmt == "jpeg" else fmt}'
-    out.write_bytes(img.data)
+    if getattr(img, 'path', None):
+        if _stage_files is None:
+            raise ValueError('The unattended stage has no file policy.')
+        out.write_bytes(_stage_files.picture_bytes(img.path))
+    else:
+        out.write_bytes(img.data)
     return str(out)
 
 
@@ -244,20 +273,34 @@ def _picture_files(fn):
 
     @functools.wraps(fn)
     def wrapped(*args, **kwargs):
+        if _stage_files is not None and _stage_files.private_argument([args, kwargs]):
+            # An unattended stage: a private store named in the arguments is never opened, decoded or inlined.
+            from letitedit.app.stage_files import DENIED
+            raise ValueError(DENIED)
         out = fn(*args, **kwargs)
         if not isinstance(out, list):
             return out
-        try:
-            paths = [_save_picture(x, fn.__name__, i) for i, x in enumerate(out) if isinstance(x, Image)]
-        except OSError:
-            return out
+        paths = []
+        kept = []
+        for i, item in enumerate(out):
+            if isinstance(item, Image):
+                try:
+                    saved = _save_picture(item, fn.__name__, i)
+                except (OSError, ValueError):
+                    if os.environ.get('LETITEDIT_STAGE_PICTURES'):
+                        continue  # Omit the original Image too: the MCP serializer would open its path.
+                    return out
+                paths.append(saved)
+                if item.path and Path(saved) != item.path:
+                    item = Image(path=saved)
+            kept.append(item)
         if not paths:
-            return out
-        for x in reversed(out):
+            return kept
+        for x in reversed(kept):
             if isinstance(x, dict):
                 x.setdefault('picture_files', paths)
-                return out
-        return out + ['picture files: ' + ', '.join(paths)]
+                return kept
+        return kept + ['picture files: ' + ', '.join(paths)]
     return wrapped
 
 
@@ -278,17 +321,33 @@ class InstanceMCPServer(MCPServer):
     description; the full one is kept for letitedit_guide(topic)."""
 
     async def call_tool(self, name, arguments, context=None):
+        from letitedit.core import call_records
+        try:
+            recording = call_records.Recording(name, arguments)
+        except (OSError, ValueError, TypeError):
+            recording = None  # a missing receipt never changes an edit or supplies recovery proof
         # An AI with a short limit on one tool call hears "still working" before it and asks again (long_calls.py).
         # No limit set (Claude, Codex: ai_list.json says null; Codex's plugin allows 3600 s): "still working" after
         # long_calls.DEFAULT_LIMIT_S, so no call keeps the AI waiting longer.
         calls = long_calls.active()
         if calls is None:
-            return await self._make_call(name, arguments, context)
+            return await self._make_call(name, arguments, context, recording)
         if name == long_calls.WAIT_TOOL:
-            return await calls.wait(arguments)
-        return await calls.call(name, arguments, lambda: self._make_call(name, arguments, context))
+            result = await calls.wait(arguments)
+        else:
+            result = await calls.call(name, arguments, lambda: self._make_call(name, arguments, context, recording))
+        self._finish_record(recording, result)
+        return result
 
-    async def _make_call(self, name, arguments, context=None):
+    @staticmethod
+    def _finish_record(recording, result):
+        try:
+            if recording:
+                recording.finish(result)
+        except (OSError, ValueError, TypeError):
+            pass  # incomplete records remain unusable; the tool's own response is unchanged
+
+    async def _make_call(self, name, arguments, context=None, recording=None):
         # Progress is written by the tool server so it also follows an AI running
         # outside the editor.  A broken progress file must never break an edit.
         try:
@@ -310,6 +369,7 @@ class InstanceMCPServer(MCPServer):
             progress_feed.record_tool(name, arguments, finished=True, success=not result.is_error)
         except Exception:
             pass
+        self._finish_record(recording, result)
         return result
 
     def tool(self, *args, **kwargs):
@@ -341,6 +401,12 @@ V2_INSTRUCTIONS = (
 mcp = InstanceMCPServer(name="letitedit", instructions=V2_INSTRUCTIONS + (
     _skill_sections.INSTRUCTIONS if _skill_sections.enabled() else '') + (
     ' ' + _tool_profiles.note(PROFILE, V2_TOOLS - WITHOUT) if PROFILE else ''))
+
+_stage_files = None
+if os.environ.get('LETITEDIT_STAGE_FILES'):
+    from letitedit.app.stage_files import StageFiles
+    _stage_files = StageFiles.load(os.environ['LETITEDIT_STAGE_FILES'])
+    _stage_files.register(mcp)
 
 
 def call(method: str, params: dict | None = None) -> Any:
@@ -557,7 +623,9 @@ def letitedit_skill(index: list[str] | None = None, sections: list[str] | None =
     """The letitedit skills by section. index: skill names (letitedit-fine, ...): each skill's description and its
     sections, one line each (`<skill>#<id>  its job  (~tokens)`). sections: `<skill>#<id>` for a section (an id with
     parts, such as `letitedit-firstcut#1a`, gives all of them) or `<skill>` for the whole skill: their text, word for
-    word as in the skill, in the skill's order. Both in one call give the index first."""
+    word as in the skill, in the skill's order. sections also accepts `<skill>/references/<file>` for a whole installed
+    reference file: read-only UTF-8 text, at most 256 KiB, inside the installed skills tree. Absolute paths, traversal,
+    links outside that tree and non-text files are rejected. Both in one call give the index first."""
     parts = []
     if index:
         parts.append(_skill_sections.index(index))

@@ -54,16 +54,17 @@ from pathlib import Path
 
 import letitedit.core.render_lock as render_lock
 import letitedit.core.memory_room as memory_room
+from letitedit.core import host  # noqa: E402
 
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-ENVS = Path(os.environ.get('LETITEDIT_ENVS', (_SAI_ROOT + '\\envs')))
-MODELS_PYTHON = Path(os.environ.get('LETITEDIT_MODELS_PYTHON', ENVS / 'models' / 'Scripts' / 'python.exe'))
-VOICE_PYTHON = Path(os.environ.get('LETITEDIT_VOICE_PYTHON', ENVS / 'voice' / 'Scripts' / 'python.exe'))
-MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models')))
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'models'
+ENVS = Path(os.environ.get('LETITEDIT_ENVS', os.path.join(_SAI_ROOT, 'envs')))
+MODELS_PYTHON = Path(os.environ.get('LETITEDIT_MODELS_PYTHON', host.venv_python(ENVS / 'models')))
+VOICE_PYTHON = Path(os.environ.get('LETITEDIT_VOICE_PYTHON', host.venv_python(ENVS / 'voice')))
+MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'models'
 IDLE_S = float(os.environ.get('LETITEDIT_MODEL_IDLE', '600'))
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -95,7 +96,7 @@ VOICE_ENGINES = {
     'dots-tts': {
         'model': 'dots-studio/dots.tts-soar (2B)',
         'licence': 'Apache-2.0 (code and weights): https://huggingface.co/dots-studio/dots.tts-soar',
-        'python': ENVS / 'voice_dots' / 'Scripts' / 'python.exe', 'dir': MODELS_HOME / 'dots-tts-soar',
+        'python': host.venv_python(ENVS / 'voice_dots'), 'dir': MODELS_HOME / 'dots-tts-soar',
         'defaults': {'num_steps': 10, 'guidance_scale': 1.2, 'speaker_scale': 1.5, 'language': 'en', 'dtype': 'auto'},
         'reference_max_s': 10.0, 'uses_text': True, 'need_mb': 6500, 'watermark': False},
 }
@@ -217,8 +218,7 @@ def _wav_seconds(path):
 
 def _new_dir(kind):
     d = CACHE / kind / f'{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:6]}'
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return _paths.create_tool_output_folder(d)
 
 
 def _num(v, default, cast=float):
@@ -233,7 +233,7 @@ _depth = threading.local()
 
 def _gpu_lock_path():
     """One lock for the PC, whatever the cache (LETITEDIT_GPU_LOCK overrides); the GPU sharing files sit beside it."""
-    return Path(os.environ.get('LETITEDIT_GPU_LOCK', (_SAI_ROOT + '\\cache\\models\\gpu.lock')))
+    return Path(os.environ.get('LETITEDIT_GPU_LOCK', os.path.join(_SAI_ROOT, 'cache', 'models', 'gpu.lock')))
 
 
 @contextlib.contextmanager
@@ -242,25 +242,20 @@ def _gpu_turn(timeout=7200):
         depth = getattr(_depth, 'n', 0)
         handle = None
         if depth == 0:
-            try:
-                import msvcrt
-            except ImportError:      # not Windows: the thread lock only
-                msvcrt = None
-            if msvcrt is not None:
-                lock = _gpu_lock_path()
-                lock.parent.mkdir(parents=True, exist_ok=True)
-                handle = os.open(str(lock), os.O_RDWR | os.O_CREAT)
-                deadline = time.monotonic() + timeout
-                while True:
-                    try:
-                        os.lseek(handle, 0, 0)
-                        msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        if time.monotonic() > deadline:
-                            os.close(handle)
-                            raise TimeoutError('another process kept the model GPU lock for too long')
-                        time.sleep(0.5)
+            lock = _gpu_lock_path()
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            handle = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o666)
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    os.lseek(handle, 0, 0)
+                    host.lock_byte(handle)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        os.close(handle)
+                        raise TimeoutError('another process kept the model GPU lock for too long')
+                    time.sleep(0.5)
         _depth.n = depth + 1
         try:
             yield
@@ -269,7 +264,7 @@ def _gpu_turn(timeout=7200):
             if handle is not None:
                 try:
                     os.lseek(handle, 0, 0)
-                    msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
+                    host.unlock_byte(handle)
                 finally:
                     os.close(handle)
 

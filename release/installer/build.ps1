@@ -100,11 +100,6 @@ if ($nodeLicence -notmatch "(?m)^Version: $([regex]::Escape($nodeVersion)) " -or
 $marker = [ordered]@{ product = 'letitedit'; version = $Version; editor = $exe; built = (Get-Date -Format s);
                       python = '3.14.7'; uv = '0.12.5'; node = $nodeVersion; requirements = 'release\env\requirements-bridge*.txt' }
 [IO.File]::WriteAllText((Join-Path $stage 'install-marker.json'), ($marker | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-# the Codex plugin's manifest names this PC's own Python: it ships with a neutral command (setup's relocate.py points
-# it at the install's Python)
-& python -I (Join-Path $here 'stage_plugin.py') (Join-Path $src 'codex\plugins\letitedit\.codex-plugin\plugin.json') (Join-Path $stage 'codex-plugin.json')
-if ($LASTEXITCODE -ne 0) { throw 'stage_plugin.py failed; nothing was compiled.' }
-
 # nothing private ships: no user folder, Drive or server path, none of the owner's names or keys, nothing from
 # looks-library\, tests\ or the other never-shipped folders, in any file the installer would carry (check_private.py)
 & python -I (Join-Path $here 'check_private.py')

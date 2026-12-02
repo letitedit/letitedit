@@ -1,0 +1,70 @@
+{
+  "format": "letitedit-look-settings/1",
+  "id": "saas-launch-teaser",
+  "defaults_are": "taste",
+  "share": false,
+  "values": {
+    "name": "SaaS / App Launch Teaser",
+    "label": "SaaS / App Launch Teaser",
+    "description": "Launch software with no footage: a dark-mode UI on springs, a cursor that clicks, zoomed feature callouts, bold headlines, punchy synth hits. Type and UI move within a steady frame.",
+    "summary": "A dark product UI drawn in code moving on springs, a clicking cursor, zooms onto each feature as a bold headline names it, synth hits on every beat. Type and UI move within a steady frame.",
+    "kind": "both",
+    "tags": [
+      "launch",
+      "teaser",
+      "app",
+      "software",
+      "ui",
+      "product",
+      "made-with-code",
+      "shorts"
+    ],
+    "colors": {
+      "background": "#0E1113",
+      "panel": "#161A1D",
+      "text": "#F4EFE6",
+      "accent": "#C8653B",
+      "accent2": "#2A8597",
+      "border": "#FFFFFF1F"
+    },
+    "fonts": {
+      "heading": {
+        "family": "Inter",
+        "weight": 900
+      },
+      "body": {
+        "family": "Inter",
+        "weight": 500
+      },
+      "captions": {
+        "family": "Inter",
+        "weight": 700
+      }
+    },
+    "music": {
+      "notes": "A tight synth track (120-128 BPM) written for the cut, a punchy hit on every headline, a riser into the name card; UI clicks and whooshes on top."
+    },
+    "sfx": {
+      "gain_db": -10.0
+    },
+    "editing": {
+      "pace": "fast"
+    },
+    "export": {
+      "preset": "social_h264"
+    },
+    "recipe": "recipe.md",
+    "provenance": {
+      "made_by": "letitedit Look library",
+      "date": "2026-11-28",
+      "measured": "none (general practice of the format)",
+      "sources": []
+    }
+  },
+  "files": {
+    "recipe.md": "recipe.md"
+  },
+  "links": {
+    "recipe": "recipe.md"
+  }
+}

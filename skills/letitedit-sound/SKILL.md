@@ -137,6 +137,37 @@ as search words). Section 2's rules hold here too.
   returns on the next phrase or the scene stays dry; not on every joke. Check: the stop lands just before the line's
   first word [FEP trailer; AOTC MI].
 
+## 6a. Code-made social clips: music that drives, effects that snap
+**When:** a video made from code with little or no speech (a code-drawn Look, a product or launch clip), where music
+and effects carry everything. A muddy, washed-out bed under clean motion makes the whole clip feel cheap. **Do:**
+- **Write the music to the cut** (2a): a style with a defined kit and low end (house or drive for a launch, hip-hop or
+  trap for type that slams, synthwave or rock, playful or chiptune for a light Look) at a tempo whose beats fall on the
+  cuts: 120 BPM is a beat every 15 frames at 30 fps and a bar every 2 s. Picture and score share the grid: transitions
+  arrive and words slam on beats, the biggest moment on a bar's downbeat. Write the drums per lane (references/
+  written-music.md, "Written drums") so the beat enters on the first real hit, a snare build runs into the drop with a
+  half-beat of silence before it, the drop's downbeat lands on the clip's biggest hit, and the home chord lands on the
+  last card [OURS].
+- **Dry and bright:** `moodControls` `space` about 0.1-0.2 (little reverb), `warmth` 0.2-0.35 (less dark filtering and
+  tape), `brightness` 0.7-0.85, `energy` 0.7-0.8, `tail: 0`. Measured on two 13 s launch clips: a written house score at
+  these settings had about four times the transient strength of a library bed with long booms and whooshes, 7% of its
+  energy above 5 kHz against none, and 60% below 120 Hz against 85% [OURS]. If a score can't get there after
+  its rounds, use a library track with a clear kit, cut on its beats with `letitedit_fit_music`.
+- **Effects short and crisp:** choose by shape, not name. Clicks and hits with the attack under about 10 ms (the gap
+  between the library's `onset_s` and `peak_s`) and the tail under about 0.3 s (trim the rest with a 30-60 ms
+  fade-out); whooshes with air (bright zips and swishes, not dark rumbles) whose peak lands on the transition's
+  midpoint and which stop at its landing; a short riser (0.5-1 s) only into the one or two biggest moments, ending
+  dead on the hit. A low hit is a short punch, never a 1-2 s cinematic boom: long booms and dark whooshes are what make
+  a mix muddy. Interface moments get interface sounds: a click on every on-screen click, a soft tick on a chip or badge
+  pop, key clicks for the first words typed only [OURS].
+- **Take turns:** the music leaves room where an effect speaks (a rest or a stop on that beat, no crash under a big
+  hit), and dips 3-6 dB for about 0.1-0.2 s under the biggest hits: the Music track's `duck` ({threshold, attenuation})
+  lowers it under the effects track, or a level dip on the clip. Hard hits half a frame early (section 6) [OURS].
+- **Loud, not squashed:** -14 LUFS / -1 dBTP (section 9). If the mix reaches it only by flattening the hits, lower the
+  music rather than the hits.
+- Check: `letitedit_check_audio(stems=True)`; the review's sound-bed check (a code-made clip whose sound is three
+  quarters or more below 120 Hz with under 1% above 5 kHz is called muddy and washed out); every effect on its moment
+  with its tail ending before the next one starts.
+
 ## 7. Natural and protected sound
 - **Natural sound is first-class:** the machine that proves the fix, the tool, the laugh, the place. Keep short
   on-location lines that back up the story; sync effects to their visible sources; ambience under every shot without
@@ -153,6 +184,13 @@ as search words). Section 2's rules hold here too.
   (`separate: true` or `false`, which always wins) when the story says otherwise: a steady hum or fan the story is about,
   or ambience the brief protects, stays; a sound that is only noise goes; a clip that only talks about a machine isn't
   a clip where the machine plays. Nobody asks the person. Say which clips were protected (letitedit-finish FINISH-2).
+- **When voice/background separation is unavailable:** keep the natural sound recognisable. Choose clean handles
+  without the unwanted talk; or lower and duck that stretch's original sound under music. If unwanted words still
+  remain, cut that stretch's sound and cover the gap with suitable clean ambience or music. Never strip every clip
+  to a narrow band: EQ removes the same frequencies from the place and action as from the voice, so it cannot keep
+  their texture intact. Listen to the chosen fallback; lowering alone does not guarantee unwanted words are gone.
+  Tell the person separation was unavailable, which fallback you used, and where sound was cut [GEN; FFmpeg audio
+  filters; details: references/manual.md, section 7].
 - **Montage with nobody talking:** the shots' own sound stays under the music, up for key actions; in action, close
   shots favour detail sound, wides let the score swell. Check: listen to each key action; each is heard over the music [OURS; AOTC MI].
 - **Transcribe before `score`** (`letitedit_words`): score finds speech by word times, and its voice detector (for files

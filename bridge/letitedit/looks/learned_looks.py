@@ -10,6 +10,7 @@ import re
 import shutil
 import uuid
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 FORMAT = 'letitedit-personal-look/1'
 STYLE = {'id': 'personal-looks', 'title': 'Your Looks', 'filter_label': 'Your Looks',
@@ -39,7 +40,7 @@ def _documents():
                     ctypes.windll.ole32.CoTaskMemFree(found)
         except Exception:
             pass
-    return Path.home() / 'Documents'
+    return Path.home() / 'Documents' if os.name == 'nt' else host.documents()
 
 
 def root():

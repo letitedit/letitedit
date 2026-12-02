@@ -10,7 +10,7 @@
 
 A later session doesn't remember why an earlier one cut where it did (T344), so the rules that span the edit travel
 here, each read from where the edit keeps it and checked against that source, never against the AI's summary:
-- **the brief's requirements**: brief.json's must_keep, must_avoid, required_lines, claims, ending, protected, rules
+- **the brief's requirements**: brief.json's must_keep, must_avoid, required_lines, required_moments, claims, ending, protected, rules
   and preferences, each word for word (REQUIRED);
 - **the overlay boxes**, with the Studio's overlay facts on (review.overlay_clash): every box of overlay-boxes.json,
   in pixels of the frame;
@@ -33,7 +33,7 @@ import os
 from pathlib import Path
 
 FORMAT = 'letitedit-substep-handoff/1'
-REQUIRED = ('must_keep', 'must_avoid', 'required_lines', 'claims', 'ending', 'protected', 'rules', 'preferences')
+REQUIRED = ('must_keep', 'must_avoid', 'required_lines', 'required_moments', 'claims', 'ending', 'protected', 'rules', 'preferences')
 CONTEXT = ('goal', 'purpose', 'audience', 'mode', 'driver', 'look', 'deliverables', 'target_s', 'feel', 'narration',
            'captions', 'music')
 PLAN_KEYS = ('purpose', 'logline', 'feel', 'stakes', 'open_question', 'ending')
@@ -228,6 +228,8 @@ def check(handoff, project, request=''):
     for key in REQUIRED:
         if _present(brief.get(key)) and carried.get(key) != brief[key]:
             gaps.append(f"the brief's {key} (brief.json has it; the hand-off doesn't carry it word for word)")
+    if not _present(brief.get('required_moments')) and _present(carried.get('required_moments')):
+        gaps.append("the brief's required_moments (removed from brief.json; the hand-off still carries an old wish)")
     clash = _overlay()
     if clash is not None:
         boxes = _overlay_rows(project) or []

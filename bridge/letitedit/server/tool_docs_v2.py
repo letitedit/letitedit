@@ -186,7 +186,8 @@ SHORT = {
                            "made. A cut-out that can't be placed fails the call with the reason and adds no scene. The cut-out is its own item: revise leaves it alone, "
                            "and moving, trimming or deleting the scene does not move, trim or delete it. The page runtime is the "
                            "motion tool's: letitedit_guide('letitedit_motion') lists its helpers (curves, springs, "
-                           "M.camera, M.stagger, canvas parts under M.draw) and how a param named font loads a bundled font.",
+                           "M.camera, M.stagger, canvas parts under M.draw, the motion-craft kit M.craft: 3D layers, atmospheres, cards, "
+                           "kinetic type, transitions and hits) and how a param named font loads a bundled font.",
     'letitedit_looks': "Looks: list or read recipes and their own settings; copy one into My Looks, update a personal revision, "
                        "or read settings. Also keeps a project's Look inputs and pop-ups. One store with Learn; no uploads or "
                        "automatic migrations. Select defaults with {op: look, id}; generic effects, pop-ups and hooks remain.",

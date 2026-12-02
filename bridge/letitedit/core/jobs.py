@@ -34,6 +34,7 @@ from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 import letitedit.core.render_lock as render_lock  # noqa: E402
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import contextlib
@@ -51,7 +52,7 @@ from pathlib import Path
 HERE = _paths.BRIDGE
 sys.path.insert(0, str(HERE))
 
-ROOT = Path(os.environ.get('LETITEDIT_JOBS', (_SAI_ROOT + '\\jobs')))
+ROOT = Path(os.environ.get('LETITEDIT_JOBS', os.path.join(_SAI_ROOT, 'jobs')))
 IDLE_S = float(os.environ.get('LETITEDIT_JOBS_IDLE', '300'))     # worker exits after this long with nothing to do
 POLL_S = 0.5
 CANCEL_GRACE_S = 20.0          # a running job asked to cancel is killed when it hasn't stopped after this long
@@ -223,6 +224,10 @@ def submit(kind_name, inputs=None, timeout_s=None, max_attempts=DEFAULT_ATTEMPTS
     spec = {'job_id': job_id, 'kind': kind_name, 'inputs': inputs or {}, 'label': label, 'created': now(),
             'created_t': time.time(), 'timeout_s': float(timeout_s or entry['timeout_s']),
             'max_attempts': int(max_attempts)}
+    if grants := os.environ.get('LETITEDIT_STAGE_OUTPUT_GRANTS'):
+        spec['stage_output_grants'] = grants
+        if review := os.environ.get('LETITEDIT_STAGE_REVIEW_GRANTS'):
+            spec['stage_review_grants'] = review
     if lane is not None:
         if lane not in LANES:
             raise ValueError(f'lane must be one of {sorted(LANES)}')
@@ -376,12 +381,11 @@ def launch_worker(root=None, idle_s=None):
 @contextlib.contextmanager
 def _worker_lock(root):
     """Held for the worker's life: a second worker on the same folder exits at once."""
-    import msvcrt
     f = root / 'worker.lock'
     fd = os.open(str(f), os.O_RDWR | os.O_CREAT)
     try:
         os.lseek(fd, 0, 0)
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        host.lock_byte(fd)
     except OSError:
         os.close(fd)
         yield False
@@ -391,7 +395,7 @@ def _worker_lock(root):
     finally:
         try:
             os.lseek(fd, 0, 0)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            host.unlock_byte(fd)
         except OSError:
             pass
         os.close(fd)
@@ -468,9 +472,12 @@ def queue_order(root=None):
 
 
 def _process_started(pid):
-    """When a process started (Windows FILETIME ticks), or None when it isn't running or can't be asked."""
-    if not pid or os.name != 'nt':
+    """When a process started (Windows FILETIME ticks; /proc's clock ticks since boot elsewhere), or None when it
+    isn't running or can't be asked."""
+    if not pid:
         return None
+    if not host.WINDOWS:
+        return host.process_stamp(pid)
     import ctypes
     from ctypes import wintypes
     k = ctypes.windll.kernel32
@@ -533,6 +540,14 @@ def _run_child(root, d, beat):
          message=('Resuming from its checkpoint' if was == 'interrupted' else 'Starting') + f' (attempt {attempts})')
     exe = Path(sys.executable)
     env = dict(os.environ, LETITEDIT_JOBS=str(root))
+    # The detached worker can serve several sessions. Only the stage that submitted this job gets its outputs.
+    for key in ('LETITEDIT_STAGE_FILES', 'LETITEDIT_STAGE_PICTURES', 'LETITEDIT_STAGE_OUTPUT_GRANTS',
+                'LETITEDIT_STAGE_REVIEW_GRANTS'):
+        env.pop(key, None)
+    if spec.get('stage_output_grants'):
+        env['LETITEDIT_STAGE_OUTPUT_GRANTS'] = spec['stage_output_grants']
+        if spec.get('stage_review_grants'):
+            env['LETITEDIT_STAGE_REVIEW_GRANTS'] = spec['stage_review_grants']
 
     def record(ident):         # before the child runs a single instruction (render_lock.spawn_recorded)
         _set(d, pid=ident['pid'], pid_started=ident['started'], pid_image=ident['image'], attempt_started_t=time.time())

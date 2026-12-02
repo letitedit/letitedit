@@ -97,6 +97,7 @@ from letitedit.pictures.caption_layout_solve import (  # noqa: E402,F401
     _gap_report, _word_cue_violations, _words_gap_fix, _words_groups, _word_changes, _absolutise, _variant,
     _text_track_indices
 )
+from letitedit.core import host, paths  # noqa: E402
 
 
 
@@ -818,9 +819,12 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
                                              sort_keys=True, default=str).encode()).hexdigest()[:24]
         index = CACHE / 'fit-index' / f'{reuse_key}.txt'
         try:
-            saved = load_plan(index.read_text(encoding='utf-8').strip())
+            cached_id = index.read_text(encoding='utf-8').strip()
+            saved = load_plan(cached_id)
             if not stale_reasons(saved):
                 saved['plan_file'] = str(CACHE / 'plans' / f"{saved['plan_id']}.json")
+                if cached_id == saved['plan_id'] and re.fullmatch(r'[0-9a-f]{16}', cached_id):
+                    paths.record_stage_output(saved['plan_file'])
                 saved['seconds'] = round(time.monotonic() - started, 1)
                 saved['timings'] = {'cached plan': saved['seconds']}
                 saved['cache_hit'] = True
@@ -935,7 +939,7 @@ def _finish(result, started, plans, face_info):
         if p.get('template'):
             fp['word_captions_template'] = p['template']
     for name in ('libmltqt6.dll', 'libmltplus.dll'):
-        f = MELT.parent / 'lib' / 'mlt' / name
+        f = host.engine_module(MELT.parent, name)
         if f.exists():
             fp[name] = f'{f.stat().st_size}-{int(f.stat().st_mtime)}'
     if result['frame'].get('platform'):
@@ -958,7 +962,7 @@ def _finish(result, started, plans, face_info):
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"{result['plan_id']}.json"
         f.write_text(json.dumps(result, default=str, indent=1), encoding='utf-8')
-        result['plan_file'] = str(f)
+        result['plan_file'] = paths.record_stage_output(str(f))
     except OSError:
         pass
     return result
@@ -1013,7 +1017,7 @@ def stale_reasons(plan):
             out.append(f'font file changed: {f}')
     for name in ('libmltqt6.dll', 'libmltplus.dll'):
         if name in fp:
-            f = MELT.parent / 'lib' / 'mlt' / name
+            f = host.engine_module(MELT.parent, name)
             now = f'{f.stat().st_size}-{int(f.stat().st_mtime)}' if f.exists() else 'missing'
             if now != fp[name]:
                 out.append(f'the text engine changed ({name})')

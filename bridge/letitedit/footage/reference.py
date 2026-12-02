@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'reference'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'reference'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VERSION = 2
 

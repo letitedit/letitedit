@@ -30,12 +30,13 @@ import zlib
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402
+from letitedit.core import host  # noqa: E402
 
 _ROOT = os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)
 FONTS = Path(os.environ.get('LETITEDIT_FONTS', _ROOT + '/fonts'))
 INDEX_FILE = FONTS / 'google-fonts.json.gz'
 GLYPH_FILE = FONTS / 'google-fonts-glyphs.bin'
-USER_FONTS = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'Windows' / 'Fonts'
+USER_FONTS = host.user_fonts()
 ON_DEMAND = Path(os.environ.get('LETITEDIT_FONTS_ON_DEMAND') or (USER_FONTS / 'letitedit-on-demand'))
 USER_AGENT = 'letitedit/1.0 (+https://letitedit.app; font on demand)'
 MAX_FILE_BYTES = 40 * 1024 * 1024

@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 import letitedit.core.quiet_subprocess as quiet_subprocess
 import letitedit.core.render_lock as render_lock
+from letitedit.core import host  # noqa: E402
 
 
 def render_frame(project, frame, output):
@@ -40,7 +41,7 @@ def render_frame(project, frame, output):
         ET.SubElement(playlist, 'entry', producer='cut', **{'in': str(max(0, frame)), 'out': str(max(0, frame))})
         path = folder / 'frame.mlt'
         ET.ElementTree(wrapper).write(path, encoding='utf-8', xml_declaration=True)
-        subprocess.run([str(app / 'melt.exe'), '-quiet', str(path), '-consumer',
+        subprocess.run([str(host.app_program('melt', app)), '-quiet', str(path), '-consumer',
                         f'avformat:{folder / "f_%04d.png"}', 'vcodec=png', 'an=1', 'audio_off=1',
                         'threads=1', 'real_time=-1'], capture_output=True, timeout=8, check=True,
                        creationflags=render_lock.background_flags())

@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 sys.path.insert(0, str(HERE))
 
@@ -160,7 +161,7 @@ def library_preview(a):
                     import tempfile
                     with tempfile.TemporaryDirectory(prefix='letitedit-element-') as tmp:
                         pattern = str(Path(tmp) / '%03d.png')
-                        command = [str(assets.APP / 'ffmpeg.exe'), '-v', 'error', '-y', '-i', source,
+                        command = [str(host.app_program('ffmpeg', assets.APP)), '-v', 'error', '-y', '-i', source,
                                    '-vf', 'fps=8,scale=128:-1:flags=lanczos', '-frames:v', '16', pattern]
                         subprocess.run(command, check=True, timeout=90,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -220,7 +221,7 @@ def motion_render(a):
 
 def _ffmpeg(args):
     import subprocess
-    exe = Path(os.environ.get('LETITEDIT_ROOT') or HERE.parent) / 'app' / 'ffmpeg.exe'
+    exe = host.app_program('ffmpeg', Path(os.environ.get('LETITEDIT_ROOT') or HERE.parent) / 'app')
     subprocess.run([str(exe) if exe.exists() else 'ffmpeg', '-hide_banner', '-loglevel', 'error', *args], check=True,
                    capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 

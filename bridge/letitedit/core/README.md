@@ -10,6 +10,8 @@ What every job shares: where letitedit's files are, running programs, the PC ren
 - `jobs`: Background jobs for letitedit: long work that outlives one tool call, one AI session or a PC restart.
 - `model_fetch`: Local models and data from the letitedit model manifest: what is on this PC, how big, and downloading one from its origin (the URL in its SOURCE.md record) with every file's size and SHA-256 checked.
 - `render_lock`: The PC-wide one-render-at-a-time lock (Videos\render.lock by default, LETITEDIT_RENDER_LOCK overrides).
+- `host`: What differs between Windows and Linux, in one place.  (no old name: imported as `letitedit.core.host`)
+- `long_paths`: Windows' 260-character path limit.  (no old name: imported as `letitedit.core.long_paths`)
 - `media`: Video and audio files through the bundled ffmpeg and ffprobe (in the install folder's app\).  (no old name: imported as `letitedit.core.media`)
 - `memory_room`: Memory the PC can promise, and letitedit's idle model helpers giving it back before a heavy render.  (no old name: imported as `letitedit.core.memory_room`)
 - `paths`: Where letitedit's files are: one answer for every module, whatever folder the module sits in.  (no old name: imported as `letitedit.core.paths`)

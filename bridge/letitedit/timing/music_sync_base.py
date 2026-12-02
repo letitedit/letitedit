@@ -17,9 +17,10 @@ import threading
 import time
 from pathlib import Path
 import numpy as np
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
-CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 THRESHOLDS_FILE = HERE / 'timing_thresholds.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -157,7 +158,7 @@ def _file_key(path):
 
 def _decode(path, sr=SR, start=None, dur=None):
     """Mono float32 audio at sr via ffmpeg (start/dur in seconds)."""
-    ff = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app'))) / 'ffmpeg.exe'
+    ff = host.app_program('ffmpeg', os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
     args = [str(ff), '-v', 'error', '-nostdin']
     if start:
         args += ['-ss', f'{float(start):.4f}']

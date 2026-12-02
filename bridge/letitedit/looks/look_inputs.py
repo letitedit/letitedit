@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover
 FORMAT = 'letitedit-inputs/1'
 NAME = 'inputs.json'
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = _paths.CODE_ROOT
 VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.webm', '.mxf'}
 AUDIO = {'.wav', '.mp3', '.m4a', '.flac', '.aac', '.ogg'}
@@ -222,8 +223,8 @@ def _style_hashes(path, size) -> list:
 
 def _export_hashes(video, gap_s) -> list:
     """(time, dhash) for a frame every gap_s seconds of the export, with its size."""
-    ffmpeg = ROOT / 'app' / 'ffmpeg.exe'
-    probe = ROOT / 'app' / 'ffprobe.exe'
+    ffmpeg = host.app_program('ffmpeg', ROOT / 'app')
+    probe = host.app_program('ffprobe', ROOT / 'app')
     r = subprocess.run([str(probe), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
                         '-of', 'csv=p=0', str(video)], capture_output=True, text=True, timeout=60)
     w, h = (int(x) for x in r.stdout.strip().split(',')[:2])
@@ -257,7 +258,7 @@ def check(project, video=None, gap_s=None) -> dict:
     style = [f for f in out['roles'].get('style', []) if Path(f).suffix.lower() in PHOTO and Path(f).is_file()]
     if video and style and Path(video).is_file():
         try:
-            dur = float(subprocess.run([str(ROOT / 'app' / 'ffprobe.exe'), '-v', 'error', '-show_entries',
+            dur = float(subprocess.run([str(host.app_program('ffprobe', ROOT / 'app')), '-v', 'error', '-show_entries',
                                         'format=duration', '-of', 'default=nw=1:nk=1', str(video)],
                                        capture_output=True, text=True, timeout=60).stdout.strip())
             gap = gap_s or max(1, round(dur / 240))
@@ -316,7 +317,7 @@ def facts(ffprobe, cache_file, paths):
     except (OSError, ValueError):
         cache = {}
     changed = False
-    ffmpeg = str(Path(ffprobe).with_name('ffmpeg.exe'))
+    ffmpeg = host.sibling(Path(ffprobe), 'ffmpeg')
     thumbs = Path(cache_file).with_suffix('.thumbnails')
     paths = list(paths)
     for path in paths:

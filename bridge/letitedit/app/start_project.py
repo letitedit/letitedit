@@ -24,10 +24,11 @@ from fractions import Fraction
 from pathlib import Path
 
 from letitedit.core import long_paths  # noqa: E402
+from letitedit.core import host  # noqa: E402
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
-FFPROBE = ROOT / 'app' / 'ffprobe.exe'
+FFPROBE = host.app_program('ffprobe', ROOT / 'app')
 SIZES = {'short': (1080, 1920), 'long': (1920, 1080)}
 PHOTO_S = 4.0
 VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.m2ts', '.webm', '.mxf'}

@@ -95,7 +95,8 @@ FIXES = (
      "face. letitedit's own live lighting is measured by letitedit_learn(action='kit_check') with its face test."),
     (r'^must_keep|^narration|^protected', 'Put the required moment back with {op: insert} from its source range, shown by letitedit_find_ranges.'),
     (r'^must_avoid', 'Take the material out with {op: delete}.'),
-    (r'^claim', 'Say it from a clip where it is said ({op: insert}), and spell it the same in the captions with {op: captions}.'),
+    (r'^claim', 'Check the wording in the export with letitedit_check_frames or letitedit_hear. '
+     'Correct the graphic, narration or drawn captions ({op: captions}) where needed.'),
     (r'^ending', 'Change the last clips with {op: trim} and {op: move}.'),
     (r'mix was never measured', 'letitedit_check_audio(project, stems=True).'),
     (r'voice clean-up', "letitedit_fix(project, item=<clip>, fix='voice') on the talking clips, or say why not in finish_pass.md."),

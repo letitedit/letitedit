@@ -123,10 +123,22 @@ def _start(ai, settings, cwd, on_update=None, on_permission=None, browser=None):
 
 def save_choices(ai, settings, session, auth=None):
     """What this account is offered, from session/new, for the AI's model and effort menus."""
-    options = {o.get('id'): o for o in (session.get('configOptions') or []) if isinstance(o, dict)}
-    def rows(option):
-        return [{'value': x.get('value'), 'label': x.get('name') or x.get('value')} for x in (options.get(option, {}).get('options') or [])]
-    found = {'models': rows('model'), 'efforts': rows('thinking_level')}
+    models = {}
+    labels = ai_clis.choice_labels(ai)
+    for row in acp_client.model_rows(session):
+        value = row['value']
+        base, effort = acp_client.split_effort(value)
+        if effort:
+            # The picker sets model and effort separately, even when ACP combines them in one ID.
+            label = row['label'] if row['label'] != value else base
+            name, _, ending = label.rpartition(' (')
+            if ending.casefold() in (f'{effort})', f'{labels.get(effort, effort).casefold()})'):
+                label = name
+            models.setdefault(base, {'value': base, 'label': labels.get(base, label)})
+        else:
+            models[base] = row
+    found = {'models': list(models.values()),
+             'efforts': acp_client.option_rows(acp_client.config_option(session, 'effort'))}
     tier = (((auth or {}).get('_meta') or {}).get(ai) or {}).get('tier') or {}
     for meta in ((auth or {}).get('_meta') or {}).values():
         tier = tier or (meta.get('tier') if isinstance(meta, dict) else None) or {}
@@ -138,20 +150,6 @@ def save_choices(ai, settings, session, auth=None):
     except OSError:
         pass
     return found
-
-
-def set_choice(connector, session_id, session, config_id, wanted):
-    """Sets a model or thinking level the account offers. Returns (value now, was the wanted one refused)."""
-    option = next((o for o in (session.get('configOptions') or []) if o.get('id') == config_id), None)
-    if not option:
-        return wanted, False
-    current = option.get('currentValue')
-    if not wanted or wanted == current:
-        return current, False
-    if wanted not in [x.get('value') for x in option.get('options') or []]:
-        return current, True
-    connector.request('session/set_config_option', {'sessionId': session_id, 'configId': config_id, 'value': wanted}, timeout=60)
-    return wanted, False
 
 
 def allow_option(params, allow):
@@ -381,12 +379,12 @@ class Chat:
             if args.resume:
                 self.note("The earlier conversation couldn't be continued, so this is a new one.")
         self.session_id = session.get('sessionId') or args.resume
-        offered = save_choices(self.ai, self.settings, session, auth)
-        model, refused = set_choice(self.connector, self.session_id, session, 'model', args.model)
-        if refused:
-            names = {m['value']: m['label'] for m in offered['models']}
-            self.note(f"{args.model} isn't on this Google plan, so this chat uses {names.get(model, model)}.")
-        set_choice(self.connector, self.session_id, session, 'thinking_level', args.effort)
+        save_choices(self.ai, self.settings, session, auth)
+        picked = acp_client.choose(self.connector, self.session_id, session, args.model, args.effort,
+                                   labels=ai_clis.choice_labels(self.ai), account='this Google plan', what='this chat')
+        model = picked['model']
+        if picked['note']:
+            self.note(picked['note'])
         self.emit({'type': 'system', 'subtype': 'init', 'session_id': self.session_id, 'model': model or '', 'tools': [],
                    'permissionMode': 'auto' if args.autonomous else 'host'})
         return True
@@ -574,8 +572,10 @@ def run_once(args):
         session = connector.request('session/new', {'cwd': str(out), 'mcpServers': []}, timeout=300)
         session_id = session.get('sessionId')
         entry = ai_clis.AIS[ai]
-        set_choice(connector, session_id, session, 'model', entry.get('draw_model') if args.mode == 'draw' else args.model)
-        set_choice(connector, session_id, session, 'thinking_level', entry.get('draw_effort') if args.mode == 'draw' else args.effort)
+        picked = acp_client.choose(connector, session_id, session, entry.get('draw_model') if args.mode == 'draw' else args.model,
+                                   entry.get('draw_effort') if args.mode == 'draw' else args.effort, labels=ai_clis.choice_labels(ai))
+        if picked['note']:
+            _say(picked['note'])
         for number, prompt in enumerate(prompts):
             blocks = [{'type': 'text', 'text': prompt}] + ([acp_client.image_block(p) for p in extras.get('images') or []] if number == 0 else [])
             before = len(connector.stderr)

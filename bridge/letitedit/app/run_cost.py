@@ -149,7 +149,51 @@ def find_logs(folder, since, homes=None, sessions=None):
                 asked, cwd = _asked_about(path, engine, needles)
                 if asked and not _in_repo(cwd):
                     found.append((engine, path))
-    return found
+    # Headless ACP stores provider replies beside its run-owned control files. The project's runner record
+    # names those files, so neither the person's Gemini home nor credentials need to be searched.
+    base = Path(folder)
+    states = [base / 'session-runner.json', *base.glob('*.letitedit/session-runner.json')]
+    for state_file in states:
+        try:
+            state = json.loads(state_file.read_text(encoding='utf-8-sig'))
+            if state.get('engine') != 'antigravity' or not state.get('transport_folder'):
+                continue
+            root = Path(state['transport_folder']) / 'antigravity-sessions'
+            for ident in {r['session_id'] for r in state.get('sessions', []) if r.get('session_id')}:
+                log = root / ident / 'native.jsonl'
+                if log.is_file() and log.stat().st_mtime >= since and log.stat().st_size <= MAX_LOG_BYTES:
+                    if sessions is None or ident in sessions or any(str(s) in log.read_text(encoding='utf-8')[:2000]
+                                                                   for s in sessions):
+                        found.append(('antigravity', log))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return list(dict.fromkeys(found))
+
+
+def _antigravity_counts(usage):
+    def number(*keys):
+        return next((int(usage[k]) for k in keys if isinstance(usage.get(k), (int, float))), 0)
+    # agy 1.5.20 reports input and cached reads separately: their sum plus output is totalTokens.
+    return {'new': number('input_tokens', 'inputTokens'),
+            'read': number('cache_read_tokens', 'cache_read_input_tokens', 'cachedReadTokens', 'cachedInputTokens'),
+            'write': number('cache_write_tokens', 'cache_creation_input_tokens', 'cachedWriteTokens'),
+            'out': number('output_tokens', 'outputTokens') + number('thoughts_tokens', 'thoughtTokens')}
+
+
+def antigravity_steps(path, since=0, until=None):
+    """ACP per-turn usage as reported; absent counts remain unmeasured, with no invented price."""
+    rows = []
+    for line in _lines(path):
+        try:
+            row = json.loads(line)
+            usage, at = row.get('usage'), row.get('at', 0)
+            if row.get('type') != 'turn' or not isinstance(usage, dict) or not since <= at <= (until or float('inf')):
+                continue
+            if usage:
+                rows.append({'t': at, 'model': row.get('model'), **_antigravity_counts(usage)})
+        except (ValueError, TypeError):
+            continue
+    return rows
 
 
 def _cwd_of(path, engine, lines=80):
@@ -310,6 +354,8 @@ def background_calls(folder, since=0, until=None):
                    'read': int(u.get('cache_read_input_tokens') or 0), 'out': int(u.get('output_tokens') or 0),
                    'model': str(o.get('model') or ''), 'background': True, 'what': o.get('what'),
                    'write_1h': min(write, int((u.get('cache_creation') or {}).get('ephemeral_1h_input_tokens') or 0))}
+            if o.get('engine') == 'antigravity':
+                row.update(_antigravity_counts(u))
             if isinstance(o.get('usd'), (int, float)):
                 row['usd'] = float(o['usd'])
             steps.append(row)
@@ -366,7 +412,8 @@ def measure(folder, since, until=None, homes=None, sessions=None):
     steps = []
     for engine, path in logs:
         try:
-            steps += (claude_steps if engine == 'claude' else codex_steps)(path, since, until)
+            reader = {'claude': claude_steps, 'codex': codex_steps, 'antigravity': antigravity_steps}[engine]
+            steps += reader(path, since, until)
         except OSError:
             continue
     background, unmeasured = background_calls(folder, since, until)

@@ -10,11 +10,13 @@ metadata:
 **Decision:** the whole first version of the person's video. They approve and correct; you decide.
 
 **Inputs:** the footage folder(s) and what they said they want. The router writes `brief.json` (`mode`, `driver`,
-`feel`, deliverables, `must_keep`, `claims`, `ending`, `narration`, and the rest): ask only what you can't infer; infer
+`feel`, deliverables, `must_keep`, `required_moments`, `claims`, `ending`, `narration`, and the rest): ask only what you can't infer; infer
 the mode and driver from the footage (letitedit-log's `driver_note`) and say which you chose. New video's request
 fields (`Style:`, `Look:`, `Theme:`, `Format:`, `References I added`, `Captions & pace:`, `Music:`, `Music file:`) mean
 what the router's "New video choice fields" says. Evidence tags as in the skills README; documents in
 `references/sources.md`.
+Write requested meanings as typed `required_moments` (`kind`, `description`) and map their source/transcript evidence
+in the log. Reserve `required_lines` or `must_keep: [{"line": "..."}]` for actual quoted words; keep your own beat choices in the story plan.
 
 **On every first cut:**
 - **Check every dialogue join before the first export, with the tools rather than by ear.** Word timestamps aren't

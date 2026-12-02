@@ -163,8 +163,11 @@ inline void install(QApplication &app)
 
 } // namespace QaOffscreen
 #else
+class QApplication;
 namespace QaOffscreen {
+// Not on this system: the off-screen test windows are a Windows feature (on Linux, tests run under a virtual display).
 inline bool wanted() { return false; }
+inline void install(QApplication &) {}
 }
 #endif
 

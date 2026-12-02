@@ -38,11 +38,12 @@ from PIL import Image, ImageDraw, ImageFilter
 import letitedit.catalogs.fonts as fonts
 import letitedit.looks.style_pack as style_pack
 import letitedit.looks.look_library as look_library
+from letitedit.core import host  # noqa: E402
 
 HERE = _paths.BRIDGE
 TEMPLATES = HERE / 'graphics_templates'
-FFMPEG = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app'))) / 'ffmpeg.exe'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+FFMPEG = host.app_program('ffmpeg', os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 RECIPE_PROP = 'letitedit_ai:graphic'
 CUSTOM_TIMEOUT = 120
 CUSTOM_SECONDS_PER_FRAME = 0.5      # on top of CUSTOM_TIMEOUT: a long animated graphic gets more time
@@ -424,7 +425,7 @@ def source_frames(source, width, height, fps):
 def person_matte(img):
     """L mask of the people in an RGBA/RGB picture (MODNet, local)."""
     import numpy as np
-    sys.path.insert(0, (_SAI_ROOT + '\\creator'))
+    sys.path.insert(0, os.path.join(_SAI_ROOT, 'creator'))
     from letitedit_creator import shots
     import letitedit.core.render_lock as render_lock          # the matte model runs on the GPU (DirectML): under the PC render lock like every model
     with render_lock.model_slot('person cut-out (picture)'):
@@ -435,7 +436,7 @@ def person_matte(img):
 def depth_map(img):
     """L picture of relative depth (255 = nearest the camera), from the local depth model."""
     import numpy as np
-    sys.path.insert(0, str(Path((_SAI_ROOT + '\\vfx'))))
+    sys.path.insert(0, str(Path(os.path.join(_SAI_ROOT, 'vfx'))))
     from letitedit_vfx import analyze
     import letitedit.core.render_lock as render_lock
     with render_lock.model_slot('depth map (picture)'):
@@ -727,7 +728,7 @@ def _video_frame(path, at=None):
     import io
     import subprocess
     if at is None:
-        r = subprocess.run([str(FFMPEG).replace('ffmpeg.exe', 'ffprobe.exe'), '-v', 'error', '-show_entries',
+        r = subprocess.run([host.sibling(FFMPEG, 'ffprobe'), '-v', 'error', '-show_entries',
                             'format=duration', '-of', 'csv=p=0', path], capture_output=True, text=True,
                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         try:

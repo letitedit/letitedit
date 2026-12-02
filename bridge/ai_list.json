@@ -84,18 +84,20 @@
       "first_use_notice": "Antigravity runs on your own Google account, through Google's own connector. Google hasn't fully settled how it treats other apps that use that connector, and its terms say that using other software to reach Antigravity can put an account at risk. What you send goes to Google: your words, what's said in your video, and pictures from it. Google says it may use these to improve its products, and that human reviewers may read them and keep copies for up to 18 months. Its opt-out is in the Settings of Google's own Antigravity app; letitedit can't change it. Don't use this for anything you wouldn't want a reviewer to see. On Google's free plan the allowance can run out partway through a video, with a wait of up to about a week.",
       "model_key": "antigravity_model",
       "effort_key": "antigravity_thinking",
-      "default_model": "gemini-3.8-flash",
-      "default_effort": "high",
-      "draw_model": "gemini-3.8-flash",
+      "default_model": "gemini-4-neon",
+      "default_effort": "medium",
+      "draw_model": "gemini-4-neon",
       "draw_effort": "low",
       "models": [
-        {"value": "gemini-3.8-flash", "label": "Gemini 3.8 Flash", "button": "Flash", "tip": "Gemini 3.8 Flash, on every plan"},
-        {"value": "gemini-4-argon", "label": "Gemini 4 Argon", "button": "Argon", "tip": "Gemini 4 Argon, on Google AI Pro and above"}
+        {"value": "gemini-4-neon", "label": "Gemini 4 Neon", "button": "Neon", "tip": "Gemini 4 Neon, Antigravity's own default model"},
+        {"value": "gemini-4-carbon", "label": "Gemini 4 Carbon", "button": "Carbon", "tip": "Gemini 4 Carbon, thinking up to high"},
+        {"value": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "button": "Hydrogen", "tip": "Gemini 4 Hydrogen, thinking up to extra high"}
       ],
       "efforts": [
         {"value": "low", "label": "Low", "button": "Low thinking", "tip": "Quick answers with light thinking"},
         {"value": "medium", "label": "Medium", "button": "Medium thinking", "tip": "A balance of speed and care"},
-        {"value": "high", "label": "High", "button": "High thinking", "tip": "More careful, for bigger edits"}
+        {"value": "high", "label": "High", "button": "High thinking", "tip": "More careful, for bigger edits"},
+        {"value": "xhigh", "label": "Extra high", "button": "Extra high thinking", "tip": "The most careful; not every model offers it"}
       ],
       "can": {"chat": true, "terminal": false, "background": false, "draw": true},
       "tool_call_limit_s": 180

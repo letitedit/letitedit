@@ -5,6 +5,7 @@ so `edit_script.X` is the same object it always was.
 """
 from __future__ import annotations
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 import hashlib
 import os
 import re
@@ -24,9 +25,9 @@ MULTICAM_PROP = 'letitedit_ai:multicam'          # an angle clip's sync record (
 SPLIT_MUTE_PROP = 'letitedit_ai:split_mute'   # on the Gain/Volume filter that silences the covered sound
 FADE_FLOOR_PROP = 'letitedit_ai:floor_db'     # an audio fade's start/end level when it isn't silence (declick)
 FRIENDLY_TEXT_KEYS = ('font', 'fill', 'outline', 'background', 'position', 'margin', 'max_lines', 'shadow', 'italic')
-HISTORY = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'history'
+HISTORY = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'history'
 IMAGE_EXT = {'.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff', '.webp', '.heic'}
-FFPROBE = Path((_SAI_ROOT + '\\app\\ffprobe.exe'))
+FFPROBE = Path(str(host.app_program('ffprobe', os.path.join(_SAI_ROOT, 'app'))))
 
 
 class Conflict(Exception):

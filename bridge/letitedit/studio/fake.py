@@ -932,6 +932,7 @@ def make_result(h, job, job_dir, item=None):
                  'cost': _cost(item_job, time.time()), 'outputs': outs, **extra, 'output': out,
                  'warnings': _fake_warnings([])}
             licences.for_job(r, job.get('contract_version'))      # a batch item answers in the batch's version
+            state.result_ai_for_reader(r, job.get('contract_version'))
             files.write_json(folder / 'result.json', r)
             items.append({'idea_id': idea['idea_id'], 'state': 'done',
                           'result': f'items/{idea["idea_id"]}/result.json'})
@@ -939,7 +940,10 @@ def make_result(h, job, job_dir, item=None):
         shared = {}
     if kind == 'capabilities':
         output['letitedit_version'] = 'fake'
-        output['typical'] = fake_typical((job.get('inputs') or {}).get('ai') or output['ai']['default'])
+        engines = contract.ai_engines(job.get('contract_version'))
+        if 'antigravity' in engines:
+            output['ai']['available'].append('antigravity')
+        output['typical'] = fake_typical((job.get('inputs') or {}).get('ai') or output['ai']['default'], engines)
         output['kinds'] = {k: {'available': True} for k in contract.kinds()}
         output['platforms'] = [p for p in output.get('platforms', [])]
     # every file the result names is written as a placeholder and listed with its hash
@@ -983,13 +987,13 @@ def make_result(h, job, job_dir, item=None):
 
 # ------------------------------------------------------------------ the command line
 
-def fake_typical(want):
+def fake_typical(want, engines):
     """capabilities.typical for the AI `want`, chosen from the example's figures as letitedit chooses (1.2)."""
     figures = {}
     for k, v in _example('capabilities')['output']['typical'].items():
         figures[k] = [dict(f) for f in v.get('by_ai') or []] or [{x: y for x, y in v.items() if x not in ('match', 'match_note')}]
     ref = {k: v[0] for k, v in figures.items()}
-    return estimates.choose_all(ref, want, {k: v[1:] for k, v in figures.items() if len(v) > 1})
+    return estimates.choose_all(ref, want, {k: v[1:] for k, v in figures.items() if len(v) > 1}, engines=engines)
 
 
 def rule_results(rules, preview=False):
@@ -1008,7 +1012,7 @@ def rule_results(rules, preview=False):
 
 def capabilities_output(h, entry=None):
     ex = _example('capabilities')['output']
-    ex['typical'] = fake_typical(ex['ai']['default'])
+    ex['typical'] = fake_typical(ex['ai']['default'], contract.ai_engines(None))
     ex['letitedit_version'] = 'fake'
     ex['fake'] = True
     ex['kinds'] = {k: {'available': True, 'uses_ai': k in ('short', 'batch_shorts', 'still', 'revise', 'hooks', 'learn'),

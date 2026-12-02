@@ -51,7 +51,7 @@
           "type": "object",
           "properties": {
             "default": {"$ref": "../common.schema.json#/$defs/ai_choice"},
-            "available": {"type": "array", "items": {"type": "string", "enum": ["claude", "codex"]}, "description": "AIs installed and signed in on this PC."}
+            "available": {"type": "array", "items": {"type": "string", "enum": ["claude", "codex", "antigravity"]}, "description": "AIs installed and signed in on this PC. Antigravity requires background activation and a caller at 1.7 or later."}
           }
         },
         "looks": {

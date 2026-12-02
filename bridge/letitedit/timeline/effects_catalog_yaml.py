@@ -5,20 +5,21 @@ so `effects_catalog.X` is the same object it always was.
 """
 from __future__ import annotations
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 import os
 import re
 from pathlib import Path
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
-APP = Path((_SAI_ROOT + '\\app'))
-MELT = APP / 'melt.exe'
-FFPROBE = APP / 'ffprobe.exe'
+APP = Path(os.path.join(_SAI_ROOT, 'app'))
+MELT = host.app_program('melt', APP)
+FFPROBE = host.app_program('ffprobe', APP)
 QML = APP / 'share' / 'shotcut' / 'qml'
 FILTERS_QML = QML / 'filters'
 CONTROLS_QML = QML / 'modules' / 'Shotcut' / 'Controls'
-MLT_SHARE = APP / 'share' / 'mlt'
-MLT_LIBS = (APP / 'lib' / 'mlt', APP / 'lib' / 'frei0r-1', APP / 'lib' / 'ladspa')
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+MLT_SHARE = host.engine_data(APP)
+MLT_LIBS = (host.engine_modules(APP), APP / 'lib' / 'frei0r-1', APP / 'lib' / 'ladspa')
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 INDEX_FILE = CACHE / 'effects-index.json'
 SERVICES_FILE = CACHE / 'effects-services.json'
 CATALOG_VERSION = 4

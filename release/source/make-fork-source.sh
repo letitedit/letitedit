@@ -8,10 +8,11 @@
 #   letitedit-fork.patch            the local changes as one git patch (binary-safe) against UPSTREAM_COMMIT
 #   letitedit-fork-files.txt        files the patch touches
 #   mlt-63218a28-letitedit-src.tar.gz  MLT source as built for app\lib\mlt\libmltqt6.dll, libmltplus.dll and
-#                                    app\libmlt-7.dll (upstream + the six patches)
+#                                    app\libmlt-7.dll (upstream + the eight patches)
 #   mlt-patches\                     0001-mlt-qt-fontdirs.patch, 0002-mlt-qtext-weight.patch,
 #                                    0003-mlt-subtitle-feed-range.patch, 0004-mlt-chain-normalizer-ref.patch,
-#                                    0005-mlt-cache-held-item.patch, 0006-mlt-resample-close.patch
+#                                    0005-mlt-cache-held-item.patch, 0006-mlt-resample-close.patch,
+#                                    0007-mlt-cache-item-close.patch, 0008-mlt-sdl2-audio-reopen.patch
 #   BUILD.txt                        how the editor exe and the patched MLT modules were built
 #   SHA256SUMS.txt
 # Read-only for C:\LetItEdit\src and engine-patches: the fork's git index and objects are not touched (a temporary
@@ -44,12 +45,13 @@ unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 cp "$HERE/mlt-patches/0001-mlt-qt-fontdirs.patch" "$HERE/mlt-patches/0002-mlt-qtext-weight.patch" \
    "$HERE/mlt-patches/0003-mlt-subtitle-feed-range.patch" "$HERE/mlt-patches/0004-mlt-chain-normalizer-ref.patch" \
    "$HERE/mlt-patches/0005-mlt-cache-held-item.patch" "$HERE/mlt-patches/0006-mlt-resample-close.patch" \
+   "$HERE/mlt-patches/0007-mlt-cache-item-close.patch" "$HERE/mlt-patches/0008-mlt-sdl2-audio-reopen.patch" \
    "$OUT/mlt-patches/"
 export GIT_NO_LAZY_FETCH=1   # engine-patches/mlt-build/mlt is a partial clone: never download behind our back
 git clone -q --no-checkout "$MLT_GIT" "$TMP/mlt"
 git -C "$TMP/mlt" -c advice.detachedHead=false -c core.autocrlf=false checkout -q "$MLT_COMMIT"
 # (line endings stripped: a Windows checkout may hold the patch files with CRLF, which git apply refuses)
-for p in 0001-mlt-qt-fontdirs 0002-mlt-qtext-weight 0003-mlt-subtitle-feed-range 0004-mlt-chain-normalizer-ref 0005-mlt-cache-held-item 0006-mlt-resample-close; do
+for p in 0001-mlt-qt-fontdirs 0002-mlt-qtext-weight 0003-mlt-subtitle-feed-range 0004-mlt-chain-normalizer-ref 0005-mlt-cache-held-item 0006-mlt-resample-close 0007-mlt-cache-item-close 0008-mlt-sdl2-audio-reopen; do
   tr -d '\r' < "$OUT/mlt-patches/$p.patch" | git -C "$TMP/mlt" apply --whitespace=nowarn -
 done
 rm -rf "$TMP/mlt/.git"

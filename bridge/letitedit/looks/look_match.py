@@ -99,6 +99,7 @@ def _run(arguments, timeout=300):
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 def render_pair(reference, result, out):
     import letitedit.core.render_lock as render_lock
     from PIL import Image, ImageDraw
@@ -106,7 +107,7 @@ def render_pair(reference, result, out):
     paths = [Path(report['file']).resolve(strict=True) for report in (reference, result)]
     info = []
     for path in paths:
-        info.append(json.loads(_run([app / 'ffprobe.exe', '-v', 'error', '-show_streams',
+        info.append(json.loads(_run([host.app_program('ffprobe', app), '-v', 'error', '-show_streams',
                                      '-show_format', '-of', 'json', path]).stdout))
     durations = [float(item['format']['duration']) for item in info]
     duration = max(durations)
@@ -132,12 +133,12 @@ def render_pair(reference, result, out):
     frames = out / 'frames-1fps'
     frames.mkdir(exist_ok=True)
     with render_lock.slot('learned-Look private comparison', timeout_s=3600):
-        _run([app / 'ffmpeg.exe', '-y', '-v', 'error', '-threads', '4', '-filter_complex_threads', '1',
+        _run([host.app_program('ffmpeg', app), '-y', '-v', 'error', '-threads', '4', '-filter_complex_threads', '1',
               '-i', paths[0], '-i', paths[1], '-loop', '1', '-i', labels,
               '-filter_complex', ';'.join(filters), '-map', '[video]',
               '-map', '[audio]', '-t', str(duration), '-c:v', 'libx264', '-threads', '4',
               '-preset', 'fast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', video])
-        _run([app / 'ffmpeg.exe', '-y', '-v', 'error', '-threads', '4', '-i', video,
+        _run([host.app_program('ffmpeg', app), '-y', '-v', 'error', '-threads', '4', '-i', video,
               '-vf', r'select=not(mod(n\,30)),scale=640:-2', '-fps_mode', 'vfr',
               '-threads', '4', frames / '%05d.jpg'])
     images = [frames / f'{index + 1:05d}.jpg' for index in range(math.ceil(duration))]

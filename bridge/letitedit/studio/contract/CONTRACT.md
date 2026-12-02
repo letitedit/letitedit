@@ -1,4 +1,4 @@
-# letitedit Studio jobs: the contract (version 1.6, 20 Nov 2026)
+# letitedit Studio jobs: the contract (version 1.7, 1 Dec 2026)
 
 letitedit's front door for making things from a written spec. A caller (letitedit Channel, a script, any program)
 writes a `job.json` into a folder; letitedit does the work on this PC with the person's own AI and writes back where it
@@ -69,12 +69,11 @@ then a job of that kind is refused `kind_not_installed`.
 
 ## 2. Versions
 
-- Every file carries `contract_version`, `"MAJOR.MINOR"`. This is `1.6`: letitedit writes `1.6` and still accepts
-  `1.0`, `1.1`, `1.2`, `1.3`, `1.4` and `1.5` jobs (they simply don't use the later fields).
-- **A job's `contract_version` is what it can read.** A value a later minor added to a fixed list (so far: 1.6's font
-  licence ids) is sent only to a job whose `contract_version` is that minor or later; an earlier job gets what its
-  version knows (for a licence id, `unknown` with the licence named in `note`). A caller asks for 1.6's values by
-  writing `"contract_version": "1.6"` in `job.json`.
+- Every file carries `contract_version`, `"MAJOR.MINOR"`. Studio writes `1.7` and still accepts
+  `1.0` to `1.6` jobs (they simply don't use the later fields).
+- **A job's `contract_version` is what it can read.** A job receives a new fixed-list value only from the minor
+  that introduced it. This applies to 1.6's font licence ids and 1.7's third AI engine. A caller opts in by
+  setting the top-level `contract_version` in `job.json`, including for a `capabilities` job.
 - **Within a major version, changes only add:** new optional fields, new kinds, new error codes, new values in lists
   this document calls open. A reader **ignores fields it doesn't know** and treats an unknown value in an open list as
   "other". Required fields are never removed or renamed and a field's meaning never changes inside a major.
@@ -265,8 +264,12 @@ A job uses the person's own AI subscription, through the AI they use in letitedi
 - **A job's `ai` overrides the person's chat choice for that job only.** Its `engine`, `model` and `effort` are what
   the job's own window runs; an `effort` or `model` without an `engine` is for the AI the person uses. The person's own
   settings are never changed. A job without `ai` (or without one of its parts) inherits the person's chat choice.
+- The engine names are `claude`, `codex` and, from 1.7, `antigravity`. An installed Antigravity can be requested
+  before background activation. A making job then reports `ai_unavailable` in preflight.
 - The review's critic follows letitedit's own rule (the editing AI first, then the other one if the person has it).
+  Jobs through 1.6 can use only Claude or Codex as critic.
 - `result.json` `cost.ai` and `review.critic` say what actually ran.
+  A result for a caller through 1.6 omits either label if it names Antigravity and keeps the usage and verdict.
 
 Kinds with no AI (`capabilities`, `index`, `match`, `retext`, `conform`) never start one, whatever `ai` says.
 
@@ -299,6 +302,11 @@ installed), `looks` (`id`, `name`, `source` library/learned/shared, `styles`, `f
 use, `must`, `never` and `prefer`; a reader that finds no `rule_kinds` should assume `must` and `never` only),
 `rule_checks` (which rule hints have a detector yet),
 `priorities`, `limits` and `typical`. Also answered at once by the CLI's `capabilities` command.
+
+The versionless command and jobs through 1.6 list Claude and Codex when available. They omit an Antigravity
+default and figures measured with it, including entries in `by_ai`. A `capabilities` job at 1.7 or later can
+also list Antigravity when installed and enabled for background work. The reply's `contract_version` identifies
+the Studio writer in both cases.
 
 **`typical`**: for each `<kind>` or `<kind>.<tier>` (and `batch_shorts.per_short.<tier>`): median `minutes` (waits
 left out), `minutes_p90`, `tokens`, `tokens_p90`, and its `basis`: `measured_here` (the median of this PC's last 10
@@ -561,6 +569,7 @@ no, and what was done) and `revision_of`.
   with the new text;
 - `baked` (inside a picture letitedit can't redraw: a generated image, words in the footage): refused, reason
   `baked`.
+  This includes words inside a picture letitedit draws but doesn't re-word yet (stored graphic text params).
 
 A new text longer than its box holds (`max_chars`, or the drawn layout's measured fit) is refused for that item
 (`too_long`); the other changes still apply. The video or picture is exported again under the PC lock. Output:
@@ -796,6 +805,9 @@ kind's output.
   `x` 512,000,000 (was 512 x 1024²). `facebook_story` stays 1,000,000,000. Each profile's note gives its sources.
 
 ## 10. Change log
+
+- **1.7** (1 Dec 2026) adds `antigravity` to `ai_choice.engine` and `capabilities.ai.available`.
+  Sections 2, 5 and 6 describe the opt-in and how earlier callers receive their engine lists.
 
 - **1.6** (20 Nov 2026; additive, from Channel: real Story pictures' fonts, which it could never clear as `unknown`):
   - `licence.id` gains `OFL-1.1`, `Apache-2.0` and `Ubuntu-font-1.0` (section 7, "Licences"): commercial use allowed,

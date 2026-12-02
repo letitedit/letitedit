@@ -26,6 +26,7 @@ import numpy as np
 
 import letitedit.timing.timing_signals as ts
 import letitedit.timing.timing_views as timing_views
+from letitedit.core import host  # noqa: E402
 
 MAPS = ts.CACHE / 'maps'
 FONT_DIR = Path(_SAI_ROOT) / 'fonts' / 'library'
@@ -64,8 +65,9 @@ def font(size, bold=False):
     if key in _FONTS:
         return _FONTS[key]
     f = None
-    for cand in (FONT_DIR / 'Inter' / 'Inter[opsz,wght].ttf', Path(r'C:\Windows\Fonts\segoeui.ttf'),
-                 Path(r'C:\Windows\Fonts\arial.ttf')):
+    for cand in (FONT_DIR / 'Inter' / 'Inter[opsz,wght].ttf',
+                 *((Path(r'C:\Windows\Fonts\segoeui.ttf'), Path(r'C:\Windows\Fonts\arial.ttf')) if host.WINDOWS
+                   else (host.system_font('segoeui.ttf'), host.system_font('arial.ttf')))):
         if cand.exists():
             try:
                 f = ImageFont.truetype(str(cand), size)

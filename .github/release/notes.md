@@ -1,27 +1,29 @@
-letitedit 1.0.0-beta-20261126.6 is a free video editor for creators, built on Shotcut 26.9.27, with your own AI inside: Claude Code, Codex or Antigravity cuts your video on a real timeline that you can open and change, one Undo per step. This is a beta: free for everything, open source (GPL-3), no account needed.
+letitedit 1.0.0-beta-20261202.3 for **Linux x86-64** is a free video editor you can use with your own AI.
+The Linux package has been tested on Ubuntu 22.04, 24.04 and 26.04, and on Fedora 41.
 
-### Download
+### Install
 
-**[letitedit-Setup-1.0.0-20261126.6.exe](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261126.6/letitedit-Setup-1.0.0-20261126.6.exe)** (587 MB, 64-bit Windows)
+1. Download **[letitedit-1.0.0-beta-20261202.3-linux-x86_64.run](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261202.3/letitedit-1.0.0-beta-20261202.3-linux-x86_64.run)** (580 MB).
+   To verify it, download the matching `.sha256` file and run `sha256sum -c letitedit-1.0.0-beta-20261202.3-linux-x86_64.run.sha256` in the same folder.
+   SHA-256: `b7b99ed6fc5b1db355ec9d4c63ded529d1190bf45dbbda1189268561506f56f5`. All release files are also listed in `SHA256SUMS.txt`.
+2. Run `sh letitedit-1.0.0-beta-20261202.3-linux-x86_64.run` as your normal user. Allow 4 GB of free space and an internet connection while the installer sets up Python.
+3. Open **letitedit** from your app menu or run `letitedit`. The default installation folder is `~/.local/share/letitedit`.
 
-SHA-256 `95250a32cd02621c97d703eb59119fced5a08807bba24a98a6da639df4a1ad2d` (every file's checksum is in `SHA256SUMS.txt` below)
+To use another folder, add `--dir <folder>` when installing. To update, run the new package with the same folder.
+The installer checks the replacement and keeps your previous version.
 
-### What you need
+### Known limits in this beta
 
-- A 64-bit Windows PC (tested on Windows 11 and Windows Server 2025). A graphics card helps but isn't needed.
-- An internet connection while it installs: it sets up its own Python. Models download when a feature first needs one.
-- Your own Claude Code, Codex or Antigravity on that PC, with your own subscription. You pay Anthropic, OpenAI or Google directly; letitedit adds no credits. letitedit is not made by or connected to Anthropic, OpenAI or Google.
+- Code an AI writes for graphics, code scenes and edits runs with your own permissions. A system sandbox for it is planned.
+- Antigravity isn't available in the Linux build yet. Use Claude Code or Codex for the chat and New video.
+- When New video falls back to running in a hidden letitedit window, the AI's own file tools there aren't limited to the job's files.
 
-### What's inside
+### Source
 
-One installer instead of a stack to gather and patch yourself: the Shotcut-based editor with MLT, FFmpeg and Qt; local speech to text (Whisper), cut-outs, object tracking, voice, music and stem-splitting models that download from their makers on first use; a motion engine, 316 font families, emoji, icons, sound effects and starter songs; and the tool server your AI uses. Every part with its licence: [What's bundled](https://github.com/letitedit/letitedit#whats-bundled) and `THIRD-PARTY-NOTICES.md`.
+The tag's Source code archives include the editor, tools, Linux build scripts and MLT patches. The attached
+`mlt-63218a28-src.tar.gz` contains the MLT source. `shotcut-src-26.9.27.txz` is Shotcut's upstream source distribution.
+See `release/source/BUILD.txt` and `release/source/WRITTEN-OFFER.txt` for build and source details.
+The release's shared libraries and Qt plugins each have a version, licence and source link in the inventory.
+[LINUX-SOURCES.txt](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261202.3/LINUX-SOURCES.txt)
 
-### Windows warns you once
-
-The installer isn't code-signed yet, so Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**.
-
-### Source code
-
-This release's source is the "Source code" archives below (the same as this repository at `v1.0.0-beta-20261126.6`): the tool server, skills and installer scripts at the top, the editor in `src/`. Beside them: `mlt-63218a28-src.tar.gz`, the source of MLT (letitedit's patches to it are in `release/source/mlt-patches/`); `letitedit-1.0.0-beta-20261126.6-msys2-sources.tar`, the source of the MSYS2-built libraries the installer bundles; and `shotcut-src-26.9.27.txz` (298 MB, SHA-256 `c20cef9e5e23acbbd2ba20a46e53919b923839a7f577584c0f9ec18aefa06576`), Shotcut 26.9.27's own source as Shotcut released it, the source of FFmpeg, frei0r, OpenCV and the other libraries Shotcut's build made. How each part is built: `release/source/BUILD.txt`. The written offer: `release/source/WRITTEN-OFFER.txt`.
-
-letitedit is Copyright (C) 2026 letitedit, free software under the GNU GPL version 3 or later. Every bundled part keeps its own copyright and licence (`THIRD-PARTY-NOTICES.md`, and `src/COPYING` for the editor). Website: https://letitedit.app
+Copyright (C) 2026 letitedit. letitedit is GPL version 3 or later. Bundled components retain their licences.

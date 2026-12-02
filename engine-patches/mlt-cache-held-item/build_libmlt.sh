@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the MLT framework DLL (libmlt-7.dll) alone from MLT commit 63218a28 (the app's 7.41.0) plus both framework
-# patches, in order: ../mlt-chain-normalizer-ref/mlt-chain-normalizer-ref.patch (T312) and mlt-cache-held-item.patch
-# (T315), into $OUT (default <this folder>/../mlt-build/cache-held-item/). Nothing is deployed.
+# Builds the MLT framework DLL (libmlt-7.dll) alone from MLT commit 63218a28 (the app's 7.41.0) plus the framework
+# patches, in order: ../mlt-chain-normalizer-ref/mlt-chain-normalizer-ref.patch (T312), mlt-cache-held-item.patch
+# (T315) and ../mlt-cache-item-close/mlt-cache-item-close.patch (T392), into $OUT (default <this folder>/../mlt-build/cache-held-item/). Nothing is deployed.
 #   MLT_SRC   an MLT checkout this script may reset (required: never the shared engine-patches/mlt-build/mlt while
 #             another build uses it)
 #   VARIANT   both (default), chain-ref (T312's patch alone: the engine T314 ships) or stock (no patch)
@@ -17,7 +17,8 @@ out="${OUT:-$here/../mlt-build/cache-held-item}/$variant"
 git -C "$mlt" -c advice.detachedHead=false checkout -q -f --detach 63218a28d21f1e64b5b9e6671b4ff9146023282c
 patches=()
 case "$variant" in
-  both) patches=("$here/../mlt-chain-normalizer-ref/mlt-chain-normalizer-ref.patch" "$here/mlt-cache-held-item.patch") ;;
+  both) patches=("$here/../mlt-chain-normalizer-ref/mlt-chain-normalizer-ref.patch" "$here/mlt-cache-held-item.patch"
+        "$here/../mlt-cache-item-close/mlt-cache-item-close.patch") ;;
   chain-ref) patches=("$here/../mlt-chain-normalizer-ref/mlt-chain-normalizer-ref.patch") ;;
   stock) ;;
   *) echo "VARIANT is both, chain-ref or stock" >&2; exit 2 ;;

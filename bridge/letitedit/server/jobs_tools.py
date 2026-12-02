@@ -18,8 +18,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import letitedit.core.jobs as J  # noqa: E402
 import letitedit.core.render_lock as render_lock  # noqa: E402
+from letitedit.core import host  # noqa: E402
 
-MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models')))
+MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
 NO_WINDOW = 0x08000000
 
 SHORT_STATUS = ('What the PC is doing for letitedit: background jobs (running, queued, recent), export jobs, the PC '
@@ -49,7 +50,8 @@ def _gpu():
     return out or [{'error': (r.stderr or 'no GPU reported').strip()[:200]}]
 
 
-def _disk(drive='C:\\'):
+def _disk(drive=None):
+    drive = drive or ('C:\\' if host.WINDOWS else _SAI_ROOT)     # off Windows: the disk the install is on
     try:
         u = shutil.disk_usage(drive)
         return {'drive': drive, 'free_gb': round(u.free / 1024 ** 3, 1), 'total_gb': round(u.total / 1024 ** 3, 1)}
@@ -59,7 +61,7 @@ def _disk(drive='C:\\'):
 
 def _work_files():
     import letitedit.core.cache_budget as cache_budget
-    return cache_budget.last_trim(os.environ.get('LETITEDIT_CACHE', _SAI_ROOT + '\\cache'))
+    return cache_budget.last_trim(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 
 
 def _size(path):
@@ -98,18 +100,17 @@ def models(root=None):
 
 def _gpu_lock():
     """Whether the model GPU lock (model_tools._gpu_turn) is held by any process right now."""
-    p = Path(os.environ.get('LETITEDIT_GPU_LOCK', (_SAI_ROOT + '\\cache\\models\\gpu.lock')))
+    p = Path(os.environ.get('LETITEDIT_GPU_LOCK', os.path.join(_SAI_ROOT, 'cache', 'models', 'gpu.lock')))
     if not p.exists():
         return {'path': str(p), 'held': False}
     try:
-        import msvcrt
         fd = os.open(str(p), os.O_RDWR)
-    except (ImportError, OSError):
+    except OSError:
         return {'path': str(p), 'held': None}
     try:
         try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            host.lock_byte(fd)
+            host.unlock_byte(fd)
             return {'path': str(p), 'held': False}
         except OSError:
             return {'path': str(p), 'held': True}
@@ -120,7 +121,7 @@ def _gpu_lock():
 def _gpu_sharing(fresh_s=30.0):
     """Which processes hold models on the GPU and which wait for GPU memory (model_tools' gpu.has.<pid> and
     gpu.want.<pid> files beside the GPU lock; stale ones and those of processes no longer running left out)."""
-    d = Path(os.environ.get('LETITEDIT_GPU_LOCK', (_SAI_ROOT + '\\cache\\models\\gpu.lock'))).parent
+    d = Path(os.environ.get('LETITEDIT_GPU_LOCK', os.path.join(_SAI_ROOT, 'cache', 'models', 'gpu.lock'))).parent
     out = {'holding': [], 'asking': []}
     try:
         names = sorted(os.listdir(d))

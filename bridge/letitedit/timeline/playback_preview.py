@@ -29,6 +29,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401,E402  (no console windows)
 import letitedit.core.render_lock as render_lock  # noqa: E402
+from letitedit.core import host  # noqa: E402
 
 GIB = 1024 ** 3
 CACHE_LIMIT = 4 * GIB
@@ -98,7 +100,7 @@ def command_lines(stream, poll_s=0.05):
 
 def default_cache():
     from letitedit.footage.playback_copies import local_path
-    base = os.environ.get('LOCALAPPDATA')
+    base = os.environ.get('LOCALAPPDATA') if host.WINDOWS else host.local_data()
     if not base:
         raise ValueError('LOCALAPPDATA is required for the playback preview cache')
     return local_path(Path(base) / 'letitedit' / 'playback-previews')
@@ -388,9 +390,16 @@ YIELD_HOLD_S = 10.0
 
 
 def suspend(process, on):
-    """Pause (on) or resume an encode in place; True when done. Windows only (elsewhere it keeps running)."""
+    """Pause (on) or resume an encode in place; True when done. Windows suspends the process; elsewhere SIGSTOP and
+    SIGCONT."""
     if os.name != 'nt':
-        return False
+        if process.poll() is not None:
+            return False
+        try:
+            process.send_signal(signal.SIGSTOP if on else signal.SIGCONT)
+            return True
+        except (AttributeError, OSError, ValueError):
+            return False
     import ctypes
     try:
         call = ctypes.windll.ntdll.NtSuspendProcess if on else ctypes.windll.ntdll.NtResumeProcess
@@ -539,9 +548,9 @@ class Worker:
     def __init__(self, cache, app, owner_pid=None, out=None, chunks_dir=None):
         self.cache = cache
         self.app = Path(app)
-        self.melt = self.app / 'melt.exe'
-        self.ffmpeg = self.app / 'ffmpeg.exe'
-        self.ffprobe = self.app / 'ffprobe.exe'
+        self.melt = host.app_program('melt', self.app)
+        self.ffmpeg = host.app_program('ffmpeg', self.app)
+        self.ffprobe = host.app_program('ffprobe', self.app)
         self.owner_pid = owner_pid
         self.out = out or sys.stdout
         self.chunks_dir = chunks_dir

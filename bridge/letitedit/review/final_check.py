@@ -168,9 +168,11 @@ def _motion(frames):
 
 def identity(video):
     import hashlib
+    from letitedit.review import review_order
     video = Path(video)
     return {'file': str(video), 'bytes': video.stat().st_size, 'modified': time.ctime(video.stat().st_mtime),
-            'sha1_first_mb': hashlib.sha1(video.read_bytes()[:1 << 20]).hexdigest()}
+            'sha1_first_mb': hashlib.sha1(video.read_bytes()[:1 << 20]).hexdigest(),
+            'sha256': review_order.export_hash(video)}
 
 
 def run(final, preview, project=None, out=None, target_peak=-1.0):
@@ -183,6 +185,7 @@ def run(final, preview, project=None, out=None, target_peak=-1.0):
     for path in (final, preview):
         if not path.is_file():
             raise FileNotFoundError(f'No video at {path}')
+    final_identity = identity(final)
     reviewed = preview.parent / f'{preview.stem} review'
     if not (reviewed / 'review_bundle.json').is_file():
         raise FileNotFoundError(f'{preview.name} has no review: letitedit_review_bundle on the preview first '
@@ -219,11 +222,9 @@ def run(final, preview, project=None, out=None, target_peak=-1.0):
                    'picture in step, the same picture (compared small); full-size frames in final-frames.jpg'}]
     result['verdict'] = review_bundle.verdict(findings, result['coverage'])
     result['reviewed_preview'] = result.get('video')
-    result['video'] = identity(final)
+    result['video'] = final_identity
     result['size'] = f"{info['width']}x{info['height']}"
     result['final_check'] = check
     result['files'] = {**(result.get('files') or {}), 'final_frames': frames, 'final_check': str(out / 'final-check.json')}
-    (out / 'review_bundle.json').write_text(json.dumps(result, indent=1, default=str), encoding='utf-8')
-    (out / 'review.md').write_text(review_bundle.markdown(result), encoding='utf-8')
-    result['report'] = str(out / 'review.md')
+    review_bundle.write_report(result, out)
     return result

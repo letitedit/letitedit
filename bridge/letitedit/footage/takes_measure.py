@@ -18,6 +18,7 @@ from letitedit.footage.takes_words import (  # noqa: E402
 from letitedit.footage.takes_sources import (  # noqa: E402
     _tok_text
 )
+from letitedit.core import host  # noqa: E402
 
 
 # ------------------------------------------------------------------ measurements
@@ -35,7 +36,7 @@ def _sound_format(path):
     if path not in _CHANNELS:
         ch, sr = 0, 0
         try:
-            r = subprocess.run([str(APP / 'ffprobe.exe'), '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+            r = subprocess.run([str(host.app_program('ffprobe', APP)), '-v', 'error', '-select_streams', 'a:0', '-show_entries',
                                 'stream=channels,sample_rate', '-of', 'json', str(path)], capture_output=True,
                                text=True, creationflags=NO_WINDOW, timeout=60)
             s = (json.loads(r.stdout or '{}').get('streams') or [{}])[0]

@@ -52,11 +52,12 @@ from pathlib import Path
 import numpy as np
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _ROOT = os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)
 CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_ROOT, 'cache')))
 AUDIO_CACHE = CACHE / 'timing-audio'
 APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_ROOT, 'app')))
-FFMPEG, FFPROBE, MELT = APP / 'ffmpeg.exe', APP / 'ffprobe.exe', APP / 'melt.exe'
+FFMPEG, FFPROBE, MELT = host.app_program('ffmpeg', APP), host.app_program('ffprobe', APP), host.app_program('melt', APP)
 THRESHOLDS = _paths.BRIDGE / 'timing_thresholds.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -320,7 +321,7 @@ def _font(size, bold=False):
     from PIL import ImageFont
     for name in (('arialbd.ttf', 'segoeuib.ttf') if bold else ('arial.ttf', 'segoeui.ttf')):
         try:
-            return ImageFont.truetype(os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', name), size)
+            return ImageFont.truetype(str(host.system_font(name)), size)
         except OSError:
             continue
     return ImageFont.load_default()

@@ -52,7 +52,8 @@ rhythm, contour, groove, form); changing the key fixes nothing. [ANI]
   chords and arp `accomp`, lead `melody`, counter `color`, bass `bass`, drum lanes `drum`). `levels` and `gainDb` are dB offsets
   from the slot's calibrated level, so leave them out until `stems` says otherwise.
 - **Written drums:** a groove can be notation per lane (`kick`, `snare`, `ghost`, `hat`, `perc`; write the pitch as `C4`) instead of a
-  family.
+  family. Each lane is a list of one-bar strings, played in turn and cycled over the section's bars:
+  `{"kick": ["C4:1 C4:1 C4:1 C4:1"], "snare": ["r:1 C4:1 r:1 C4:1"]}`. A plain string is read letter by letter and fails.
 
 ## The order of work
 

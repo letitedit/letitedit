@@ -17,7 +17,7 @@ import os
 import time
 from pathlib import Path
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 NOTES = CACHE / 'notes'
 _KEYS = {}
 

@@ -526,6 +526,15 @@ int main(int argc, char **argv)
     // style or a transcript come through as written.
     ::qputenv("PYTHONUTF8", "1");
     ::qputenv("PYTHONIOENCODING", "utf-8");
+#ifndef Q_OS_WIN
+    // letitedit: the per-user folders the code names after Windows' LOCALAPPDATA (chat history and work, playback
+    // copies, progress, the connector AIs) go under the XDG data folder on Linux, the tool server's own default
+    // (bridge/letitedit/core/host.local_data); every program this window starts inherits it.
+    if (qEnvironmentVariableIsEmpty("LOCALAPPDATA")) {
+        const QString data = qEnvironmentVariable("XDG_DATA_HOME");
+        ::qputenv("LOCALAPPDATA", (data.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : data).toUtf8());
+    }
+#endif
     for (int i = 1; i + 1 < argc; i++) {
         if (!::qstrcmp("--QT_SCALE_FACTOR", argv[i])
             || !::qstrcmp("--QT_SCREEN_SCALE_FACTORS", argv[i])) {

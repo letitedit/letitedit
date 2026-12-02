@@ -49,6 +49,7 @@ import time
 from pathlib import Path
 
 from letitedit.timeline import project_journal
+from letitedit.core import host  # noqa: E402
 
 BOUNDARIES = ('finish',)   # a fresh conversation after these (for the review rounds), when the conversation is big
 NEXT = {'story': 'rough', 'rough': 'fine', 'fine': 'finish', 'finish': 'review'}
@@ -140,9 +141,10 @@ $out -join "`n"'''
 
 def _parent_sessions():
     """Claude Code session ids named on the command lines of this process's parents (the AI program that started
-    this tool server was given --session-id or --resume), nearest first. Windows only; [] elsewhere or on failure."""
+    this tool server was given --session-id or --resume), nearest first. [] on failure."""
     if os.name != 'nt':
-        return []
+        text = '\n'.join(' '.join(host.command_line(pid)) for pid in host.parent_pids(os.getpid())[:6])
+        return re.findall(r'--(?:session-id|resume)[ =]"?(' + UUID + ')', text)
     try:
         text = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
                                _PARENTS.format(pid=os.getpid())], capture_output=True, text=True, timeout=20,

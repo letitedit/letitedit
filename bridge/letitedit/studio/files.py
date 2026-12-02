@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 LOCK_NAME = '.studio.lock'
 FAKE_MARK = '.studio-fake'          # in a job folder the reference fake made: the real Studio never takes it
@@ -258,6 +259,8 @@ def _pid_alive(pid):
         ok = k.GetExitCodeProcess(h, ctypes.byref(code))
         k.CloseHandle(h)
         return not ok or code.value == 259             # STILL_ACTIVE (unreadable: running)
+    if host.exited(pid):
+        return False
     try:
         os.kill(int(pid), 0)
         return True

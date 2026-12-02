@@ -21,6 +21,7 @@
 #include "letitedit/airoot.h"
 #include "letitedit/letitedit.h"
 #include "mainwindow.h"
+#include "util.h"
 
 #include <QAction>
 #include <QButtonGroup>
@@ -33,7 +34,6 @@
 #include <QTimer>
 #include <QMenu>
 #include <QMenuBar>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -349,6 +349,10 @@ QString claudeExe()
     candidates << qEnvironmentVariable("USERPROFILE", QDir::homePath()) + QStringLiteral("/.local/bin/claude.exe") // the native installer
                << qEnvironmentVariable("APPDATA")
                       + QStringLiteral("/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"); // npm
+#ifndef Q_OS_WIN
+    candidates << QDir::homePath() + QStringLiteral("/.local/bin/claude")         // the native installer
+               << QDir::homePath() + QStringLiteral("/.claude/local/claude");      // a local npm install
+#endif
     const QString onPath = QStandardPaths::findExecutable(QStringLiteral("claude"));
     if (onPath.endsWith(QLatin1String(".cmd"), Qt::CaseInsensitive)) // an npm shim: the program it starts
         candidates << QFileInfo(onPath).dir().filePath(
@@ -751,7 +755,7 @@ void ConnectWindow::buildLines()
     getClaude = new QPushButton(QObject::tr("Get Claude Code"));
     getClaude->setObjectName(QStringLiteral("connectGetClaude"));
     QObject::connect(getClaude, &QPushButton::clicked, &dialog, []() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://docs.claude.com/en/docs/claude-code/setup")));
+        Util::openUrl(QUrl(QStringLiteral("https://docs.claude.com/en/docs/claude-code/setup")));
     });
     getCodex = new QPushButton(QObject::tr("Get Codex"));
     getCodex->setObjectName(QStringLiteral("connectGetCodex"));
@@ -761,7 +765,7 @@ void ConnectWindow::buildLines()
     addAnother->setFlat(true);
     addAnother->setCursor(Qt::PointingHandCursor);
     QObject::connect(getCodex, &QPushButton::clicked, &dialog, []() {
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://developers.openai.com/codex/cli")));
+        Util::openUrl(QUrl(QStringLiteral("https://developers.openai.com/codex/cli")));
     });
     addOwn = new QPushButton(QObject::tr("Set Up"));
     addOwn->setObjectName(QStringLiteral("connectSetUp"));

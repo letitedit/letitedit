@@ -370,8 +370,13 @@ def about_text(job, srcs, notes=None):
     if srcs['ranges']:
         parts = '; '.join(f'{Path(p).name} {a:g}-{b:g} s' if a is not None and b is not None else Path(p).name
                           for p, a, b, _ in srcs['ranges'])
-        out.append(('Use only these parts of the footage: ' if srcs['strict'] else 'Start from these parts of the '
-                    'footage: ') + parts + '.')
+        out.append(('Use source footage only from these files and ranges: ' if srcs['strict'] else
+                    'Start from these parts of the footage: ') + parts + '.')
+        if srcs['strict']:
+            out.append('This selection limits which recorded source footage you cut; it does not prohibit drawn or '
+                       'made illustration, including graphics, code scenes or pictures of named objects. '
+                       'Illustration must not be presented as recorded evidence of the events. '
+                       'The person\'s explicit restrictions on sources, illustration and privacy still apply.')
     if srcs.get('hint'):
         out.append(f"What to look for in the footage: {srcs['hint']}.")
     if srcs.get('avoid'):
@@ -838,6 +843,7 @@ def prepare(ctx, job_dir, job, attempt, check=lambda: None):
         return None
     run['backend'] = BACKEND_WINDOW
     _save_run(ctx, run)
+    window_unfenced(job_dir, job)
     start_new_video(ctx, job, job_dir, run, check)
     return None
 
@@ -855,6 +861,15 @@ def prepare_project(job_dir):
 # ------------------------------------------------------------------ the session runner (T331 P9; on by default)
 
 BACKEND_RUNNER, BACKEND_WINDOW = 'runner', 'window'
+# T426: the unattended file fence (app/stage_files.py) covers the on-disk runner. In the hidden window the editor's
+# chat panel starts the AI and answers its permission requests itself, so its own file tools are not confined there.
+WINDOW_UNFENCED = ("New video runs in a hidden letitedit window. There, the AI's own file tools are not limited to this "
+                   "job's files: only the on-disk runner has that limit. letitedit's own tools work as always.")
+
+
+def window_unfenced(job_dir, job):
+    """Say plainly, in the job's events, that this job's AI runs without the unattended file fence."""
+    state.event(job_dir, job, 'progress', stage='prepare', message=WINDOW_UNFENCED)
 
 
 def _job_window(job, job_dir):
@@ -916,7 +931,21 @@ def runner_request(job, run, project):
 # chat settings (the job's `ai` applied: the critic and every other tool that reads the chat's choice read them, never
 # the person's panel.json), its progress and learning folders, Look sharing off, and its lane in the PC lock's line.
 RUNNER_WINDOW_ENV = ('LETITEDIT_CHAT_SETTINGS', 'LETITEDIT_PROGRESS_DIR', 'LETITEDIT_LEARN_JOBS',
-                     'LETITEDIT_SHARE_URL', 'LETITEDIT_SHARING_DIR', 'LETITEDIT_LOCK_PRIORITY')
+                     'LETITEDIT_SHARE_URL', 'LETITEDIT_SHARING_DIR', 'LETITEDIT_LOCK_PRIORITY',
+                     'LETITEDIT_STUDIO_LEGACY_CRITIC')
+
+
+FINAL_CHANGES = ('tier', 'rules', 'platforms', 'deliver', 'notes_for_final')
+
+
+def effective_inputs(job, run):
+    """The inputs an edit runs with: a final from a preview keeps the preview's (Look, sources, idea, theme, brand
+    kit, music, references) and changes only FINAL_CHANGES (CONTRACT.md, "The two tiers"); others are their own."""
+    inputs = job.get('inputs') or {}
+    if not job.get('from_job'):
+        return inputs
+    earlier = (run.get('earlier_job') or {}).get('inputs') or {}
+    return {**earlier, **{k: v for k, v in inputs.items() if k in FINAL_CHANGES}}
 
 
 def _runner_for(ctx, job, job_dir, run, check):
@@ -931,11 +960,28 @@ def _runner_for(ctx, job, job_dir, run, check):
     env = {k: window_env[k] for k in RUNNER_WINDOW_ENV if window_env.get(k)}
     env.update({'LETITEDIT_PROJECTS_FOLDER': str(Path(job_dir) / 'work'), 'LETITEDIT_INSTANCE': w.instance,
                 'LETITEDIT_JOBS': window.tool_jobs_root()})
+    sources = run.get('sources') or {}
+    selected = _all_media(sources) if sources.get('mode') == 'find_in' else sources.get('files', [])
+    inputs = effective_inputs(job, run)
+    pieces = (inputs.get('sources') or {}).get('pieces') or []
+    kit = inputs.get('brand_kit') or {}
+    music = inputs.get('music') or {}
+    given = [*selected, *(p.get('path') for p in pieces), *(inputs.get('references') or []),
+             *(kit.get(k) for k in ('intro', 'end_card', 'logo'))]
+    if music.get('mode') == 'file':
+        given.append(music.get('file'))
+    from letitedit.app import letitedit_instances
+    from letitedit.studio import first_cut
+    with letitedit_instances.scope(w.instance):
+        given.extend(first_cut.selected_look_files(run.get('look_id') or inputs.get('look_id')))
+        from letitedit.looks import look_check
+        given.extend(look_check.theme_files(inputs.get('theme_id')))
     return session_runner.Runner(
         project, request, engine=settings.get('engine') or 'claude', settings=settings, work_dir=w.work_dir,
         stop_after=PREVIEW_STOP if tier_of(job) == 'preview' else None,
         start_phase='fine_finish' if job.get('from_job') else None, check=check,
-        note=lambda text: state.event(job_dir, job, 'progress', message=text), env=env)
+        note=lambda text: state.event(job_dir, job, 'progress', message=text), env=env,
+        source_files=list(dict.fromkeys(p for p in given if p)))
 
 
 def runner_prepare(ctx, job, job_dir, run, check):
@@ -954,6 +1000,8 @@ def runner_prepare(ctx, job, job_dir, run, check):
             runner_request(job, run, project)
         _runner_for(ctx, job, job_dir, run, check).preflight()
     except (nvr.RequestError, session_runner.RunnerError) as e:
+        if isinstance(e, session_runner.RunnerError) and e.code == 'antigravity_setup':
+            raise state.StudioError('ai_unavailable', e.message) from e
         state.event(job_dir, job, 'progress', stage='prepare',
                     message=f'New video runs in its window: {getattr(e, "message", None) or e}')
         return False
@@ -1189,12 +1237,21 @@ def caption_chunks(words, max_words=6, max_s=2.6):
 
 # ------------------------------------------------------------------ a final from a preview
 
-def _rewrite(folder, old, new):
-    """Every text file of a copied project names the new folder where it named the old one (both slash forms, and as
-    XML writes them)."""
+def _relocated(text, old, new):
+    """Only the copied project's folder substitution, including XML and JSON escaping."""
     pairs = []
     for o, n in ((str(old), str(new)), (str(old).replace('\\', '/'), str(new).replace('\\', '/'))):
         pairs += [(o, n), (o.replace('&', '&amp;'), n.replace('&', '&amp;'))]
+    for o, n in pairs:
+        text = text.replace(o, n)
+        if '\\' in o:
+            text = text.replace(o.replace('\\', '\\\\'), n.replace('\\', '\\\\'))
+    return text
+
+
+def _rewrite(folder, old, new):
+    """Every text file of a copied project names the new folder where it named the old one (both slash forms, and as
+    XML writes them)."""
     for p in Path(folder).rglob('*'):
         if not p.is_file() or p.suffix.lower() not in ('.mlt', '.json', '.jsonl', '.md', '.txt', '.yaml', '.srt',
                                                         '.bak') or p.stat().st_size > 50_000_000:
@@ -1203,13 +1260,77 @@ def _rewrite(folder, old, new):
             text = p.read_text(encoding='utf-8')
         except (OSError, UnicodeDecodeError):
             continue
-        changed = text
-        for o, n in pairs:
-            changed = changed.replace(o, n)
-            if '\\' in o:
-                changed = changed.replace(o.replace('\\', '\\\\'), n.replace('\\', '\\\\'))
+        changed = _relocated(text, old, new)
         if changed != text:
             p.write_text(changed, encoding='utf-8', newline='')
+
+
+def _carry_handoffs(old):
+    """Snapshot digest-intact pairs only; completeness belongs to the runner when it needs a hand-off."""
+    carried = []
+    for path in sorted(Path(old).rglob('substep-handoff-*.json')):
+        if path.parent.suffix != '.letitedit':
+            continue
+        try:
+            record = path.read_text(encoding='utf-8-sig')
+            data = json.loads(record)
+            text = path.with_suffix('.md').read_text(encoding='utf-8')
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or hashlib.sha256(text.encode('utf-8')).hexdigest() != data.get('md_sha256'):
+            continue
+        carried.append((path.relative_to(old), record, text))
+    return carried
+
+
+def _relocate_handoffs(old, new, carried):
+    """Best-effort refresh of intact pairs changed only by the permitted folder substitution."""
+    digests = {}
+    for relative, source_record, source_md in carried:
+        path = Path(new) / relative
+        try:
+            record_text = path.read_text(encoding='utf-8-sig')
+            text = path.with_suffix('.md').read_text(encoding='utf-8')
+        except (OSError, ValueError):
+            continue
+        if record_text != _relocated(source_record, old, new) or text != _relocated(source_md, old, new):
+            continue
+        record = json.loads(record_text)
+        previous = record['md_sha256']
+        digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
+        if digest != previous:
+            record['md_sha256'] = digest
+            try:
+                files.write_json(path, record)
+            except OSError:
+                continue
+        digests[os.path.normcase(os.path.abspath(path))] = (previous, digest)
+
+    def refresh(value):
+        if isinstance(value, dict):
+            path = value.get('json')
+            pair = digests.get(os.path.normcase(os.path.abspath(path))) if isinstance(path, str) else None
+            if pair and value.get('sha256') == pair[0]:
+                value['sha256'] = pair[1]
+            for child in value.values():
+                refresh(child)
+        elif isinstance(value, list):
+            for child in value:
+                refresh(child)
+
+    for path in Path(new).rglob('session-runner.json'):
+        try:
+            runner = files.read_json(path)
+        except OSError:
+            continue
+        if isinstance(runner, dict):
+            before = json.dumps(runner)
+            refresh(runner)
+            if json.dumps(runner) != before:
+                try:
+                    files.write_json(path, runner)
+                except OSError:
+                    continue
 
 
 def _earlier(job, home):
@@ -1234,6 +1355,7 @@ def prepare_from(ctx, job_dir, job, attempt, check=lambda: None):
                                 stage='prepare')
     old = project.parent
     new = Path(job_dir) / 'work' / old.name
+    handoffs = _carry_handoffs(old)
     if new.exists():
         shutil.rmtree(new)
     new.parent.mkdir(parents=True, exist_ok=True)
@@ -1252,6 +1374,7 @@ def prepare_from(ctx, job_dir, job, attempt, check=lambda: None):
                 or os.path.normcase(os.path.abspath(os.path.join(d, n))) in recorded}
     shutil.copytree(old, new, ignore=leave_out)
     _rewrite(new, old, new)
+    _relocate_handoffs(old, new, handoffs)
     earlier_job = files.read_json(before_dir / 'job.json') or {}
     kept = files.read_json((new / project.name).with_suffix('.letitedit') / SOURCES_FILE)
     run = {'tier': 'final', 'from': str(before_dir), 'folder': str(new), 'project': str(new / project.name),
@@ -1261,6 +1384,7 @@ def prepare_from(ctx, job_dir, job, attempt, check=lambda: None):
         return None
     run['backend'] = BACKEND_WINDOW
     _save_run(ctx, run)
+    window_unfenced(job_dir, job)
     continue_final(ctx, job, job_dir, run, check)
     return None
 
@@ -1836,6 +1960,55 @@ def _scene_assets(project, it, span):
     return out
 
 
+# Only fields used for drawn words, never arbitrary recipe strings (paths, fonts, colours, asset ids, code).
+# Built-ins need their own lists: e.g. callout.label is a panel colour, not its words.
+GRAPHIC_TEXT_FIELDS = {
+    'title_card': ('title', 'subtitle'), 'lower_third': ('title', 'subtitle'),
+    'chapter_card': ('number', 'title', 'kicker'), 'end_card': ('title', 'subtitle'),
+    'callout': ('text',), 'badge': ('text',), 'text_pop': ('text',), 'popup': ('text',),
+    'big_number': ('label',), 'list_card': ('title',), 'progress_bar': (), 'asset_sticker': (),
+}
+CUSTOM_TEXT_FIELDS = ('text', 'title', 'subtitle', 'name', 'role', 'label', 'line', 'caption', 'number', 'heading')
+
+
+def _graphic_words(graphic):
+    """(field, words) from stored text params; no code execution or scan of other string values."""
+    params = graphic.get('params') if isinstance(graphic.get('params'), dict) else {}
+    template = graphic.get('template')
+    if template == 'popup' and (params.get('image') or params.get('emoji')):
+        return                              # popup draws one of image, emoji, text, in that order
+    fields = GRAPHIC_TEXT_FIELDS.get(template, CUSTOM_TEXT_FIELDS)
+    for key in fields:
+        value = params.get(key)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            yield key, str(value)
+    # Custom graphics can draw word lists; list_card rows draw only text, never their mark or colour.
+    list_key = 'items' if template == 'list_card' else 'words' if template not in GRAPHIC_TEXT_FIELDS else None
+    rows = params.get(list_key) if list_key else None
+    if isinstance(rows, list):
+        for index, row in enumerate(rows):
+            value = row.get('text') if isinstance(row, dict) else row[0] if isinstance(row, (list, tuple)) and row else row
+            if isinstance(value, str):
+                yield f'{list_key}.{index}', value
+
+
+def _graphic_text_items(graphic, identity, at, end):
+    for field, words in _graphic_words(graphic):
+        words = ' '.join(words.split())
+        # Retain all the words for Channel's privacy checks, including those beyond its 500-character item cap.
+        chunks = []
+        while words:
+            cut = len(words) if len(words) <= 500 else words.rfind(' ', 0, 501)
+            if cut <= 0:
+                cut = 500
+            chunks.append(words[:cut])
+            words = words[cut:].lstrip()
+        stable = hashlib.sha256(json.dumps([identity, field], ensure_ascii=True).encode()).hexdigest()[:24]
+        for index, text in enumerate(chunks):
+            yield {'id': f'gtext-{stable}-{index + 1}', 'kind': 'on_screen', 'start': at, 'end': end,
+                   'text': text, 'editable': 'baked'}
+
+
 def read_project(job, job_dir, project, master, srcs=None):
     """What the result says about the video, read from its timeline (letitedit's edit script) and the exported file.
     srcs: the footage New video was given (the run's); a clip from an SDR working copy is named by its original."""
@@ -1943,8 +2116,10 @@ def read_project(job, job_dir, project, master, srcs=None):
                    'editable': 'live'} for n, (a, b, t) in enumerate(captions)]
     n = 0
     word_caps = []
-    for t in script.get('tracks') or []:
-        for it in t.get('items') or []:
+    for track_index, t in enumerate(script.get('tracks') or []):
+        if t.get('kind') == 'audio' or t.get('hide') in ('video', 'both'):
+            continue
+        for item_index, it in enumerate(t.get('items') or []):
             g = it.get('graphic') if isinstance(it.get('graphic'), dict) else None
             at, end = round(_secs(it.get('at')), 3), round(_secs(it.get('at')) + _secs(it.get('len')), 3)
             if (g or {}).get('template') == 'word_captions':
@@ -1955,7 +2130,10 @@ def read_project(job, job_dir, project, master, srcs=None):
                 if said:
                     word_caps.append((at, end, ' '.join(said.split())))
                 continue
-            words = (g or {}).get('text') or it.get('text')
+            if g and end > at:
+                identity = it.get('id') or f'track-{track_index}-item-{item_index}'
+                text_items.extend(_graphic_text_items(g, identity, at, end))
+            words = it.get('text') if not g else None
             if isinstance(words, str) and words.strip():
                 n += 1
                 text_items.append({'id': f'txt-{n:03d}', 'kind': 'on_screen', 'start': at, 'end': end,
@@ -2111,6 +2289,9 @@ def review_field(folder, since, preview):
     if bundle is None:
         return {'verdict': 'incomplete', 'plain': 'No review of the final export was found.'}
     data = files.read_json(bundle) or {}
+    if data.get('video', {}).get('sha256') and 'coverage' in data and 'files' in data:
+        from letitedit.review import review_bundle
+        review_bundle.refresh_report(data, bundle.parent)
     rv = files.read_json(bundle.parent / 'review.json') or {}
     verdict = str(data.get('verdict') or rv.get('verdict') or (data.get('gate') or {}).get('verdict') or 'incomplete')
     plain = ''
@@ -2132,6 +2313,8 @@ def review_field(folder, since, preview):
                 counts[sev] += 1
     out = {'verdict': verdict if verdict in ('ready', 'revise', 'incomplete', 'blocked') else 'incomplete',
            'plain': plain[:2000], 'path': None, **counts}
+    if (data.get('export_identity') or {}).get('matches') is False:
+        out['verdict'] = 'incomplete'
     not_checked = [{'check': str(n['check']), 'why': str(n.get('why') or '')[:500]}
                    for n in data.get('not_checked') or [] if isinstance(n, dict) and n.get('check')]
     if not_checked:                                    # the checks the review couldn't do (contract 1.3)
@@ -2200,11 +2383,20 @@ def _hooks_h0(folder):
     return {}
 
 
+def _brief_words(value):
+    """The brief's few words as the result's string or null: brief.json is the AI's own file, and it writes some values
+    as a list (`feel: ["calm", "warm"]`)."""
+    if isinstance(value, list):
+        value = ', '.join(x.strip() for x in value if isinstance(x, str) and x.strip())
+    return value if isinstance(value, str) and value else None
+
+
 def choices_field(job, folder, parts, run_look=None):
     import letitedit.studio.capabilities as capabilities
     inp = job.get('inputs') or {}
     brief = _brief(folder)
-    look_id = brief.get('look') or inp.get('look_id') or run_look
+    look = brief.get('look') if isinstance(brief.get('look'), str) else None   # an id; any other shape isn't one
+    look_id = look or inp.get('look_id') or run_look
     names = {lk['id']: lk['name'] for lk in capabilities.looks_list()[0]}
     idea = inp.get('idea') or {}
     h0 = _hooks_h0(folder)
@@ -2222,7 +2414,8 @@ def choices_field(job, folder, parts, run_look=None):
            # a Short with no words on its timeline (a montage, silent hands at work) measures 0, not nothing: required
            'words_per_min': parts['words_per_min'] if parts['words_per_min'] is not None else 0.0,
            'caption_style': inp.get('captions') or 'look',
-           'music_kind': MUSIC_KINDS.get(tracks[0].get('source'), 'unknown') if tracks else 'none', 'music_mood': brief.get('feel') or None,
+           'music_kind': MUSIC_KINDS.get(tracks[0].get('source'), 'unknown') if tracks else 'none',
+           'music_mood': _brief_words(brief.get('feel')),
            'broll_share': parts['broll_share'],
            'moments': [{'moment_id': m, 'file_id': s['file_id'], 'in': s['in'], 'out': s['out']}
                        for s in parts['sources'] for m in (s.get('moment_ids') or [])[:1]],
@@ -2331,8 +2524,8 @@ def _result(ctx, job, job_dir, output, shared, outs, project):
     s = w.settings()
     engine = s.get('engine') or 'claude'
     ai = {'engine': engine, 'model': (cost.pop('_models', None) or [None])[0] or
-          (s.get('model') if engine == 'claude' else s.get('codex_model')),
-          'effort': s.get('effort') if engine == 'claude' else s.get('codex_reasoning')}
+          s.get({'claude': 'model', 'codex': 'codex_model', 'antigravity': 'antigravity_model'}.get(engine, 'model')),
+          'effort': s.get({'claude': 'effort', 'codex': 'codex_reasoning', 'antigravity': 'antigravity_thinking'}.get(engine, 'effort'))}
     cost.pop('_models', None)
     cost['ai'] = {k: v for k, v in ai.items() if v}
     extra = {k: v for k, v in shared.items() if k not in ('notes',)}

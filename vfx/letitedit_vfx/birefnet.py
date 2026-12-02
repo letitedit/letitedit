@@ -21,6 +21,16 @@ def _read_exact(stream, size):
     return bytes(data)
 
 
+def _venv_python(env):
+    return env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+
+
+def _site_packages(env):
+    if os.name == 'nt':
+        return env / 'Lib' / 'site-packages'
+    return next(iter(sorted(env.glob('lib/python*/site-packages'))), env / 'lib' / 'site-packages')
+
+
 def _greeting(proc, timeout=120):  # 8 s when warm; over 25 s on a cold first load
     outcome = {}
     def read():
@@ -64,15 +74,15 @@ class MatteWorker:
         # The music CUDA wheel has the required deformable-convolution op on
         # the build PC; fresh installs get it from the corrected models recipe.
         candidates = ([Path(override)] if override else
-                      [music_env / 'Scripts' / 'python.exe', models_env / 'Scripts' / 'python.exe'])
+                      [_venv_python(music_env), _venv_python(models_env)])
         self.proc = None
         error = None
         for python in candidates:
             if not python.is_file():
                 continue
             env = dict(os.environ)
-            if python == music_env / 'Scripts' / 'python.exe':
-                env['LETITEDIT_BIREFNET_PACKAGES'] = str(models_env / 'Lib' / 'site-packages')
+            if python == _venv_python(music_env):
+                env['LETITEDIT_BIREFNET_PACKAGES'] = str(_site_packages(models_env))
             log = root / 'cache' / 'portrait-mattes' / 'worker.log'
             log.parent.mkdir(parents=True, exist_ok=True)
             stderr = open(log, 'ab')

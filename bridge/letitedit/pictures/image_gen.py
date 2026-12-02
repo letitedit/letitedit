@@ -37,6 +37,7 @@ from pathlib import Path
 
 import letitedit.app.ai_clis as ai_clis
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
+from letitedit.core import host  # noqa: E402
 
 SHAPES = {'wide': '16:9', 'tall': '9:16', 'square': '1:1'}
 MAX_REFERENCES = 5      # the image tool's own limit (MAX_EDIT_IMAGES in openai/codex)
@@ -105,11 +106,14 @@ def project_size(project):
 # ---------------------------------------------------------------- the person's own API key
 
 def _keys_file():
-    return Path(os.environ.get('LETITEDIT_IMAGE_KEYS') or Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'letitedit' / 'image-keys.json')
+    return Path(os.environ.get('LETITEDIT_IMAGE_KEYS') or host.local_data() / 'letitedit' / 'image-keys.json')
 
 
 def _dpapi(data, protect):
-    """Windows' own per-user encryption, so the key isn't readable in a copied file."""
+    """Windows' own per-user encryption, so the key isn't readable in a copied file. Off Windows there is no such call:
+    the bytes are kept as they are, in a file only the person can read (set_key)."""
+    if not host.WINDOWS:
+        return data
     import ctypes
     from ctypes import wintypes
 
@@ -141,6 +145,9 @@ def set_key(maker, key):
     keys[maker] = base64.b64encode(_dpapi(key.strip().encode('utf-8'), True)).decode('ascii')
     path = _keys_file()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not host.WINDOWS:
+        path.touch(mode=0o600)
+        path.chmod(0o600)
     path.write_text(json.dumps(keys), encoding='utf-8')
 
 
@@ -464,6 +471,9 @@ def _exec_prompt(words, refs, transparent):
 
 
 def _kill_tree(pid):
+    if not host.WINDOWS:
+        host.kill_tree(pid)
+        return
     subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True)
 
 

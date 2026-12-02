@@ -1,0 +1,246 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/icons/letitedit/letitedit_logo_dark-bg.svg">
+    <img src="src/icons/letitedit/letitedit_logo.svg" alt="letitedit" width="340">
+  </picture>
+</p>
+
+<h3 align="center">Your AI edits. You edit. Same timeline.</h3>
+
+<p align="center">
+  A free, open-source video editor built on Shotcut. Bring your own AI, make a video together,
+  and change any cut, caption or track by hand. Each AI change is one Undo step.
+</p>
+
+<p align="center">
+  <img src=".github/media/badge-licence.svg" alt="licence: GPL-3.0">
+  <img src=".github/media/badge-platform.svg" alt="Windows: beta">
+  <img src=".github/media/badge-price.svg" alt="free: bring your own AI">
+</p>
+
+<p align="center">
+  <a href="https://github.com/{repo}/releases/download/{tag}/{installer}"><b>&#11015;&nbsp; Download for Windows</b></a>
+  &nbsp;&middot;&nbsp; letitedit {version}, {installer_size}
+  &nbsp;&middot;&nbsp; <a href="https://github.com/{repo}/releases/tag/{tag}">release notes and checksums</a>
+  &nbsp;&middot;&nbsp; <a href="https://letitedit.app">letitedit.app</a>
+</p>
+
+{linux_install}<p align="center">
+  <img src=".github/media/finished-short.jpg" alt="Six frames from a Short made in letitedit: word-pop captions, emoji and a drawn explainer scene" width="820">
+  <br><sub>Frames from a Short letitedit made from a folder of phone clips, in the Word-pop Look.</sub>
+</p>
+
+<p align="center">
+  <img src=".github/media/editor-timeline.png" alt="The editor with a finished Short: player, timeline, captions track and the AI panel" width="820">
+</p>
+
+## What you can make
+
+The Windows beta offers **15 approved Looks**, with drawing Themes as a separate choice:
+
+- **Shorts and Reels:** Clean, You + Visuals On Top, Word-pop talking head and Storytime.
+- **DIY and maker tutorials:** Step by step, with the work shown as you explain it.
+- **UGC product ads:** Product ad (UGC).
+- **Music-led edits and lists:** Beat-synced montage and Faceless list.
+- **Long-form explainers and talking heads:** Big Letters Behind You, Scenes Behind You and Big words with mood cutaways.
+- **Videos without filmed clips:** Flat Explainer (`flat-explainer`), Drawn Story (`drawn-story`), Drawn video,
+  and Filmed scrapbook (`filmed-scrapbook`, using your own pictures).
+
+## Three ways to use it
+
+### 1. Edit together in the app
+
+Connect **Claude Code, Codex or Antigravity**, then ask the chat to find a moment, tighten a cut, add captions or
+change the music. The AI works on the same timeline you do. Trim, rearrange and undo by hand whenever you want.
+
+### 2. Start with New video
+
+Choose your clips, pick a Look or let the AI choose, and describe what you want. New video guides the AI through
+logging, planning, cutting, sound, captions and export checks. **Learn** can build a personal Look from reference
+videos. You still get an editable project as well as the export.
+
+<p align="center">
+  <img src=".github/media/pick-a-look.png" alt="New video: pick a Look or let the AI choose" width="820">
+</p>
+
+### 3. Automate it
+
+Call the video tools from an MCP client, Python or another program. These examples use the **installed Windows
+beta**, after setup has finished, in the default install folder. If you chose another folder, use it instead.
+The tools work on project files without opening the editor. For AI-driven Studio edits in the Windows beta, use
+**Claude Code**; Codex editing still uses an editor window, and Antigravity works in the app chat.
+
+**MCP server** — launch this command from a client that speaks MCP over standard input/output:
+
+```powershell
+$install = "$env:LOCALAPPDATA\Programs\letitedit"
+Set-Location $install
+& .\env\Scripts\python.exe .\bridge\letitedit_mcp.py
+```
+
+**Python** — from that install folder, start `env\Scripts\python.exe` and call the same tools:
+
+```python
+import sys; sys.path.insert(0, "bridge")
+import letitedit_ai as video
+print(video.tool("letitedit_guide"))
+```
+
+**Studio CLI** — from that folder, inspect capabilities, then validate and run your prepared JSON job:
+
+```powershell
+& .\env\Scripts\python.exe .\bridge\letitedit_studio.py capabilities
+& .\env\Scripts\python.exe .\bridge\letitedit_studio.py validate .\my-job\job.json
+& .\env\Scripts\python.exe .\bridge\letitedit_studio.py run .\my-job\job.json
+```
+
+Job schemas, examples and result files are documented in the
+[Studio contract](bridge/letitedit/studio/contract/CONTRACT.md). Prepare a valid job first and check its reported
+capabilities.
+
+`letitedit_timeline_read` returns the timeline as a YAML edit script, and `letitedit_timeline_apply` applies changes
+as one undoable step. Bring an existing edit with `letitedit_import`, or write it back out with
+`letitedit_export_edit`: **FFmpeg scripts, CMX3600 EDL, OpenTimelineIO (OTIO), JSON and Python edit lists**.
+Conversion has limits; check the returned notes and the resulting timeline. Arguments and formats:
+[tool guide](GUIDE_V2.md).
+
+## Before you download / What runs where
+
+- **Your AI plan:** bring a signed-in Claude Code, Codex or Antigravity. The AI talks to its provider under your
+  own plan and limits. letitedit adds no AI credits and needs no letitedit account.
+- **Your PC:** speech recognition, media analysis, effects and rendering use local software and free models.
+  Models and their environments download on first use; that can take time and disk space. Speed depends on your
+  hardware and the feature. This is not a promise that every feature works offline.
+- **Learn sharing is on by default.** Saving a learned Look can send its cleaned settings and recipe to letitedit,
+  plus an install identifier and version information. Your footage and reference videos are not sent. Turn it off
+  or remove what you shared in **Settings > Share learned Looks...**.
+- **Optional extras:** motion graphics use your installed Edge or Chrome, with a graphics fallback without either.
+  Blender-based 3D needs a separate Blender installation. Online stock search needs a configured key; the app offers
+  a personal Pixabay key. These extras are not needed for ordinary editing.
+- **Windows warning:** the installer is unsigned. Windows may show "Windows protected your PC". If you choose to
+  proceed, select **More info**, then **Run anyway**.
+
+## Release status
+
+The Windows download is **`{tag}`**. Linux package availability is listed below.
+
+| Capability | Available now | Next release / later work |
+|---|---|---|
+| Windows editor, chat and New video | Available; Claude Code, Codex and Antigravity in the app | Further fixes and improvements |
+| MCP, Python tools and Studio CLI | Available on Windows; windowless AI edit runner uses Claude Code | Windowless Codex editing is being prepared |
+| Antigravity headless editing | Unavailable; in-app chat only | No headless support promised |
+| Linux package (x86-64) | {linux_status} | |
+| macOS package | Unavailable | Planned after Linux |
+
+## What's bundled
+
+letitedit puts together a long stack of open-source software that you would otherwise gather, patch and keep working
+yourself. Everything below ships in the installer or downloads from its maker the first time a feature needs it.
+Every part keeps its own licence; the full list with versions, copyright holders and sources is
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+<details>
+<summary>Engines, models, graphics, audio, fonts and runtimes</summary>
+
+### Editing and rendering engine (in the installer)
+
+| Part | What it does for you | Licence |
+|---|---|---|
+| letitedit editor, based on Shotcut 26.9.27 | The window: player, timeline, panels and the AI chat | GPL-3.0-or-later |
+| MLT 7.41.0, patched by letitedit | Plays and exports edits; patched text modules and framework | LGPL-2.1-or-later, GPL modules |
+| FFmpeg 9.0 | Reads and writes video and audio formats | GPL-3.0 (as built) |
+| x264, x265 | H.264 and HEVC video | GPL-2.0-or-later |
+| libvpx, aom, dav1d, SVT-AV1, Opus, Vorbis | VP9, AV1, Opus and Vorbis | BSD |
+| Qt 6.11 | The interface toolkit | LGPL-3.0 |
+| frei0r, Movit, Rubber Band, vid.stab, SoX, LADSPA SWH, bigsh0t | Video effects, GPU filters, time stretching, stabilising, audio filters, 360° video | GPL-2.0-or-later, LGPL |
+| OpenCV | Picture analysis inside the engine | Apache-2.0 |
+| whisper.cpp 1.8 | Speech to text inside the editor | MIT |
+| Glaxnimate 0.5 | Animated vector titles | GPL-3.0 |
+| Lottie elements, Noto animated emoji | Ready-made animated titles, transitions and emoji | Lottie Simple License; CC BY 4.0 (a video using them owes a credit) |
+| Mesa llvmpipe, Microsoft WebView2 loader | Drawing without a graphics driver; the in-app web panels | MIT; BSD-3-Clause |
+
+The Windows installer bundles about fifty more libraries (ICU, cairo, FreeType, HarfBuzz, SDL2 and others): each program file's origin
+is in [release/source/app-binaries-manifest.tsv](release/source/app-binaries-manifest.tsv).
+
+### Local AI and media models (downloaded on first use)
+
+| Model | What it does for you | Licence |
+|---|---|---|
+| Whisper large-v3-turbo; faster-whisper medium.en and tiny.en; whisper.cpp base.en | Multilingual and English speech to text, with word times | MIT |
+| Qwen3.5-4B (vision) | Looks at your footage to describe and find moments | Apache-2.0 |
+| CLIP ViT-B-32; BAAI bge-small-en-v1.5 | Searching pictures and text by meaning | MIT |
+| CLAP; PANNs Cnn14 | Naming the sounds in a clip | Apache-2.0; CC BY 4.0 |
+| SpeechBrain ECAPA | Telling speakers apart | Apache-2.0 |
+| Demucs htdemucs; DBS-TIGER-DnR | Splitting voice, music and effects | MIT; Apache-2.0 |
+| DeepFilterNet | Cleaning up a noisy voice | MIT or Apache-2.0 |
+| Beat This! (in the installer) | Finding the beat, to cut music on it | MIT |
+| Kokoro-82M; Chatterbox; dots.tts-soar | Voiceovers and dubbing on your PC | Apache-2.0; MIT; Apache-2.0 |
+| ACE-Step 1.5 | Making music for your video | MIT |
+| BiRefNet-lite; MODNet | Cutting a person or object out of the background | MIT; Apache-2.0 |
+| SAM 2 Tiny; OpenCV Zoo YuNet, SFace, VitTrack | Following an object or a face through a shot | Apache-2.0; MIT, Apache-2.0 |
+| LaMa; Depth Anything V2 Small | Removing objects and depth for effects | Apache-2.0 |
+| Real-ESRGAN; SCUNet | Upscaling and denoising | BSD-3-Clause; Apache-2.0 |
+| FFmpeg 8.1 with vid.stab | Stabilising shaky footage | GPL-3.0 |
+| GeoNames; Natural Earth | Place names and maps | CC BY 4.0 (credit needed); public domain |
+
+### Motion, graphics, audio and fonts (in the installer)
+
+| Part | What it does for you | Licence |
+|---|---|---|
+| HyperFrames 0.8 and its 76 npm packages | Motion clips and animated scenes, drawn with your PC's own Edge or Chrome | Apache-2.0; MIT, ISC, BSD (sharp's libvips LGPL-3.0) |
+| anidoodle's music engine and drawing code | Music written as a score for your cut; hand-drawn styles for scenes | Apache-2.0 |
+| 316 font families from Google Fonts, plus other Google Fonts families on demand | Captions and titles | SIL OFL-1.1, Apache-2.0, Ubuntu Font Licence |
+| Microsoft Fluent Emoji; Tabler Icons | Emoji and icons for pop-ups and graphics | MIT |
+| About 800 sound effects and 32 starter songs | Whooshes, hits and music you can use anywhere | CC0 / public domain |
+
+### Runtimes and tooling
+
+| Part | What it does for you | Licence |
+|---|---|---|
+| letitedit's tool server and skills | The tools and editing know-how your AI uses, over the Model Context Protocol | GPL-3.0-or-later |
+| Python 3.14 and uv (set up by the installer) | Runs the tool server in its own copy of Python, apart from yours | PSF-2.0; MIT or Apache-2.0 |
+| MCP Python SDK, NumPy, SciPy, Pillow, ONNX Runtime, CTranslate2, PyAV and about 70 more | The tool server's building blocks | MIT, BSD, Apache-2.0 (PyAV bundles GPL FFmpeg) |
+| espeak-ng with phonemizer; Praat via Parselmouth | Pronunciation for voices; pitch for speech timing | GPL-3.0; GPL-3.0-or-later |
+| PyTorch, Transformers, Diffusers and friends (on first use) | The environments the larger models run in | BSD-3-Clause, Apache-2.0, MIT |
+| Node.js | Runs the motion engine and the music writer | MIT |
+| yt-dlp (on first use) | Fetches a reference video from a link you give | Unlicense |
+| Microsoft Visual C++ Redistributable (only if Windows lacks it) | The C++ runtime some packages need | Microsoft's licence terms |
+
+On a PC with an NVIDIA graphics card, the model environments also bring NVIDIA's CUDA libraries, under NVIDIA's own licence.
+
+</details>
+
+## What's in this repository
+
+Each release is one commit and one tag of its whole source.
+
+| Path | What |
+|---|---|
+| `src/` | The editor: Shotcut 26.9.27 with letitedit's changes (C++ and Qt 6) |
+| `bridge/` | The tool server the AI uses (`letitedit_mcp.py`) and its Python modules |
+| `skills/` | The editing skills the AI reads |
+| `looks/`, `motion/`, `vfx/`, `creator/`, `written-music/` | Looks, motion and effects code, and written music |
+| `fonts/`, `platforms/`, `assets/` | The bundled fonts, platform profiles and the asset index |
+| `codex/`, `chat/` | The Codex plugin and the editor's chat panel |
+| `release/` | The installer's scripts (`release/installer/`) and the source notes (`release/source/`) |
+| `.github/` | How a release is published: a workflow on GitHub's own runners |
+
+[LETITEDIT.md](LETITEDIT.md) explains the installation and source layout; [GUIDE_V2.md](GUIDE_V2.md) is the tool guide. [Build instructions for this tag](release/source/BUILD.txt) describe its binaries. Windows uses `build.ps1` and
+`release/installer/build.ps1`. The Linux build and packaging scripts are in `release/linux/`.
+
+## Community
+
+Questions and things you made: [Discussions](https://github.com/{repo}/discussions). Bugs and Look ideas:
+[Issues](https://github.com/{repo}/issues/new/choose). Small bugfixes are welcome too: [CONTRIBUTING.md](CONTRIBUTING.md).
+For Mac news, join the e-mail list on [letitedit.app](https://letitedit.app/#join).{discord}
+
+## Licence
+
+letitedit is Copyright (C) 2026 {holder}, free software under the GNU GPL version 3 or later ([LICENSE](LICENSE)).
+Every bundled part keeps its own copyright and licence: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and
+[src/COPYING](src/COPYING) for the editor. Source code is available in each tag's archives and the MLT and Shotcut source files attached to each release.
+Windows releases also include MSYS2 sources; the written offer is
+[release/source/WRITTEN-OFFER.txt](release/source/WRITTEN-OFFER.txt).
+
+letitedit is an independent project, not made by or connected to Anthropic, OpenAI, Google or Meltytech. Contact:
+teamletitedit@gmail.com

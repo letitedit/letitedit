@@ -13,14 +13,16 @@ _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITED
 import os
 from pathlib import Path
 
+from letitedit.core import host
+
 ENV = 'LETITEDIT_FONT_DIRS'
-LIBRARY = Path((_SAI_ROOT + '\\fonts\\library'))
-USER_FONTS = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'Windows' / 'Fonts'
+LIBRARY = Path(os.path.join(_SAI_ROOT, 'fonts', 'library'))
+USER_FONTS = host.user_fonts()
 
 
 def default_dirs():
     """The default folders: the font library first, then the per-user Windows font folder (those that exist)."""
-    dirs = [LIBRARY] + ([USER_FONTS] if os.environ.get('LOCALAPPDATA') else [])
+    dirs = [LIBRARY] + ([USER_FONTS] if os.environ.get('LOCALAPPDATA') or not host.WINDOWS else [])
     return [str(p) for p in dirs if p.is_dir()]
 
 

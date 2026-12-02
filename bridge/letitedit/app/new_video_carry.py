@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import letitedit.core.quiet_subprocess as quiet_subprocess
+from letitedit.core import host  # noqa: E402
 
 # A line that starts with "Blocked:", also written in bold or as a list item ("**Blocked:** ...", "- Blocked: ...")
 _STATED = re.compile(r'(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?Blocked(?:\*\*|__)?:(?:\*\*|__)?\s*(.*)$')
@@ -26,22 +27,83 @@ def plain_blocker(answer):
 
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
-def pending_exports(folder):
+_UNSUCCESSFUL = {'failed', 'error', 'cancelled', 'interrupted'}
+_TERMINAL = _UNSUCCESSFUL | {'done'}
+
+
+def _export_records(folder):
+    from letitedit.timeline.render_queue import effective_status
+
     jobs = Path(os.environ.get('LETITEDIT_CACHE', str(_paths.CODE_ROOT / 'cache'))) / 'exports'
-    latest = {}
+    records = []
     for spec_path in jobs.glob('*/spec.json'):
         try:
             spec = json.loads(spec_path.read_text(encoding='utf-8-sig'))
-            output = Path(spec.get('output', '')).resolve()
-            if not output.is_relative_to(folder.resolve()):
+            if not spec.get('output'):
                 continue
-            status = json.loads((spec_path.parent / 'status.json').read_text(encoding='utf-8-sig'))
+            output = Path(spec['output']).resolve()
+            project = spec.get('project')
+            if not output.is_relative_to(folder.resolve()) and not (
+                    project and Path(project).resolve().is_relative_to(folder.resolve())):
+                continue
             created = spec_path.stat().st_mtime_ns
-            if output not in latest or created > latest[output][0]:
-                latest[output] = (created, status.get('state'))
+            status_path = spec_path.parent / 'status.json'
+            try:
+                status = effective_status(json.loads(status_path.read_text(encoding='utf-8-sig')))
+            except (OSError, ValueError):
+                status = {}    # unreadable work is unresolved, never a completed export
+            records.append({'spec': spec, 'created': created,
+                            'output': output, 'state': status.get('state'),
+                            'job_id': spec.get('job_id') or spec_path.parent.name, 'error': status.get('error')})
         except (OSError, ValueError):
             continue
-    return {output for output, (_, state) in latest.items() if state != 'done'}
+    return sorted(records, key=lambda record: (record['created'], record['job_id']))
+
+
+def pending_exports(folder):
+    """Only active/unresolved work; terminal failures have their own handoff gate below."""
+    latest = {record['output']: record for record in _export_records(Path(folder))}
+    return {output for output, record in latest.items() if record['state'] not in _TERMINAL}
+
+
+def _optional_export(record):
+    """Preview specs and the existing watched-rough marker identify non-delivery work."""
+    if record['spec'].get('preview'):
+        return True
+    project = record['spec'].get('project')
+    if project:
+        from letitedit.timeline import project_journal
+        for entry in project_journal.entries(project, None):
+            text = str(entry.get('text') or '')
+            if entry.get('kind') == 'note' and text.startswith('render:') and \
+                    Path(text.split(':', 1)[1].strip()).resolve() == record['output']:
+                return True
+    return False
+
+
+def export_failures(folder):
+    """Required final failures only. Later same-output done jobs reconcile them without new probing.
+    A later same-output active retry defers failure while pending work keeps completion closed.
+    Original attempts remain on disk and in public export status, including optional failures."""
+    records = _export_records(Path(folder))
+    latest = {record['output']: record for record in records}
+    failures = []
+    for record in records:
+        if record['state'] not in _UNSUCCESSFUL or _optional_export(record):
+            continue
+        newer = latest[record['output']]
+        if newer['created'] > record['created'] and (newer['state'] == 'done' or
+                newer['state'] not in _TERMINAL):
+            continue
+        failures.append({'job_id': record['job_id'], 'state': record['state'],
+                         'output': str(record['output']), 'error': record['error'] or record['state']})
+    return failures
+
+
+def export_failure_reason(failures):
+    return 'Export did not complete: ' + '; '.join(
+        f"{record['job_id']} ({record['state']}): {record['output']} - {record['error']}"
+        for record in failures)
 
 
 def final_review(root, since):
@@ -73,6 +135,11 @@ def inspect(folder, since, answer, probe=None, stage_request=None, stage_state=N
     root = Path(folder)
     if not folder or not root.is_dir():
         return {'decision': 'unfinished'}
+    failures = export_failures(root)
+    if failures:
+        return {'decision': 'blocked', 'reason': export_failure_reason(failures), 'exports': failures}
+    if pending_exports(root):
+        return {'decision': 'unfinished', 'reason': 'Collect pending exports before handing over.'}
     final = final_review(root, since)
     if final:
         return final
@@ -98,7 +165,7 @@ def inspect(folder, since, answer, probe=None, stage_request=None, stage_state=N
             new_video_stages.next_session(folder, since, stage_request, live=stage_state)
         if fresh:
             return fresh
-    probe = probe or _paths.CODE_ROOT / 'app/ffprobe.exe'
+    probe = probe or host.app_program('ffprobe', _paths.CODE_ROOT / 'app')
     pending = pending_exports(root)
     candidates = list(root.glob('*'))[:200]
     for directory in list(candidates):

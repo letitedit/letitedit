@@ -27,6 +27,7 @@ an interrupted update continues where it stopped.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import atexit
@@ -50,10 +51,10 @@ HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 ARCHIVE_DIR = Path(os.environ.get('LETITEDIT_ARCHIVE', str(CACHE / 'archive')))
-MODELS_PY = os.environ.get('LETITEDIT_MODELS_PYTHON', (_SAI_ROOT + '\\envs\\models\\Scripts\\python.exe'))
-MODEL_DIR = Path(os.environ.get('LETITEDIT_ARCHIVE_MODEL', (_SAI_ROOT + '\\models\\bge-small-en-v1.5')))
+MODELS_PY = os.environ.get('LETITEDIT_MODELS_PYTHON', str(host.venv_python(os.path.join(_SAI_ROOT, 'envs', 'models'))))
+MODEL_DIR = Path(os.environ.get('LETITEDIT_ARCHIVE_MODEL', os.path.join(_SAI_ROOT, 'models', 'bge-small-en-v1.5')))
 MODEL = 'BAAI/bge-small-en-v1.5'
 QUERY_PREFIX = 'Represent this sentence for searching relevant passages: '
 WORKER = HERE / 'embed_worker.py'

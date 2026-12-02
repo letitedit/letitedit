@@ -147,10 +147,12 @@ default device is a straight cut. Check: every section but the last has a `jump_
 [ITE esNXgCJh-yk 12:36]
 
 ## 5. Requirements and missing footage
-**STORY-15 Place every requirement.** Do: put each `must_keep` and `required_lines` entry, each claim and the
+**STORY-15 Place every requirement.** Do: put each `must_keep`, `required_moments` and `required_lines` entry, each claim and the
 `ending` in a section; keep `protected` ranges whole wherever they are used; plan nothing that needs `must_avoid`
 material; follow `narration` (no voiceover bridge when it is "none"). When: every plan. Not: never leave a
 requirement for a later stage. Check: every requirement in `log.json` has a section, or MISSING with a bridge. [GEN]
+Keep a semantic wish as a typed `required_moments` description, with its logged source evidence and required order
+in the plan. It is judged for meaning in the export; only actual quotations belong in literal `required_lines` or `{"line": "..."}` must-keeps.
 
 **STORY-16 Bridge a missing beat honestly.** Do, in this order: the person's own line that hands off; a short text
 card that says why the next shot matters (letitedit-graphics); a voiceover only when `narration` allows it, with no

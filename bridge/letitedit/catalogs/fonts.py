@@ -11,6 +11,7 @@ installing them for the current Windows user. Windows' own fonts are usable too.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import ctypes
@@ -25,9 +26,9 @@ FONTS = Path(os.environ.get('LETITEDIT_FONTS', (_SAI_ROOT + '/fonts')))
 LIB = FONTS / 'library'
 CATALOG = FONTS / 'catalog.json'
 MANIFEST = FONTS / 'installed.json'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 INDEX = CACHE / 'fonts-index.json'
-USER_FONTS = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'Windows' / 'Fonts'
+USER_FONTS = host.user_fonts()
 # Google Fonts families fetched on demand (google_fonts.py), each in its own folder with its licence (T173)
 ON_DEMAND = Path(os.environ.get('LETITEDIT_FONTS_ON_DEMAND') or (USER_FONTS / 'letitedit-on-demand'))
 REG_KEY = r'Software\Microsoft\Windows NT\CurrentVersion\Fonts'
@@ -90,6 +91,9 @@ def _faces(path):
 
 
 def _system_files():
+    if not host.WINDOWS:
+        return sorted({p for folder in host.font_folders() if folder.is_dir() for p in folder.rglob('*')
+                       if p.suffix.lower() in ('.ttf', '.otf', '.ttc') and p.exists()})
     import winreg
     files = []
     for root, base in ((winreg.HKEY_LOCAL_MACHINE, Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'),
@@ -201,7 +205,7 @@ def search(query=None, category=None, limit=60, offset=0, include_windows=True):
                 break
         else:
             rows.append({'family': row['family'],
-                         'category': c.get('category', 'Windows font' if row['source'] == 'windows' else ''),
+                         'category': c.get('category', ('Windows font' if host.WINDOWS else 'System font') if row['source'] == 'windows' else ''),
                          'tags': list(tags)[:6], 'source': row['source'],
                          'weights': sorted({s['weight'] for s in styles(row['family']) if not s['italic']}),
                          'italic': any(s['italic'] for s in styles(row['family'])),
@@ -327,14 +331,14 @@ def text_weight_problem(props):
     return None
 
 
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 
 
 def engine_honours_weight():
     """True when the installed text engine (MLT qtext) draws `weight` as asked; False for the stock 7.41 build, which
     divides it by ten (see C:\\LetItEdit\\engine-patches\\mlt-qtext-weight). Measured once per engine build."""
-    dll = APP / 'lib' / 'mlt' / 'libmltqt6.dll'
-    melt = APP / 'melt.exe'
+    dll = host.engine_module(APP, 'libmltqt6.dll')
+    melt = host.app_program('melt', APP)
     if not dll.exists() or not melt.exists():
         return False
     key = f'{dll.stat().st_size}-{int(dll.stat().st_mtime)}'
@@ -374,7 +378,10 @@ def pil_font(name, size, weight=400, italic=False):
     """A Pillow ImageFont for drawing; variable fonts are set to the requested weight."""
     from PIL import ImageFont
     path, idx, var = font_file(name, weight, italic)
-    font = ImageFont.truetype(path, int(size), index=idx)
+    # Windows' Pillow lays text out without libraqm; the drawn font index (google_fonts) was made that way, so
+    # elsewhere the same layout is asked for (raqm's kerning moves the letters, and matching a crop then misses)
+    layout = {} if host.WINDOWS else {'layout_engine': ImageFont.Layout.BASIC}
+    font = ImageFont.truetype(path, int(size), index=idx, **layout)
     if var:
         try:
             axes = font.get_variation_axes()
@@ -462,6 +469,8 @@ def install():
     """Install every bundled font for the current Windows user (no admin rights needed), so Shotcut's text, caption
     and title filters and melt exports find them by family name. Fonts already installed are skipped. Programs that
     were already open (an open Shotcut window) see new fonts after they restart."""
+    if not host.WINDOWS:
+        return _install_in_folder()
     import winreg
     manifest = _manifest()
     files = manifest.setdefault('files', {})
@@ -503,8 +512,56 @@ def install():
     return {'installed_now': added, 'installed_total': len(files), 'folder': str(USER_FONTS)}
 
 
+def _font_cache():
+    """Off Windows: have fontconfig read the fonts folder again (programs already open see new fonts after a restart)."""
+    import subprocess
+    tool = shutil.which('fc-cache')
+    if tool:
+        subprocess.run([tool, '-f', str(USER_FONTS)], capture_output=True, timeout=300)
+
+
+def _install_in_folder():
+    """install() off Windows: copies in the person's own fonts folder, which fontconfig reads; the manifest names them."""
+    manifest = _manifest()
+    files = manifest.setdefault('files', {})
+    USER_FONTS.mkdir(parents=True, exist_ok=True)
+    added = 0
+    for src in sorted(LIB.glob('*/*.ttf')):
+        dest = USER_FONTS / src.name
+        if str(dest) in files and dest.exists():
+            continue
+        if not _faces(src):
+            continue
+        if not dest.exists() or dest.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, dest)
+        files[str(dest)] = str(dest)
+        added += 1
+    _save_json(manifest, MANIFEST, indent=1)
+    if added:
+        _font_cache()
+    index(refresh=True)
+    return {'installed_now': added, 'installed_total': len(files), 'folder': str(USER_FONTS)}
+
+
+def _uninstall_from_folder():
+    manifest = _manifest()
+    files = manifest.get('files', {})
+    removed = 0
+    for value, path in list(files.items()):
+        if Path(path).parent == USER_FONTS:
+            Path(path).unlink(missing_ok=True)
+        files.pop(value)
+        removed += 1
+    _save_json(manifest, MANIFEST, indent=1)
+    _font_cache()
+    index(refresh=True)
+    return {'removed': removed}
+
+
 def uninstall():
     """Remove exactly the fonts install() added (registry entries and copies), nothing else."""
+    if not host.WINDOWS:
+        return _uninstall_from_folder()
     import winreg
     manifest = _manifest()
     files = manifest.get('files', {})

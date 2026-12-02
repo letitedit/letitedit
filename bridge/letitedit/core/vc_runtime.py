@@ -103,6 +103,8 @@ def ensure(app_dir, log=None, run=None):
     """Make sure Windows has the runtime, running the installer's copy of Microsoft's redistributable when it
     doesn't. Returns what happened; raises RuntimeError (in plain words) when the runtime still isn't there."""
     say = log or (lambda text: None)
+    if os.name != 'nt':           # Microsoft's runtime is a Windows matter: nothing to check or install elsewhere
+        return {'needed': False, 'have': None}
     if windows_has():
         return {'needed': False, 'have': installed_version()}
     redist = os.path.join(app_dir, *REDIST)

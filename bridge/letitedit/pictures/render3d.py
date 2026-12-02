@@ -36,8 +36,10 @@ from pathlib import Path
 import letitedit.pictures.gen_common as gc
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
-BLENDER = Path(os.environ.get('LETITEDIT_BLENDER', r'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'))
+BLENDER = Path(os.environ.get('LETITEDIT_BLENDER', r'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'
+                              if host.WINDOWS else shutil.which('blender') or '/usr/bin/blender'))
 SCRIPT = HERE / 'render3d_blender.py'
 CACHE = gc.CACHE / 'render3d'
 VERSION = 2
@@ -393,6 +395,11 @@ def _lock(name, est):
     return render_lock.slot(name, caller_pids=render_lock.ancestors())
 
 
+def _stage_outputs(*made):
+    from letitedit.core import paths
+    paths.record_stage_outputs(*made)
+
+
 def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=None, progress=None,
            sheet_count=6, keep_work=False):
     """Render a full clip. Returns {'path', 'cached', 'alpha', 'format', 'frames', 'seconds', 'sheet', 'spec',
@@ -409,6 +416,7 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
     side = Path(str(path) + '.json') if f != 'png' else path / 'generated.json'
     if path.exists() and side.exists() and not out:
         meta = json.loads(side.read_text(encoding='utf-8-sig'))
+        _stage_outputs(path, side, meta.get('sheet'))
         return {'path': str(path), 'cached': True, 'alpha': f != 'mp4', 'format': f, 'sheet': meta.get('sheet'),
                 'spec': s, 'missing': meta.get('missing', []), 'frames': meta.get('frames'),
                 'engine': meta.get('engine'), 'sidecar': str(side), 'seconds': 0}
@@ -445,6 +453,7 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
     side = gc.sidecar(path, meta)
     if not keep_work:
         shutil.rmtree(work, ignore_errors=True)
+    _stage_outputs(path, side, sheet)
     return {'path': str(path), 'cached': False, 'alpha': f != 'mp4', 'format': f, 'frames': total,
             'seconds': round(time.monotonic() - t0, 1), 'sheet': sheet, 'spec': s, 'missing': info.get('missing'),
             'engine': info.get('engine'), 'sidecar': side}

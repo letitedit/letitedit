@@ -9,6 +9,7 @@ out to where the sound actually stops (and starts), measured on the audio, never
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import difflib
@@ -17,7 +18,7 @@ import unicodedata
 
 import numpy as np
 
-FFMPEG = (_SAI_ROOT + '\\app\\ffmpeg.exe')
+FFMPEG = str(host.app_program('ffmpeg', __import__('os').path.join(_SAI_ROOT, 'app')))
 NO_WINDOW = 0x08000000
 RATE = 16000
 HOP = 0.01
@@ -184,7 +185,11 @@ def gap_quietest(path, ws, t, reach=0.5):
         ka = int(round((max(lo_, near - LOCAL_S) - t0) / HOP))
         kb = int(round((min(hi_, near + LOCAL_S) - t0) / HOP))
         ka, kb = max(0, ka), min(len(env) - 1, kb)
-        k = ka + int(np.argmin(env[ka:kb + 1])) if kb >= ka else ka
+        if kb < ka:
+            # A failed/short decode can end before this gap (including _envelope's one-bin fallback).
+            # There is no measured quiet point here; do not index past it or invent silence at a clamped bin.
+            raise ValueError('source audio could not be measured in the gap between words')
+        k = ka + int(np.argmin(env[ka:kb + 1]))
         out.append({'at': round(t0 + k * HOP, 3), 'after': a['w'], 'before': b['w'], 'from': round(lo_, 3),
                     'to': round(hi_, 3), 'level_db': float(env[k]) if len(env) else None})
     return sorted(out, key=lambda g: abs(g['at'] - t))

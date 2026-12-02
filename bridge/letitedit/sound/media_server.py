@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 DEFAULT_SERVER = 'https://media.letitedit.app'
 USER_AGENT = 'letitedit/1.0 (+https://letitedit.app)'
@@ -413,7 +414,7 @@ def song_path(ref):
 # ---------------------------------------------------------------- stock
 
 def _pixabay_key():
-    path = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'letitedit' / 'stock-keys.json'
+    path = host.local_data() / 'letitedit' / 'stock-keys.json'
     value = (_read_json(path) or {}).get('pixabay')
     if not value:
         return None
@@ -440,13 +441,12 @@ def _pixabay_request(kind, params):
     while True:
         handle = None
         try:
-            import msvcrt
             handle = open(guard, 'a+b')
             if handle.tell() == 0:
                 handle.write(b'0')
                 handle.flush()
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            host.lock_byte(handle)
             break
         except OSError:
             if handle is not None:
@@ -479,7 +479,7 @@ def _pixabay_request(kind, params):
         return data
     finally:
         handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        host.unlock_byte(handle)
         handle.close()
 
 

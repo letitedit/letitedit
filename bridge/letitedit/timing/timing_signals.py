@@ -47,16 +47,17 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from letitedit.core import host  # noqa: E402
 
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 SCHEMA_VERSION = 1
-CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 CACHE = CACHE_ROOT / 'timing'
 THRESHOLDS_FILE = HERE / 'timing_thresholds.json'
-FFMPEG = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app'))) / 'ffmpeg.exe'
+FFMPEG = host.app_program('ffmpeg', os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 VIDEO_EXT = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts', '.m2ts', '.mxf', '.wmv', '.mpg', '.mpeg', '.ts'}
 CONVENTIONS = ('frames are indexes on the source frame grid (t = f / fps); ranges are half-open [f0, f1): f0 is the '
                'first frame, f1 the first frame after; per-frame series have one value per frame (None = not '

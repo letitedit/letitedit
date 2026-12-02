@@ -618,7 +618,10 @@ _REF = re.compile(r"real-picture-\d+-[a-z0-9-]*\.(?:jpg|png)", re.I)
 ORIGIN_SUFFIX = '.origin'              # <file>.origin beside any file made from a real picture (T178)
 _ORIGIN_KEYS = ('id', 'title', 'source', 'source_page', 'licence', 'author', 'book_author', 'restrictions', 'non_free')
 _MEDIA = r'png|jpe?g|gif|webp|bmp|tiff?|mov|mp4|webm|mkv|avi|m4v'
-_PATHISH = re.compile(r"file:///[^'\"\s)`<>]+|[A-Za-z]:[\\/][^'\"\r\n<>|?*]+?\.(?:" + _MEDIA + r")(?![A-Za-z0-9])", re.I)
+_PATHISH = re.compile(r"file:///[^'\"\s)`<>]+|[A-Za-z]:[\\/][^'\"\r\n<>|?*]+?\.(?:" + _MEDIA + r")(?![A-Za-z0-9])"
+                      # off Windows also a path from the root ('/home/...'), never the slashes inside a relative path or a URL
+                      + ('' if os.name == 'nt' else
+                         r"|(?<![\w.:/\\~-])/(?![\s/])[^'\"\r\n<>|?*]+?\.(?:" + _MEDIA + r")(?![A-Za-z0-9])"), re.I)
 _MEDIA_NAME = re.compile(r'[^\\/]+\.(?:' + _MEDIA + r')$', re.I)
 
 

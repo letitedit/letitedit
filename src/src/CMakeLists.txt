@@ -1,7 +1,6 @@
 find_package(Qt6 REQUIRED COMPONENTS Core)
-if(WIN32)
-  enable_language(C)
-endif()
+# C for the bundled libvterm (the AI terminal), on every system
+enable_language(C)
 
 add_executable(shotcut WIN32 MACOSX_BUNDLE
   abstractproducerwidget.cpp abstractproducerwidget.h
@@ -372,12 +371,12 @@ file(GLOB_RECURSE QML_SRC "qml/*")
 target_sources(shotcut PRIVATE ${QML_SRC})
 
 target_include_directories(shotcut PRIVATE ${CMAKE_SOURCE_DIR}/CuteLogger/include)
-if(WIN32)
-  file(GLOB VTERM_SOURCES "${CMAKE_SOURCE_DIR}/third_party/libvterm/src/*.c")
-  target_sources(shotcut PRIVATE ${VTERM_SOURCES})
-  target_include_directories(shotcut PRIVATE ${CMAKE_SOURCE_DIR}/third_party/libvterm/include
-                                            ${CMAKE_SOURCE_DIR}/third_party/libvterm/src)
-endif()
+# the bundled libvterm (MIT) on every system: the AI terminal widget compiles everywhere; its program screen runs on
+# Windows (ConPTY) and says "not on this system" elsewhere
+file(GLOB VTERM_SOURCES "${CMAKE_SOURCE_DIR}/third_party/libvterm/src/*.c")
+target_sources(shotcut PRIVATE ${VTERM_SOURCES})
+target_include_directories(shotcut PRIVATE ${CMAKE_SOURCE_DIR}/third_party/libvterm/include
+                                          ${CMAKE_SOURCE_DIR}/third_party/libvterm/src)
 target_compile_definitions(shotcut PRIVATE SHOTCUT_VERSION="${SHOTCUT_VERSION}")
 
 # Add compile definitions when certain custom cache variables are ON

@@ -40,6 +40,8 @@ import threading
 import time
 from pathlib import Path
 
+from letitedit.core import host
+
 # One engine render (a chunk of an export, a check's pipe) commits 3.4-4.2 GB, measured on two projects, most of it the
 # clips' decoders, so it hardly depends on the picture size; a heavy stretch of one reached 5.7-6.4 GB.
 RENDER_GB = 4.5
@@ -120,7 +122,11 @@ def memory_gb():
 
 
 def _memory_now():
-    """(physical memory free, commit free) as Windows reports them, the page file at its size right now."""
+    """(physical memory free, commit free) as Windows reports them, the page file at its size right now. Off Windows:
+    the memory available, and that plus free swap."""
+    if not host.WINDOWS:
+        available, room = host.memory_free()
+        return (None, None) if available is None else (available / 2 ** 30, room / 2 ** 30)
     try:
         import ctypes
 

@@ -13,11 +13,14 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from letitedit.catalogs import fonts  # noqa: E402
 import letitedit.timeline.edit_script as es  # noqa: E402
 import letitedit.timeline.made as made  # noqa: E402
+import letitedit.timeline.text_fonts as text_fonts  # noqa: E402
 from letitedit.timeline.edit_import_common import (  # noqa: E402
     _ass_escape, _ass_time, _db, _find_media, _has_alpha, _image_size, _kind_of_file, _probe, _probe_cache, _r,
     _time, item_len
@@ -909,15 +912,13 @@ def _shift_ass(doc, offset):
 
 
 def _font_info(path):
-    """(family name, cell height / em, style name) of a font file, or (None, None, '')."""
+    """(family name, style name) of a font file, or (None, '')."""
     try:
         from PIL import ImageFont
-        f = ImageFont.truetype(str(path), 1000)
-        asc, desc = f.getmetrics()
-        family, style = f.getname()
-        return family, (asc + desc) / 1000.0, style or ''
+        family, style = ImageFont.truetype(str(path), 1000).getname()
+        return family, style or ''
     except Exception:  # noqa: BLE001
-        return None, None, ''
+        return None, ''
 
 
 # ------------------------------------------------------------------------ the translator
@@ -1997,6 +1998,11 @@ class _FFImport:
             doc = text.replace('[Script Info]', '[Script Info]\nPlayResX: 384\nPlayResY: 288', 1)
         if node.kw.get('force_style'):
             doc = _force_style(doc, node.kw['force_style'])
+        given = node.kw.get('fontsdir')
+        if given:       # the command's own fonts folder: the layer reads it too (text_fonts)
+            given = given if os.path.isabs(given) else str(Path(self.base_dir) / given)
+            if os.path.isdir(given):
+                doc = doc.replace('[Script Info]', f'[Script Info]\n; letitedit-fontsdir: {os.path.abspath(given)}', 1)
         self.notes.append(f'{node.name} {os.path.basename(path)}: a text layer (.ass) over the whole timeline')
         return [self._text_layer(v, doc, os.path.basename(path))]
 
@@ -2044,15 +2050,28 @@ class _FFImport:
             return 'never'
         f = min(self.W / Wb, self.H / Hb)
         ox, oy = (self.W - Wb * f) / 2, (self.H - Hb * f) / 2
-        family, ratio, fstyle = None, None, ''
+        family, fstyle, own, file = None, '', '', None
+        weight, slanted = 400, False
         if kw.get('fontfile'):
-            family, ratio, fstyle = _font_info(_unquote(kw['fontfile']))
-        family = family or (kw.get('font') or 'Arial').split(':')[0]
-        if ratio is None:
-            _, ratio, _ = _font_info(Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts' / 'arial.ttf')
-        ratio = ratio or 1.15
-        bold = -1 if re.search(r'bold|black|heavy', fstyle, re.I) else 0
-        italic = -1 if re.search(r'italic|oblique', fstyle, re.I) else 0
+            named = _unquote(kw['fontfile'])
+            found = _find_media(named, getattr(self, 'dirs', [])) or named
+            family, fstyle = _font_info(found)
+            if family:      # the layer draws with this very file (text_fonts reads the line below)
+                file = os.path.abspath(found)
+                own = f'; letitedit-fontfile: {file}\n'
+            else:           # a file that isn't here: ask for the family its name spells, never a quiet Arial
+                stem, _, fstyle = os.path.splitext(os.path.basename(named.replace('\\', '/')))[0].partition('-')
+                family = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', stem)
+        if not family and kw.get('font'):
+            family, weight, slanted = text_fonts.pattern(kw['font'])
+        family = family or 'Arial'
+        named_weight = re.sub(r'italic|oblique|[ _]', '', fstyle, flags=re.I).lower()
+        if named_weight in fonts.WEIGHT_WORDS and named_weight not in ('regular', 'normal', 'book'):
+            weight = fonts.WEIGHT_WORDS[named_weight]
+        elif re.search(r'bold|black|heavy', fstyle, re.I):
+            weight = 700
+        bold = -1 if weight == 700 else 0 if weight == 400 else weight
+        italic = -1 if slanted or re.search(r'italic|oblique', fstyle, re.I) else 0
         prim = _rgba(kw.get('fontcolor', 'black')) or (0, 0, 0, 1.0)
         if kw.get('alpha'):
             try:
@@ -2072,12 +2091,14 @@ class _FFImport:
         shx, shy = float(kw.get('shadowx', 0) or 0), float(kw.get('shadowy', 0) or 0)
         back = _rgba(kw.get('shadowcolor', 'black')) or (0, 0, 0, 1.0)
         shadow = max(abs(shx), abs(shy))
+        ratio = (text_fonts.height_ratio(family, weight, bool(italic), file)
+                 or text_fonts.height_ratio('Arial', file=host.system_font('arial.ttf')) or 1.15)
         size = fs * ratio * f
         style = (f'Style: T,{family},{size:.2f},{_ass_colour(prim)},&H000000FF,{_ass_colour(outline_c)},{_ass_colour(back)},'
                  f'{bold},{italic},0,0,100,100,0,0,{bs},{border * f:.2f},{shadow * f:.2f},{an},0,0,0,1')
         body = _ass_escape(text)
         px, py = ox + x0 * f, oy + y0 * f
-        doc = (f'[Script Info]\nScriptType: v4.00+\nPlayResX: {self.W}\nPlayResY: {self.H}\nWrapStyle: 2\n'
+        doc = (f'[Script Info]\n{own}ScriptType: v4.00+\nPlayResX: {self.W}\nPlayResY: {self.H}\nWrapStyle: 2\n'
                f'ScaledBorderAndShadow: yes\n\n[V4+ Styles]\n{_ASS_STYLE_FORMAT}\n{style}\n\n'
                f'[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
                f'Dialogue: 0,{_ass_time(0)},{_ass_time(E - S)},T,,0,0,0,,{{\\an{an}\\pos({px:.1f},{py:.1f})}}{body}\n')
@@ -2474,7 +2495,13 @@ class _FFImport:
                 break
         if cap:
             argv[k:k] = ['-t', f'{cap:.3f}']
-        return [str(made.ffmpeg_exe()), '-y', '-hide_banner', '-v', 'error'] + [a for a in argv if a not in ('-y', '-n')]
+        at = [i + 1 for i, a in enumerate(argv[:-1]) if a.startswith(('-vf', '-filter', '-lavfi'))]
+        graphs = [argv[i] for i in at]
+        graphs += [n.raw for n in self.nodes]       # a filter script's graph is only here
+        exe = str(made.ffmpeg_for(*graphs))
+        for i in at:        # as written, in the same fonts as the layers made from it
+            argv[i] = text_fonts.graph(argv[i], base=getattr(self, 'base_dir', None))[0]
+        return [exe, '-y', '-hide_banner', '-v', 'error'] + [a for a in argv if a not in ('-y', '-n')]
 
 
 

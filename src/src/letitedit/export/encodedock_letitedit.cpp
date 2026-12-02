@@ -369,7 +369,7 @@ void EncodeDock::buildStudioRunStatus(QWidget *body, QVBoxLayout *column, QPushB
     show->setObjectName(QStringLiteral("studioExportShow"));
     auto sizes = new QPushButton(tr("Other sizes…"), m_studioDone);
     sizes->setToolTip(tr("Copies in other shapes: vertical, square, portrait or wide"));
-    connect(play, &QPushButton::clicked, this, [this]() { QDesktopServices::openUrl(QUrl::fromLocalFile(m_studioOutput)); });
+    connect(play, &QPushButton::clicked, this, [this]() { Util::openUrl(QUrl::fromLocalFile(m_studioOutput)); });
     connect(show, &QPushButton::clicked, this, [this]() { Util::showInFolder(m_studioOutput); });
     connect(sizes, &QPushButton::clicked, this, [this]() { OtherSizes::show(&MAIN, m_studioOutput); });
     // letitedit: the quality gate on the finished file (Check my video), in plain words

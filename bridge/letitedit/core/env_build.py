@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 from letitedit.core import vc_runtime  # noqa: E402  (Microsoft's C++ runtime, installed into Windows on a PC without it)
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 ENVS_HOME = Path(os.environ.get('LETITEDIT_ENVS') or ROOT / 'envs')
@@ -72,7 +73,17 @@ def spec_path():
 
 
 def specs():
-    return json.loads(spec_path().read_text(encoding='utf-8-sig'))['envs']
+    """The environments' recipes. Off Windows each form is its 'linux' entry over the Windows one (its own package list,
+    index and sizes); a form with no 'linux' entry isn't offered there."""
+    envs = json.loads(spec_path().read_text(encoding='utf-8-sig'))['envs']
+    if host.WINDOWS:
+        return envs
+    out = {}
+    for name, s in envs.items():
+        forms = {form: {**{k: x for k, x in v.items() if k != 'linux'}, **v['linux']}
+                 for form, v in s.get('variants', {}).items() if isinstance(v.get('linux'), dict)}
+        out[name] = {**s, 'variants': forms}
+    return out
 
 
 def spec(name):
@@ -87,12 +98,12 @@ def folder(name):
 
 
 def python_path(name):
-    return folder(name) / 'Scripts' / 'python.exe'
+    return host.venv_python(folder(name))
 
 
 def is_ready(name):
     f = folder(name)
-    return (f / 'Scripts' / 'python.exe').is_file() and not (f / BUILDING).exists()
+    return host.venv_python(f).is_file() and not (f / BUILDING).exists()
 
 
 def _settings():
@@ -141,12 +152,14 @@ def plan(name, form=None):
     inst = (v or {}).get('installed_bytes') or (v or {}).get('installed_bytes_estimate')
     free = _free(ENVS_HOME)
     out = {'name': name, 'form': form, 'ready': is_ready(name), 'folder': str(folder(name)),
-           'python': s['python'], 'packages': s['packages'], 'features': s['features'],
+           'python': s['python'], 'packages': (v or {}).get('packages') or s['packages'], 'features': s['features'],
            'download_bytes': (v or {}).get('download_bytes'), 'download_text': human((v or {}).get('download_bytes')),
            'installed_bytes': inst, 'installed_text': human(inst),
            'installed_is_estimate': bool(v and not v.get('installed_bytes')),
            'disk_free_bytes': free, 'disk_free_text': human(free), 'optional': s.get('optional', False)}
-    if v is None:
+    if v is None and not s['variants']:
+        out['note'] = f'{name} is not set up for this operating system yet'
+    elif v is None:
         out['note'] = f'{name} needs an NVIDIA GPU (forms: {", ".join(s["variants"])}); this PC has none big enough'
     return out
 
@@ -159,8 +172,8 @@ def describe(p):
 
 
 def find_uv():
-    for p in (os.environ.get('LETITEDIT_UV'), ROOT / 'setup' / 'uv' / 'uv.exe',
-              ROOT / 'release' / 'installer' / 'tools' / 'uv' / 'uv.exe'):
+    for p in (os.environ.get('LETITEDIT_UV'), ROOT / 'setup' / 'uv' / host.exe('uv'),
+              ROOT / 'release' / 'installer' / 'tools' / 'uv' / host.exe('uv')):
         if p and Path(p).is_file():
             return str(p)
     w = shutil.which('uv')
@@ -203,8 +216,9 @@ def _base_python(version, log, progress):
 
     def find():
         for d in sorted(base.glob(f'cpython-{version}-*')) if base.is_dir() else []:
-            if d.is_dir() and not os.path.islink(d) and not _is_junction(d) and (d / 'python.exe').is_file():
-                return d / 'python.exe'
+            program = d / 'python.exe' if host.WINDOWS else d / 'bin' / 'python3'
+            if d.is_dir() and not os.path.islink(d) and not _is_junction(d) and program.is_file():
+                return program
         return None
 
     exe = find()
@@ -301,7 +315,7 @@ def build(name, form=None, progress=None):
         code, out = _run([python_path(name), '-I', '-c', chk] + list(s.get('check') or []), log)
         if code != 0:
             raise BuildError(f'the environment does not load: {" | ".join(out[-3:])} (log: {log})')
-        info = {'name': name, 'form': form, 'python': s['python'], 'packages': s['packages'], 'recipe': v['file'],
+        info = {'name': name, 'form': form, 'python': s['python'], 'packages': v.get('packages') or s['packages'], 'recipe': v['file'],
                 'index': v.get('index'), 'built': time.strftime('%Y-%m-%d %H:%M:%S'),
                 'seconds': round(time.monotonic() - t0, 1)}
         (f / DONE).write_text(json.dumps(info, indent=1) + '\n', encoding='utf-8')
@@ -364,7 +378,7 @@ def dry_run(name, form=None, python=None):
         if not python:      # an empty throwaway venv of the recipe's Python (any copy uv finds, else it fetches one)
             subprocess.run([find_uv(), 'venv', '--python', s['python'], str(Path(tmp) / 'v')], capture_output=True,
                            env=env, creationflags=NO_WINDOW)
-            python = str(Path(tmp) / 'v' / 'Scripts' / 'python.exe')
+            python = str(host.venv_python(Path(tmp) / 'v'))
         cmd = [find_uv(), 'pip', 'install', '--dry-run', '--no-deps', '-r', str(req), '--python', python]
         if v.get('index'):
             cmd += ['--extra-index-url', v['index'], '--index-strategy', 'unsafe-best-match']

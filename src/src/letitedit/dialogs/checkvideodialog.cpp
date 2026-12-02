@@ -85,7 +85,7 @@ public:
         m_report = new QPushButton(tr("Open the full report"), this);
         m_report->setObjectName(QStringLiteral("checkVideoReport"));
         m_report->hide();
-        connect(m_report, &QPushButton::clicked, this, [this]() { QDesktopServices::openUrl(QUrl::fromLocalFile(m_reportFile)); });
+        connect(m_report, &QPushButton::clicked, this, [this]() { Util::openUrl(QUrl::fromLocalFile(m_reportFile)); });
         m_askAi = new QPushButton(tr("Ask my AI for a second opinion"), this);
         m_askAi->setObjectName(QStringLiteral("checkVideoAskAi"));
         m_askAi->setToolTip(tr("Your AI watches the pages of frames and the excerpts, judges story, pacing and shots, "

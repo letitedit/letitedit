@@ -1,6 +1,6 @@
 r"""letitedit installer step: fit the installed copy to its folder.
 
-    python -I relocate.py <install folder> [--exe <editor exe file name>]
+    python -I relocate.py <folder to edit> [--install-path <final folder>] [--exe <editor exe file name>]
 
 1. The tool server's modules, the guides and the Codex plugin name C:\LetItEdit (where letitedit was built). When
    the install folder is somewhere else, every such path in the installed copy is rewritten to the install folder:
@@ -9,6 +9,9 @@ r"""letitedit installer step: fit the installed copy to its folder.
    folder are never touched; only files inside <install folder> change.
 2. Always: app\ai-assist-executable.txt names the installed editor; the Codex plugin's server command is the
    install's own Python (env\Scripts\python.exe); the Codex marketplace is named 'letitedit'.
+Off Windows (the Linux package's install.sh runs it) a path is rewritten whole: C:\LetItEdit\bridge\x.py, with
+single, doubled or forward slashes, becomes <install folder>/bridge/x.py; the Python is env/bin/python, and the editor
+is the app folder's versioned link (app/letitedit-<build>.sh, which install.sh makes; --exe names it).
 Writes setup\relocated.json (what changed). Safe to run again, and safe to stop at any moment: a file is either old or new, never half written (setup stops this
 step if it gets stuck). If this ever sits there, setup\relocate-stuck.log says where: T76 saw it at 0 CPU for two hours once, cause unknown.
 """
@@ -43,6 +46,22 @@ def forms(new):
             'value': [('C:\\\\LetItEdit', esc), ('C:\\LetItEdit', new), ('C:/LetItEdit', fwd)]}
 
 
+POSIX = os.name != 'nt'
+# A whole build-folder path: each separator is a doubled backslash (an escaped string), one backslash or a slash; a
+# part runs to the next separator, space, quote or punctuation that ends a path in prose or code.
+_SEP = r'(?:\\\\|\\|/)'
+_PART = r'''[^\\/\s"'`|*?;,:()\[\]{}]+'''
+WHOLE = re.compile(r'C:' + _SEP + r'LetItEdit((?:' + _SEP + _PART + r')*)(' + _SEP + r')?(?![A-Za-z0-9_])')
+
+
+def sub_posix(text, new):
+    """Off Windows: every build-folder path in text, rewritten whole to forward slashes under new."""
+    def one(m):
+        parts = re.split(_SEP, m.group(1))[1:] if m.group(1) else []
+        return new + ''.join('/' + p for p in parts) + ('/' if m.group(2) else '')
+    return WHOLE.sub(one, text)
+
+
 def sub(text, pairs):
     # one pass so a replaced path is never matched again
     pat = re.compile('|'.join(re.escape(a) for a, _ in pairs))
@@ -56,6 +75,8 @@ def _consts(tree):
 
 
 def relocate_python(src, new):
+    if POSIX:
+        return _relocate_python_posix(src, new)
     f = forms(new)
     lines = src.splitlines(keepends=True)
     starts = [0]
@@ -95,11 +116,32 @@ def relocate_python(src, new):
     return out
 
 
+def _relocate_python_posix(src, new):
+    """relocate_python off Windows: each string and comment token's build-folder paths, rewritten whole. A token whose
+    source escapes differ from its value (a normal string with a lone backslash before a letter Python treats as an
+    escape) is caught by check_python, and the file is left as it was."""
+    lines = src.splitlines(keepends=True)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln))
+    edits = []
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if 'LetItEdit' not in tok.string or tokenize.tok_name[tok.type] not in ('STRING', 'FSTRING_MIDDLE', 'COMMENT'):
+            continue
+        a = starts[tok.start[0] - 1] + tok.start[1]
+        b = starts[tok.end[0] - 1] + tok.end[1]
+        edits.append((a, b, sub_posix(src[a:b], new)))
+    out = src
+    for a, b, t in sorted(edits, reverse=True):
+        out = out[:a] + t + out[b:]
+    return out
+
+
 def check_python(old_src, new_src, new, name):
     old_tree = ast.parse(old_src)
     new_tree = ast.parse(new_src)        # SyntaxError -> caller reports
     compile(new_src, name, 'exec')
-    want = [sub(c, forms(new)['value']) for c in _consts(old_tree)]
+    want = [sub_posix(c, new) if POSIX else sub(c, forms(new)['value']) for c in _consts(old_tree)]
     got = _consts(new_tree)
     if want != got:
         bad = next((w, g) for w, g in zip(want, got) if w != g) if len(want) == len(got) else ('count', len(got))
@@ -107,7 +149,7 @@ def check_python(old_src, new_src, new, name):
 
 
 def newest_exe(app):
-    exes = sorted((app / 'app').glob('letitedit-*.exe'))
+    exes = sorted((app / 'app').glob('letitedit-*.sh' if POSIX else 'letitedit-*.exe'))
     return exes[-1].name if exes else None
 
 
@@ -139,7 +181,8 @@ def main(argv):
     stuck_file = open(stuck_log, 'w', encoding='utf-8')
     faulthandler.dump_traceback_later(120, file=stuck_file)
     exe = argv[argv.index('--exe') + 1] if '--exe' in argv else newest_exe(root)
-    new = str(root)
+    install = Path(argv[argv.index('--install-path') + 1]) if '--install-path' in argv else root
+    new = str(install)
     if any(c in new for c in '\'"'):
         print(f'The install folder may not contain quote marks: {new}')
         return 2
@@ -162,10 +205,10 @@ def main(argv):
                     out = relocate_python(src, new)
                     check_python(src, out, new, str(p))
                 elif p.suffix.lower() == '.json':
-                    out = sub(src, forms(new)['esc'])
+                    out = sub_posix(src, new) if POSIX else sub(src, forms(new)['esc'])
                     json.loads(out)
                 else:
-                    out = sub(src, forms(new)['raw'])
+                    out = sub_posix(src, new) if POSIX else sub(src, forms(new)['raw'])
             except (SyntaxError, ValueError, tokenize.TokenError) as ex:
                 errors.append(f'{p}: {ex}')
                 continue
@@ -174,8 +217,8 @@ def main(argv):
                 changed.append(str(p.relative_to(root)))
     # always: the editor pointer and the Codex plugin
     if exe:
-        put(root / 'app' / 'ai-assist-executable.txt', str(root / 'app' / exe), work)
-    py = str(root / 'env' / 'Scripts' / 'python.exe')
+        put(root / 'app' / 'ai-assist-executable.txt', str(install / 'app' / exe), work)
+    py = str(install / 'env' / 'bin' / 'python') if POSIX else str(install / 'env' / 'Scripts' / 'python.exe')
     plugin = root / 'codex' / 'plugins' / 'letitedit' / '.codex-plugin' / 'plugin.json'
     if plugin.is_file():
         d = json.loads(plugin.read_text(encoding='utf-8-sig'))
@@ -184,7 +227,7 @@ def main(argv):
             errors.append(f'{plugin}: no mcpServers.letitedit entry to point at this install')
         else:
             srv['command'] = py
-            srv['args'] = [str(root / 'bridge' / 'letitedit_mcp.py')]
+            srv['args'] = [str(install / 'bridge' / 'letitedit_mcp.py')]
             put(plugin, json.dumps(d, indent=2) + '\n', work)
     market = root / 'codex' / '.agents' / 'plugins' / 'marketplace.json'
     if market.is_file():

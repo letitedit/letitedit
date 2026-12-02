@@ -7,7 +7,7 @@
     "contract_version": {
       "type": "string",
       "pattern": "^1\\.[0-9]+$",
-      "description": "MAJOR.MINOR. This schema set is major 1 (written now: 1.6); a minor only adds."
+      "description": "MAJOR.MINOR. This schema set is major 1 (written now: 1.7); a minor only adds."
     },
     "job_id": {
       "type": "string",
@@ -100,7 +100,8 @@
           "type": "string",
           "enum": [
             "claude",
-            "codex"
+            "codex",
+            "antigravity"
           ]
         },
         "model": {

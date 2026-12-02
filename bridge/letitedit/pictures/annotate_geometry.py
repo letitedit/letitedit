@@ -6,6 +6,7 @@ so `annotate.X` is the same object it always was.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 import json
 import math
 import os
@@ -18,10 +19,10 @@ SCHEMA = 'letitedit-annotate/1'
 ENGINE = 1                       # geometry + drawing version: stored in recipes and plans (a change re-renders them)
 DEFAULT_TRACK = 'Annotations'
 KINDS = ('ring', 'arrow', 'box', 'label', 'magnify')
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFPROBE = APP / 'ffprobe.exe'
-FFMPEG = APP / 'ffmpeg.exe'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFPROBE = host.app_program('ffprobe', APP)
+FFMPEG = host.app_program('ffmpeg', APP)
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 CODE = 'def draw(ctx):\n    import annotate\n    annotate.draw(ctx)\n'     # the custom-graphic recipe's code
 MARK = 'annotate'                 # params[MARK] = ENGINE marks a graphic made by this module

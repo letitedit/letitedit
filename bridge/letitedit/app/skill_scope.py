@@ -27,7 +27,7 @@ letitedit-fine at both review sub-steps (their fixes retime cuts, joins and hold
 
 SKILLS = {
     'letitedit': {
-        'body_sha1': '9eb2fb812c3d9576a136cea5b66d5b969da54729',
+        'body_sha1': '6d1006bbf372e6bc4ca64594bb0bb5b2085919eb',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Fix the brief': ('log_plan',),
@@ -48,7 +48,7 @@ SKILLS = {
         },
     },
     'letitedit-firstcut': {
-        'body_sha1': '31ed0cdeca88b57cdc131a0ba730454a683a1df1',
+        'body_sha1': '420b9f995349c455a44cb58b9c20bf804ebe035c',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Build it, one stage at a time': ('log_plan', 'rough_cut'),
@@ -58,12 +58,12 @@ SKILLS = {
         },
     },
     'letitedit-log': {
-        'body_sha1': '791ee944ecbff08ee165e701b210df6ad980efcf',
+        'body_sha1': '65ecef80e89213eeee1c1d31aed3741d3591895c',
         'assessed': ('log_plan',),
         'sections': {},
     },
     'letitedit-story': {
-        'body_sha1': '2a4421ce4d39bf30557925c27abe04cd50fb5ba1',
+        'body_sha1': 'acd867adea9dd7fdd12695eb619e7a0028f4c676',
         'assessed': ('log_plan', 'rough_cut'),
         'sections': {},
     },
@@ -83,12 +83,12 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-gate': {
-        'body_sha1': '100728b6b3d2ea9b3e9869f472b00ddcc18c78ba',
+        'body_sha1': '5ff1713a4edbea35c81838f3b41c81be779802dd',
         'assessed': ('review_rounds', 'final_look'),
         'sections': {},
     },
     'letitedit-review': {
-        'body_sha1': 'fbb4ca3bd0c3d839757e71d08a5000eb55c1b72d',
+        'body_sha1': 'a46d630ed0a9c9276820393e8cde8746839eb48f',
         'assessed': ('review_rounds', 'final_look'),
         'sections': {},
     },
@@ -119,7 +119,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-motion': {
-        'body_sha1': 'bd30cee34904fbf7bb8fdf42ccfcfbfd322d6a89',
+        'body_sha1': 'aa811d504cc6d4a53029997ee5bfc9f812908c31',
         'assessed': ('rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {},
     },
@@ -129,7 +129,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-sound': {
-        'body_sha1': 'ac50a111e6f17b6292f038871385524adfebae58',
+        'body_sha1': 'fbc70ecc951cdce521de481a87e28404b9fdda39',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 9. Loudness by deliverable (the one table)': ('finishing', 'review_rounds', 'final_look'),

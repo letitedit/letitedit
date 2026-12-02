@@ -1,9 +1,11 @@
 """Client for the bridge inside letitedit (the custom Shotcut build).
 
-The bridge is a Windows named pipe (\\\\.\\pipe\\letitedit-bridge) that speaks
+The bridge is Qt's local server: a Windows named pipe (\\\\.\\pipe\\letitedit-bridge), elsewhere a Unix socket of
+that name in the temp folder (host.local_socket). It speaks
 newline-delimited JSON: {"id", "method", "params"} -> {"id", "ok", "result"|"error"}.
 """
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
@@ -12,6 +14,7 @@ import itertools
 import json
 from pathlib import Path
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -40,8 +43,8 @@ def _reap_cancelled_io():
         _winapi.CloseHandle(handle)
 
 PIPE_PATH = r"\\.\pipe\letitedit-bridge"
-SHOTCUT_EXE = (_SAI_ROOT + '\\app\\letitedit.exe')
-SHOTCUT_APPDATA = (_SAI_ROOT + '\\appdata')
+SHOTCUT_EXE = os.path.join(_SAI_ROOT, 'app', host.exe('letitedit'))
+SHOTCUT_APPDATA = os.path.join(_SAI_ROOT, 'appdata')
 
 
 class BridgeError(Exception):
@@ -64,7 +67,7 @@ class ShotcutBridge:
         if self._pipe is not None:
             return self
         if os.name != 'nt':
-            raise BridgeUnavailable('The letitedit window bridge requires Windows.')
+            return self._connect_socket()
         _reap_cancelled_io()
         try:
             self._pipe = _winapi.CreateFile('\\\\.\\pipe\\' + instances.pipe_name(),
@@ -80,7 +83,30 @@ class ShotcutBridge:
             raise BridgeUnavailable(f"Could not connect to letitedit window '{instances.current()}': {exc}") from exc
         return self
 
+    def _connect_socket(self):
+        """connect(), off Windows: the window's Unix socket."""
+        link = None
+        try:
+            link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            link.settimeout(self.timeout)
+            link.connect(instances.socket_path())
+        except (FileNotFoundError, ConnectionRefusedError) as exc:
+            link.close()
+            raise BridgeUnavailable(
+                f"The custom letitedit window '{instances.current()}' is not running. Start it with "
+                "launch_shotcut() or the 'letitedit' desktop shortcut."
+            ) from exc
+        except (OSError, AttributeError) as exc:
+            if link is not None:
+                link.close()
+            raise BridgeUnavailable(f"Could not connect to letitedit window '{instances.current()}': {exc}") from exc
+        self._pipe = link
+        return self
+
     def close(self):
+        if isinstance(self._pipe, socket.socket):
+            self._pipe.close()
+            self._pipe = None
         if self._pipe is not None:
             _winapi.CloseHandle(self._pipe)
             self._pipe = None
@@ -109,6 +135,8 @@ class ShotcutBridge:
 
     def _io(self, data, deadline, method, phase):
         remaining = self._remaining(deadline, method, phase)
+        if isinstance(self._pipe, socket.socket):
+            return self._socket_io(data, remaining, method, phase)
         if data is None:
             operation, error = _winapi.ReadFile(self._pipe, 65536, overlapped=True)
         else:
@@ -131,6 +159,20 @@ class ShotcutBridge:
                 pass
             self._buffer.clear()
             _reap_cancelled_io()
+            raise
+
+    def _socket_io(self, data, remaining, method, phase):
+        try:
+            self._pipe.settimeout(remaining)
+            if data is None:
+                return self._pipe.recv(65536)
+            self._pipe.sendall(data)
+            return len(data)
+        except socket.timeout:
+            self.close()
+            raise self._timeout(method, phase) from None
+        except BaseException:
+            self.close()
             raise
 
     def _read_line(self, deadline, method):
@@ -216,10 +258,10 @@ def launch(project=None, wait=60.0, quiet=False):
     appdata = SHOTCUT_APPDATA if instances.current()=='main' else str(instances.ROOT/instances.current()/'appdata')
     os.makedirs(appdata, exist_ok=True)
     executable=SHOTCUT_EXE
-    pointer=Path((_SAI_ROOT + '\\app\\ai-assist-executable.txt'))
+    pointer=Path(os.path.join(_SAI_ROOT, 'app', 'ai-assist-executable.txt'))
     if pointer.exists():
         candidate=Path(pointer.read_text(encoding="utf-8-sig").strip()).resolve()
-        if candidate.parent==Path((_SAI_ROOT + '\\app')).resolve() and candidate.is_file():executable=str(candidate)
+        if candidate.parent==Path(os.path.join(_SAI_ROOT, 'app')).resolve() and candidate.is_file():executable=str(candidate)
     args = [executable, "--noupgrade", "--appdata", appdata]
     if project:
         args.append(project)
@@ -228,7 +270,7 @@ def launch(project=None, wait=60.0, quiet=False):
     if quiet:env['LETITEDIT_OPEN_QUIETLY']='1'
     # Never in a job it would die with (a supervised job, render_lock.py run's command): breakaway, else the broker.
     import letitedit.core.render_lock as render_lock
-    render_lock.start_independent(args, env=env, creationflags=subprocess.DETACHED_PROCESS)
+    render_lock.start_independent(args, env=env, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
     deadline = time.time() + wait
     while time.time() < deadline:
         time.sleep(1)
@@ -236,6 +278,11 @@ def launch(project=None, wait=60.0, quiet=False):
             break
     else:
         raise BridgeUnavailable(f"letitedit started but the bridge did not answer within {wait}s.")
+    if project and str(project).lower().endswith('.mlt'):
+        try:
+            instances.bind_window(project)      # the claim names this window (pid and creation stamp) from now on
+        except RuntimeError:
+            pass                                # registry busy: the claim stays as it was (it still holds)
     if project:
         # The bridge comes up before Shotcut finishes opening the file given on the command line.
         wanted = os.path.normcase(os.path.abspath(project))

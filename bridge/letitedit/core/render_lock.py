@@ -69,6 +69,7 @@ CLI
 """
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
+import letitedit.core.host as host
 
 import contextlib
 import json
@@ -156,7 +157,7 @@ def pid_state(pid):
     if os.name != 'nt':
         try:
             os.kill(pid, 0)
-            return 'alive'
+            return 'gone' if host.exited(pid) else 'alive'     # exited, only waiting to be collected: gone, as Windows says
         except ProcessLookupError:
             return 'gone'
         except OSError:
@@ -185,7 +186,9 @@ def pid_alive(pid):
 
 
 def pid_started(pid):
-    """When process `pid` started (seconds since the epoch), or None when that can't be read (not Windows, gone)."""
+    """When process `pid` started (seconds since the epoch), or None when that can't be read (gone)."""
+    if os.name != 'nt':
+        return host.process_started(pid)
     try:
         import ctypes
         from ctypes import wintypes
@@ -206,7 +209,10 @@ def pid_started(pid):
 
 
 def ancestors(pid=None):
-    """This process (or `pid`) and the processes above it, nearest first (Windows process snapshot)."""
+    """This process (or `pid`) and the processes above it, nearest first (Windows process snapshot; /proc elsewhere)."""
+    if os.name != 'nt':
+        chain = host.parent_pids(pid or os.getpid())
+        return chain + _callers(chain) if pid is None else chain
     import ctypes
     from ctypes import wintypes
 
@@ -233,10 +239,17 @@ def ancestors(pid=None):
         chain.append(cur)
         cur = parent.get(cur)
     if pid is None:  # this process: also the callers an export job renders for (CALLERS_ENV), after its own chain
-        for p in os.environ.get(CALLERS_ENV, '').split(','):
-            if p.strip().isdigit() and int(p) not in chain:
-                chain.append(int(p))
+        chain += _callers(chain)
     return chain
+
+
+def _callers(chain):
+    """The pids CALLERS_ENV names that aren't already in `chain`."""
+    found = []
+    for p in os.environ.get(CALLERS_ENV, '').split(','):
+        if p.strip().isdigit() and int(p) not in chain and int(p) not in found:
+            found.append(int(p))
+    return found
 
 
 def owner_identity(text):
@@ -279,10 +292,13 @@ def label(name):
 
 def start_ticks(pid):
     """('alive', creation time in FILETIME ticks), ('gone', None) or ('unknown', None), read with limited query rights
-    only. 'unknown' (refused, or any failure) proves nothing either way."""
+    only. 'unknown' (refused, or any failure) proves nothing either way. Off Windows the ticks are /proc's: clock
+    ticks since boot (None where /proc can't say)."""
     seen = pid_state(pid)
-    if seen != 'alive' or os.name != 'nt':
+    if seen != 'alive':
         return seen, None
+    if os.name != 'nt':
+        return seen, host.process_stamp(pid)
     import ctypes
     from ctypes import wintypes
     try:
@@ -315,7 +331,7 @@ def owner_state(text):
     if recorded is None:
         return pid_state(pid)
     seen, ticks = start_ticks(pid)
-    if seen == 'alive' and ticks != recorded:
+    if seen == 'alive' and ticks != recorded and (ticks is not None or os.name == 'nt'):
         return 'reused'
     return seen
 
@@ -1231,11 +1247,12 @@ def bind_to_owner(proc=None):
     """Tie a process's life to this one: proc (a subprocess.Popen already running) or, with None, this process itself
     (then everything it starts afterwards inherits the tie; it may still start the deliberately independent workers).
     When this process ends, however it ends, the tied processes end too. Fails closed: a child that can't be tied is
-    killed and OSError raised. Returns True (False off Windows, or for an object without a process handle, a test's
-    stand-in, where nothing is done). A program not yet started is tied at birth instead: start it inside
-    `with tied():` (or while holding a slot), so it never runs a single instruction untied."""
+    killed and OSError raised. Returns True (False for an object without a process handle, a test's stand-in, where
+    nothing is done). A program not yet started is tied at birth instead: start it inside
+    `with tied():` (or while holding a slot), so it never runs a single instruction untied. Off Windows the tie is
+    host.watch_child's watcher, and a child started there is told to it just after it starts."""
     if os.name != 'nt':
-        return False
+        return _bind_elsewhere(proc)
     if proc is not None and getattr(proc, '_handle', None) is None:
         return False                    # no process handle: a stand-in (tests' fakes), nothing to tie
     import ctypes
@@ -1251,6 +1268,26 @@ def bind_to_owner(proc=None):
         if proc is not None:
             with contextlib.suppress(OSError):
                 proc.kill()
+        raise
+    return True
+
+
+_TIE_ALL = False      # off Windows: after bind_to_owner() with no program, everything started afterwards is tied
+
+
+def _bind_elsewhere(proc):
+    global _TIE_ALL
+    if proc is None:
+        _TIE_ALL = True
+        return True
+    if not isinstance(proc, subprocess.Popen):
+        return False                    # a stand-in (tests' fakes), nothing to tie
+    try:
+        with _no_tie():
+            host.watch_child(proc.pid)
+    except OSError:
+        with contextlib.suppress(OSError):
+            proc.kill()
         raise
     return True
 
@@ -1330,9 +1367,12 @@ def _install_tie():
     """Wrap subprocess.Popen so a program that should be tied (see _tie_wanted) is created suspended, put in this
     process's job objects, then resumed: it never runs a single instruction untied. When it can't be put in them it is
     ended (it never ran, so nothing it could start exists) and OSError raised."""
-    if os.name != 'nt' or getattr(subprocess.Popen, '_letitedit_tied', False):
+    if getattr(subprocess.Popen, '_letitedit_tied', False):
         return
     original = subprocess.Popen.__init__
+    if os.name != 'nt':
+        _install_tie_elsewhere(original)
+        return
 
     def init(self, *args, **kwargs):
         flags = kwargs.get('creationflags', 0) or 0
@@ -1348,6 +1388,51 @@ def _install_tie():
             _resume(int(self._handle))
         except BaseException:
             _end_unstarted(self)
+            raise
+
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._letitedit_tied = True
+
+
+def _own_group_ok(kwargs):
+    """Off Windows: whether a strictly tied child may lead a process group of its own. Not when the caller sets its
+    session or group itself, and not when it would read this terminal (a program outside the terminal's group that
+    reads it, or sets it up as melt does, is stopped by the system)."""
+    if kwargs.get('start_new_session') or kwargs.get('process_group') is not None or kwargs.get('preexec_fn'):
+        return False
+    if kwargs.get('stdin') is None:
+        try:
+            return not os.isatty(0)
+        except (OSError, ValueError):
+            return True
+    return True
+
+
+def _install_tie_elsewhere(original):
+    """Off Windows: a program that should be tied is told to the watcher as soon as it has started. One started in a
+    session of its own (start_new_session: on purpose to outlive this process) is left alone, unless this thread is
+    inside a strict tied(). A loosely tied child's own such programs are left to run when it is ended."""
+    def init(self, *args, **kwargs):
+        stack = getattr(_TIE, 'stack', None)
+        strict = None if len(args) > 11 else _tie_wanted(kwargs.get('creationflags', 0) or 0)
+        if strict is None and _TIE_ALL and not stack:
+            strict = False
+        if kwargs.get('start_new_session') and not (stack and stack[-1]):
+            strict = None
+        group = strict and _own_group_ok(kwargs)
+        if group:
+            kwargs['process_group'] = 0      # a group of its own, so what it starts can be ended after it has gone
+        original(self, *args, **kwargs)
+        if strict is None:
+            return
+        try:
+            with _no_tie():
+                host.watch_child(self.pid, own_sessions_escape=not strict, group=self.pid if group else None)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                self.kill()
+            with contextlib.suppress(Exception):
+                self.wait(5)
             raise
 
     subprocess.Popen.__init__ = init
@@ -1387,8 +1472,9 @@ def _k32():
 def identity_of(handle):
     """{'started': creation time (FILETIME ticks), 'image': the program's full path} of a running process, read through
     an open handle; None when it has exited or can't be read."""
-    if os.name != 'nt':
-        return None
+    if os.name != 'nt':                         # `handle` is the pid there
+        ticks, image = host.process_stamp(handle), host.process_image(handle)
+        return {'started': ticks, 'image': image} if ticks is not None and image else None
     import ctypes
     from ctypes import wintypes
     k = _k32()
@@ -1438,7 +1524,7 @@ def verify_process(pid, started, image):
     if not pid:
         return 'gone', None
     if os.name != 'nt':
-        return ('unknown', None) if pid_alive(pid) else ('gone', None)
+        return _verify_elsewhere(int(pid), started, image)
     k = _k32()
     h, _err = _open(pid, PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME)
     if not h:                    # can't be opened this way: gone only when Windows says no such process
@@ -1459,6 +1545,57 @@ def verify_process(pid, started, image):
     finally:
         if not keep:
             k.CloseHandle(h)
+
+
+class VerifiedElsewhere:
+    """Verified, off Windows: a process file descriptor (pidfd), which goes on naming this process and no later one."""
+
+    def __init__(self, fd, pid):
+        self.handle, self.pid = fd, pid
+
+    def alive(self):
+        import select
+        return not select.select([self.handle], [], [], 0)[0]       # readable once the process has exited
+
+    def terminate(self, code=1):
+        import signal
+        try:
+            signal.pidfd_send_signal(self.handle, signal.SIGKILL)
+            return True
+        except OSError:
+            return False
+
+    def resume(self):
+        import signal
+        signal.pidfd_send_signal(self.handle, signal.SIGCONT)
+
+    def close(self):
+        if self.handle is not None:
+            os.close(self.handle)
+            self.handle = None
+
+
+def _verify_elsewhere(pid, started, image):
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return 'gone', None
+    except (AttributeError, OSError):
+        return ('unknown', None) if pid_alive(pid) else ('gone', None)
+    keep = False
+    try:
+        now = identity_of(pid)
+        if now is None:
+            return ('unknown', None) if pid_alive(pid) else ('gone', None)
+        if started is None or not image:
+            return 'unknown', None
+        if now['started'] != started or not _same_image(now['image'], image):
+            return 'gone', None                                          # the pid is someone else's now
+        keep = True
+        return 'alive', VerifiedElsewhere(fd, pid)
+    finally:
+        if not keep:
+            os.close(fd)
 
 
 def _new_job(breakaway=True):
@@ -1499,6 +1636,63 @@ def _new_job(breakaway=True):
 _CRASH_BEFORE_RECORD = None      # tests: called after the child is made and put in its job, before it is recorded
 
 
+# Off Windows the child waits at a gate before it runs the program: it reads one byte from a pipe this process holds
+# open, then becomes the program in place (same pid, same start time). EOF (this process died, or gave up) ends it.
+_GATE = ("import os,sys\n"
+         "r=int(sys.argv[1])\n"
+         "try:\n b=os.read(r,1)\nexcept OSError:\n b=b''\n"
+         "if b!=b'g':\n os._exit(75)\n"
+         "os.close(r)\n"
+         "os.execvp(sys.argv[2],sys.argv[2:])\n")
+
+
+def _spawn_recorded_elsewhere(args, record, **kw):
+    """spawn_recorded off Windows: the child is held at _GATE until record() has stored its identity (its pid, its start
+    time, and the program it is about to become), so it never runs unrecorded."""
+    import shutil as _shutil
+    argv = [args] if isinstance(args, (str, os.PathLike)) else list(args)
+    argv = [os.fspath(a) for a in argv]
+    if kw.pop('shell', False):
+        argv = ['/bin/sh', '-c', *argv]
+    program = os.fspath(kw.pop('executable', None) or argv[0])
+    env = kw.get('env')
+    found = program if os.sep in program else _shutil.which(program, path=(env or os.environ).get('PATH'))
+    if found and not os.path.isabs(found):
+        found = os.path.join(kw.get('cwd') or os.getcwd(), found)
+    image = os.path.realpath(found) if found else None
+    kw.pop('creationflags', None)
+    read_end, write_end = os.pipe()
+    try:
+        with _no_tie():
+            proc = subprocess.Popen([sys.executable, '-I', '-S', '-c', _GATE, str(read_end), program, *argv[1:]],
+                                    pass_fds=(*kw.pop('pass_fds', ()), read_end), **kw)
+    except BaseException:
+        os.close(write_end)
+        raise
+    finally:
+        os.close(read_end)
+    try:
+        if _CRASH_BEFORE_RECORD:
+            _CRASH_BEFORE_RECORD(proc)
+        ident = identity_of(proc.pid)
+        if ident is None:
+            raise OSError('the child ended before it was recorded')
+        record({'pid': proc.pid, 'started': ident['started'], 'image': image or ident['image']})
+        os.write(write_end, b'g')
+    except BaseException:
+        os.close(write_end)
+        write_end = None
+        with contextlib.suppress(Exception):
+            proc.wait(10)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        raise
+    finally:
+        if write_end is not None:
+            os.close(write_end)
+    return proc
+
+
 def spawn_recorded(args, record, **kw):
     """Start a program that outlives this process (a job worker's child) without ever leaving a running child unknown:
     it is created suspended inside a kill-on-close job object whose only handle this process holds; record(identity)
@@ -1508,9 +1702,7 @@ def spawn_recorded(args, record, **kw):
     as the child does, and a later worker can find it by its recorded identity. Any failure ends the child (it never
     ran) and raises. Returns the Popen."""
     if os.name != 'nt':
-        proc = subprocess.Popen(args, **kw)
-        record({'pid': proc.pid, 'started': None, 'image': None})
-        return proc
+        return _spawn_recorded_elsewhere(args, record, **kw)
     import ctypes
     from ctypes import wintypes
     k = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -1681,8 +1873,14 @@ def start_independent(args, cwd=None, env=None, creationflags=0, broker_first=Fa
     if env is None and inherit:
         env = dict(os.environ)
     if os.name != 'nt':
-        return subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True).pid
+        child = subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        if (creationflags or 0) & quiet_subprocess.BELOW_NORMAL_PRIORITY_CLASS:
+            try:
+                os.setpriority(os.PRIO_PROCESS, child.pid, quiet_subprocess.NICE)
+            except OSError:
+                pass
+        return child.pid
     flags = (creationflags or 0) | DETACHED_PROCESS
     order = ('broker', 'breakaway') if broker_first or _BROKER_TEST == 'force' else ('breakaway', 'broker')
     if _BROKER_TEST == 'force':
@@ -1855,16 +2053,24 @@ def _independent_launcher(spec_path):
 # ------------------------------------------------------------------ CLI
 
 def background_flags():
-    """Creation flags for a heavy job: below-normal priority on Windows (T52), which its child processes inherit."""
-    return getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) if os.name == 'nt' else 0
+    """Creation flags for a heavy job: below-normal priority (T52), which its child processes inherit (off Windows
+    quiet_subprocess turns the flag into a nice value)."""
+    if os.name != 'nt':
+        return quiet_subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    return getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
 
 
 def below_normal():
     """Put this process at below-normal priority, as background_flags() does for a program started with it: for a
     heavy job started some other way (an export worker started through WMI). The programs it starts after inherit it.
-    True when done (Windows)."""
+    True when done."""
     if os.name != 'nt':
-        return False
+        try:
+            if os.getpriority(os.PRIO_PROCESS, 0) < quiet_subprocess.NICE:
+                os.setpriority(os.PRIO_PROCESS, 0, quiet_subprocess.NICE)
+        except OSError:
+            return False
+        return True
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)

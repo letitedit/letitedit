@@ -119,7 +119,7 @@ def never_ship(rel, private=()):
     return None
 
 
-def _scan_binary(fh, rel, personal, brand, allowed):
+def _scan_binary(fh, rel, personal, brand, allowed, prefix=b""):
     """A program or data file: the terms as plain text, and as UTF-16 text (found in the file's even and odd bytes,
     which is where UTF-16 keeps ASCII letters)."""
     out = []
@@ -128,7 +128,8 @@ def _scan_binary(fh, rel, personal, brand, allowed):
     found = set()
     tail = b''
     while True:
-        block = fh.read(CHUNK)
+        block = prefix + fh.read(CHUNK - len(prefix))
+        prefix = b""
         if not block:
             break
         data = (tail + block).lower()
@@ -156,6 +157,12 @@ def _scan_binary(fh, rel, personal, brand, allowed):
 
 def scan_file(path, rel, personal, brand, allow, private=()):
     """Findings for one file: [(kind, rel, line, what)]; kind 'block', 'review' or 'count'."""
+    with open(path, 'rb') as fh:
+        return scan_stream(fh, rel, personal, brand, allow, private)
+
+
+def scan_stream(fh, rel, personal, brand, allow, private=()):
+    """Use the same public installer rules on a file or a forward-only archive member."""
     out = []
     why = never_ship(rel, private)
     if why:
@@ -165,12 +172,10 @@ def scan_file(path, rel, personal, brand, allow, private=()):
         if term.lower() in low_rel:
             out.append(('block', rel, 0, 'the file name contains a private term (%s...)' % term[:3]))
     allowed = [(rule[1].lower(), len(rule) > 2 and rule[2]) for rule in allow if fnmatch.fnmatchcase(low_rel, rule[0])]
-    with open(path, 'rb') as fh:
-        if not snapshot.is_text(fh.read(8192)):
-            fh.seek(0)
-            return out + _scan_binary(fh, rel, personal, brand, allowed)
-        fh.seek(0)
-        text = fh.read().decode('utf-8', 'replace')
+    prefix = fh.read(8192)
+    if not snapshot.is_text(prefix):
+        return out + _scan_binary(fh, rel, personal, brand, allowed, prefix)
+    text = (prefix + fh.read()).decode('utf-8', 'replace')
     low = text.lower()
 
     def hit(kind, i, what):

@@ -21,9 +21,10 @@ from pathlib import Path
 import numpy as np
 
 from letitedit.looks.style_import_stats import _r, _stats
+from letitedit.core import host  # noqa: E402
 
 VERSION = 12
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'style_import'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'style_import'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 THREADS = 4                     # decoder threads (the PC's rule: at most 4)
 MAX_FRAMES_MB = 260             # memory for the small grey frames kept for the whole video
@@ -1378,6 +1379,8 @@ def _bounded_text_once(stage, folder, budget_s, request):
                                    capture_output=True, timeout=15, check=False)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
+            else:
+                host.kill_tree(process.pid)
             process.kill()
             process.communicate(timeout=15)
             raise TimeoutError(f'{stage} exceeded {budget_s:g} seconds; this detail was not learned') from None

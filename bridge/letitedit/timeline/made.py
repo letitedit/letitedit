@@ -10,12 +10,17 @@ effect (vfx), a narrated line (voice).
 
 A recipe renders once into <project folder>/made (named by a hash of the recipe and the source files) and the result
 is placed like any clip. The recipe is stored on the clip (letitedit_ai:made), so reading the timeline shows the recipe
-and changing it re-renders. Renders use the full ffmpeg on this PC when there is one (drawtext, subtitles/ass, zoompan,
-xfade...), else the editor's own.
+and changing it re-renders. Renders use this PC's own full ffmpeg when there is one (media.own_full_ffmpeg), else the
+editor's. Text layers and graphs use media.text_ffmpeg, which checks the bundled filters on Linux and can fetch
+letitedit's full Windows build on first use. Their fonts
+come from text_fonts: the family and weight asked for, from letitedit's library, Google Fonts or this PC.
 """
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
+from letitedit.core import media  # noqa: E402
+from letitedit.timeline import text_fonts  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import hashlib
@@ -26,8 +31,7 @@ import subprocess
 from pathlib import Path
 
 MADE_PROP = 'letitedit_ai:made'
-APP_FFMPEG = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app'))) / 'ffmpeg.exe'
-FULL_FFMPEG = Path(os.environ.get('LETITEDIT_FULL_FFMPEG', Path.home() / '.local' / 'bin' / 'ffmpeg.exe'))
+APP_FFMPEG = host.app_program('ffmpeg', os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 RENDER_TIMEOUT = 900
 MAX_REVERSE_S = 30
@@ -50,7 +54,13 @@ def _generated_module(item):
 
 
 def ffmpeg_exe():
-    return FULL_FFMPEG if FULL_FFMPEG.exists() else APP_FFMPEG
+    return media.own_full_ffmpeg() or APP_FFMPEG
+
+
+def ffmpeg_for(*graphs):
+    """The FFmpeg for these filter graphs: one that draws text when they use drawtext, ass or subtitles (fetched on first
+    use if this PC has none; media.TextFFmpegMissing when it can't be had), else ffmpeg_exe()."""
+    return media.text_ffmpeg('text layers') if media.draws_text(*graphs) else ffmpeg_exe()
 
 
 def is_made(item):
@@ -189,8 +199,33 @@ def _digest(recipe, width, height, fps):
             files.append([clip, st.st_size, int(st.st_mtime)])
         except OSError:
             raise FileNotFoundError(f'no such file: {clip}') from None
-    key = json.dumps({'r': recipe, 'f': files, 'size': [width, height], 'fps': round(fps, 4), 'engine': 2}, sort_keys=True)
+    parts = {'r': recipe, 'f': files, 'size': [width, height], 'fps': round(fps, 4), 'engine': 2}
+    drawn = _text_fonts(recipe, width, height)[0]
+    if drawn:       # the faces handed to the renderer (or stood in): a render in other fonts is another render
+        parts['fonts'] = drawn
+    key = json.dumps(parts, sort_keys=True)
     return hashlib.sha1(key.encode()).hexdigest()[:16]
+
+
+def _text_fonts(recipe, width, height):
+    """(cache key parts, plain notes) for the fonts a recipe's text is drawn in; both empty when it draws none."""
+    kind = recipe.get('kind')
+    if kind == 'ass':
+        drawn = text_fonts.document(ass_document(recipe['script'], width, height))
+        return drawn.key, drawn.notes
+    stages = recipe.get('stages', []) if kind == 'fx' else [recipe] if kind == 'ffmpeg' else []
+    key, notes = [], []
+    for graph in [s.get(k) for s in stages for k in ('video', 'audio')]:
+        if media.draws_text(graph):
+            _, said, used = text_fonts.graph(graph)
+            key += used
+            notes += [n for n in said if n not in notes]
+    return key, notes
+
+
+def _noted(result, recipe, width, height):
+    notes = _text_fonts(recipe, width, height)[1]
+    return dict(result, notes=notes) if notes else result
 
 
 def _fit(width, height, fps, fit, alpha):
@@ -209,11 +244,14 @@ def _run(cmd, what):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding='utf-8', errors='replace',
                        timeout=RENDER_TIMEOUT, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
+        said = media.missing_text_filter(r.stderr, cmd[0])
+        if said:
+            raise media.TextFFmpegMissing(said)
         raise RuntimeError(f'{what} failed: {r.stderr.strip()[-1500:]}')
 
 
 def _has_audio(path):
-    ffprobe = APP_FFMPEG.with_name('ffprobe.exe')
+    ffprobe = APP_FFMPEG.with_name(host.exe('ffprobe'))
     r = subprocess.run([str(ffprobe), '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0',
                         str(path)], capture_output=True, text=True, creationflags=NO_WINDOW)
     return bool(r.stdout.strip())
@@ -221,7 +259,7 @@ def _has_audio(path):
 
 def render(recipe, width=1920, height=1080, fps=30.0, out_dir=None):
     """Render a recipe; returns {'path', 'cached', 'alpha'}."""
-    out_dir = Path(out_dir or Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'made')
+    out_dir = Path(out_dir or Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'made')
     if recipe['kind'] in GENERATED:
         return _gen(recipe['kind']).render_recipe(recipe, width, height, fps, out_dir)
     if recipe['kind'] in ('vfx', 'voice'):
@@ -237,7 +275,7 @@ def render(recipe, width=1920, height=1080, fps=30.0, out_dir=None):
     ext = '.png' if kind in ('freeze', 'still') else ('.mov' if alpha else '.mp4')
     path = out_dir / f'{kind}-{_digest(recipe, width, height, fps)}{ext}'
     if path.exists():
-        return {'path': str(path), 'cached': True, 'alpha': alpha}
+        return _noted({'path': str(path), 'cached': True, 'alpha': alpha}, recipe, width, height)
     tmp = path.with_name(path.stem + '.tmp' + ext)
     ff = ffmpeg_exe()
     vcodec = (['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le'] if alpha
@@ -259,7 +297,7 @@ def render(recipe, width=1920, height=1080, fps=30.0, out_dir=None):
             cmd += (['-af', 'areverse', *acodec] if _has_audio(recipe['clip']) else ['-an'])
             _run(cmd + [*vcodec, '-movflags', '+faststart', tmp], 'reverse')
         else:
-            cmd = [ff, '-hide_banner', '-y']
+            cmd = [ffmpeg_for(recipe.get('video'), recipe.get('audio')), '-hide_banner', '-y']
             for i in recipe['inputs']:
                 cmd += ['-ss', f"{i['in']:.3f}"]
                 if i.get('out') is not None:
@@ -288,7 +326,7 @@ def render(recipe, width=1920, height=1080, fps=30.0, out_dir=None):
                 parts = [x for x in (speed_a, chain) if x]
                 graph.append(f"[0:a]{','.join(parts) or 'anull'}[aout]")
                 maps += ['-map', '[aout]']
-            cmd += ['-filter_complex', ';'.join(graph), *maps, *vcodec]
+            cmd += ['-filter_complex', text_fonts.graph(';'.join(graph))[0], *maps, *vcodec]
             if len(maps) > 2:
                 cmd += [*acodec, '-ar', '48000']
             first = recipe['inputs'][0]
@@ -302,7 +340,7 @@ def render(recipe, width=1920, height=1080, fps=30.0, out_dir=None):
     finally:
         if tmp.exists():
             tmp.unlink()
-    return {'path': str(path), 'cached': False, 'alpha': alpha}
+    return _noted({'path': str(path), 'cached': False, 'alpha': alpha}, recipe, width, height)
 
 
 # ------------------------------------------------------------------ .ass text layers
@@ -341,9 +379,10 @@ def ass_document(script, width, height):
     return script
 
 
-def _fonts_dir():
-    d = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'Windows' / 'Fonts'
-    return d if d.is_dir() else None
+def ass_filter(fonts_folder):
+    """The filter that draws layer.ass (in the render's working folder) with the faces text_fonts prepared for it."""
+    vf = 'subtitles=layer.ass:alpha=1'
+    return vf + (f':fontsdir={text_fonts.option(fonts_folder)}' if fonts_folder else '')
 
 
 def render_ass(recipe, width, height, fps, out_dir):
@@ -353,16 +392,12 @@ def render_ass(recipe, width, height, fps, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f'ass-{_digest(recipe, width, height, fps)}.mov'
     if path.exists():
-        return {'path': str(path), 'cached': True, 'alpha': True}
-    ff = ffmpeg_exe()
-    if ff == APP_FFMPEG:
-        raise RuntimeError('.ass text layers need an ffmpeg with libass (not found at ' + str(FULL_FFMPEG) + ')')
-    vf = 'subtitles=layer.ass:alpha=1'
-    fonts = _fonts_dir()
-    if fonts is not None:
-        vf += ":fontsdir='" + str(fonts).replace('\\', '/').replace(':', '\\:') + "'"
+        return _noted({'path': str(path), 'cached': True, 'alpha': True}, recipe, width, height)
+    ff = media.text_ffmpeg('text layers')
+    vf = ass_filter(text_fonts.document(ass_document(recipe['script'], width, height)).folder)
     rate = f'{fps:.6f}'.rstrip('0').rstrip('.')
-    with tempfile.TemporaryDirectory() as d:
+    # Keep the render on the destination filesystem so publishing the completed layer is an atomic rename.
+    with tempfile.TemporaryDirectory(dir=out_dir.resolve()) as d:
         (Path(d) / 'layer.ass').write_text(ass_document(recipe['script'], width, height), encoding='utf-8')
         tmp = Path(d) / 'layer.mov'
         r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i',
@@ -370,9 +405,12 @@ def render_ass(recipe, width, height, fps, out_dir):
                             '-vf', vf, '-c:v', 'qtrle', '-pix_fmt', 'argb', str(tmp)], cwd=d, capture_output=True,
                            text=True, encoding='utf-8', errors='replace', timeout=RENDER_TIMEOUT, creationflags=NO_WINDOW)
         if r.returncode != 0 or not tmp.exists():
+            said = media.missing_text_filter(r.stderr, ff)
+            if said:
+                raise media.TextFFmpegMissing(said)
             raise RuntimeError('.ass text layer failed: ' + r.stderr.strip()[-1200:])
         os.replace(tmp, path)
-    return {'path': str(path), 'cached': False, 'alpha': True}
+    return _noted({'path': str(path), 'cached': False, 'alpha': True}, recipe, width, height)
 
 
 # ------------------------------------------------------------------ ffmpeg as an effect on a clip
@@ -496,12 +534,13 @@ def render_fx(recipe, width, height, fps, out_dir):
     ext = '.mp4' if picture else '.wav'
     path = out_dir / f'fx-{_digest(files, width, height, fps)}{ext}'
     if path.exists():
-        return {'path': str(path), 'cached': True, 'alpha': False}
+        return _noted({'path': str(path), 'cached': True, 'alpha': False}, files, width, height)
     sp = float(recipe.get('speed', 1.0))
     dur = (recipe['out'] - recipe['in']) / sp
     rate = f'{fps:.6f}'.rstrip('0').rstrip('.')
     image = Path(recipe['clip']).suffix.lower() in IMAGE_EXT
-    cmd = [ffmpeg_exe(), '-hide_banner', '-v', 'error', '-y']
+    graphs = [st.get(k) for st in recipe['stages'] for k in ('video', 'audio')]
+    cmd = [ffmpeg_for(*graphs), '-hide_banner', '-v', 'error', '-y']
     fixes = [st['fix'] for st in recipe['stages'] if 'fix' in st]
     fixed = {}
     if fixes:   # fix-in-post repairs of the source range (cached copies; the source file is only read)
@@ -566,17 +605,21 @@ def render_fx(recipe, width, height, fps, out_dir):
         raise ValueError('the ffmpeg effect left nothing to play (no picture and no sound)')
     tmp = path.with_name(path.stem + '.tmp' + ext)
     try:
-        r = subprocess.run([str(c) for c in cmd + ['-filter_complex', ';'.join(parts), *maps, '-t', f'{dur:.4f}',
+        wired = text_fonts.graph(';'.join(parts))[0]
+        r = subprocess.run([str(c) for c in cmd + ['-filter_complex', wired, *maps, '-t', f'{dur:.4f}',
                                                     *(['-movflags', '+faststart'] if picture else []), str(tmp)]],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=RENDER_TIMEOUT,
                            creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
         if r.returncode != 0 or not tmp.exists():
+            said = media.missing_text_filter(r.stderr, cmd[0])
+            if said:
+                raise media.TextFFmpegMissing(said)
             raise RuntimeError('ffmpeg effect failed: ' + r.stderr.strip()[-1500:] + '\n(filter graph: ' + ';'.join(parts) + ')')
         os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
-    return {'path': str(path), 'cached': False, 'alpha': False}
+    return _noted({'path': str(path), 'cached': False, 'alpha': False}, files, width, height)
 
 
 def _atempo(speed):

@@ -61,6 +61,17 @@ def detect():
             info["ram_gb"] = round(int(out.strip()) / 2**30)
         except ValueError:
             pass
+    elif sys.platform.startswith("linux"):
+        out = _run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+        match = re.search(r"^(.+?),\s*(\d+(?:\.\d+)?)\s*$", out, re.M)
+        if match:
+            info.update(gpu=match.group(1).strip(), vram_mb=int(float(match.group(2))))
+        try:
+            with open("/proc/meminfo", encoding="ascii", errors="replace") as fh:
+                total = next(line for line in fh if line.startswith("MemTotal:"))
+            info["ram_gb"] = round(int(total.split()[1]) / 2**20)
+        except (OSError, StopIteration, ValueError, IndexError):
+            pass
     elif sys.platform == "darwin":
         chip = _run(["sysctl", "-n", "machdep.cpu.brand_string"]).strip()
         mem = _run(["sysctl", "-n", "hw.memsize"]).strip()

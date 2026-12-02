@@ -544,6 +544,8 @@ def find(files=None, archive=None, words=None, script=None, phrase=None, ranges=
             if old.get('result_id') == result_id and all(os.path.exists(a['path'])
                                                          for a in old.get('preview_artifacts') or []):
                 old['reused'] = True
+                if not out_dir:
+                    _paths.record_stage_output(rfile)
                 return old
         except (OSError, ValueError):
             pass
@@ -624,6 +626,7 @@ def find(files=None, archive=None, words=None, script=None, phrase=None, ranges=
     tmp = rfile.with_name(f'result.{uuid.uuid4().hex[:6]}.tmp')
     tmp.write_text(json.dumps(res, indent=1, default=str), encoding='utf-8')
     os.replace(tmp, rfile)
+    _paths.record_stage_output(rfile)
     prog(1.0, 'done')
     return res
 

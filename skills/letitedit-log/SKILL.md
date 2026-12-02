@@ -120,12 +120,15 @@ group has `kept` and `why`, and the others are marked `junk: retake`. [ITE WOX-W
 
 ## 4. Brief requirements, mapped now
 **LOG-11 Map every hard requirement before the plan.** Do: find a source time for each `required_lines` and
-`must_keep` entry, each `claims` item (where it is said and how it is spelled), the `ending` (candidate lines or
+`must_keep` and typed `required_moments` entry, each `claims` item (where it is said and how it is spelled), the `ending` (candidate lines or
 shots), and each `protected` range (check it holds a whole, usable moment); mark `must_avoid` spans so no select can
 use them. Search with `letitedit_search` (words, picture, sound) and `letitedit_archive` (the person's indexed library)
 before you write `MISSING`. When: every job, at the log, not first at the gate. Not: never meet a requirement with a
 near miss; log it as `near` with what differs. Check: every requirement is `file@t`, `near` or `MISSING`; MISSING
 ones go into the story plan's pickup report. [GEN]
+For a semantic wish, keep `{"kind": "audiovisual", "description": "..."}` in `required_moments` and log the source
+range and the transcript or picture/sound evidence that delivers it. Do not turn a summary into a literal required
+line. Exact quotations use `required_lines` or `must_keep: [{"line": "..."}]`; source-range must-keeps use `source`, `from`, `to`.
 
 ## 5. Selects (`selects.json`; markers `sel:<beat>:<rank>`)
 Rank once letitedit-story has a draft beat list (or a rough one of your own).

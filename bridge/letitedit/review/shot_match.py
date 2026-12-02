@@ -42,6 +42,7 @@ from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import copy
@@ -59,8 +60,8 @@ import numpy as np
 
 SCHEMA_VERSION = 1
 ALGORITHM = 'shot_match/1.0'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'shot-match'
-FFPROBE = Path(_SAI_ROOT) / 'app' / 'ffprobe.exe'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'shot-match'
+FFPROBE = host.app_program('ffprobe', Path(_SAI_ROOT) / 'app')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 ROLE_PROP = 'letitedit_ai:role'           # hidden bookkeeping (edit_effects.HIDDEN): finds our own effect again
@@ -1355,7 +1356,7 @@ def settings(frames=5, strength=1.0, limits=None, correct=None, same_scene=False
 def _font(size, bold=False):
     from PIL import ImageFont
     try:
-        return ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf' if bold else r'C:\Windows\Fonts\arial.ttf', size)
+        return ImageFont.truetype(str(host.system_font('arialbd.ttf' if bold else 'arial.ttf')), size)
     except OSError:
         return ImageFont.load_default()
 
@@ -1431,7 +1432,7 @@ def _save_plan(report, suffix=''):
     f.parent.mkdir(parents=True, exist_ok=True)
     report['report_file'] = str(f)
     f.write_text(json.dumps(report, indent=1), encoding='utf-8')
-    return str(f)
+    return _paths.record_stage_output(str(f))
 
 
 BRIEF_METRICS = ('pairs_delta_e', 'pairs_exposure_stops', 'pairs_red_vs_green_pct', 'pairs_blue_vs_green_pct',

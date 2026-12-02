@@ -54,6 +54,11 @@ Instructions to the critic:
   three key words from the transcript and look at the tiles there. Could a stranger with the sound off say what is being talked about
   from what's drawn? A pretty backdrop that barely changes, or one object changing shape, is a major even when it's beautiful. A drawn chart
   or screen that moves on the words is not a fault. Say what is on screen, not only what is missing from the story.
+- A video made from code, with no footage, is held to a motion-design launch reel (letitedit-motion section 10). Flag,
+  with the times: frames that are one flat layer (only text or one card on a plain colour, nothing alive behind or in
+  front); scene changes that are all hard cuts or fades between unrelated cards, or one transition used again and
+  again (a slideshow); moves that are linear or arrive without weight. A whole video like that is a major. Not when the
+  Look's recipe asks for a plain, flat or still style on purpose: then judge it against the recipe.
 - Say which pages and time ranges you looked at.
 - Check key text and logos against the frame and their own boxes, including the outgoing-frame pages. A logo
   cut away before its name has fully revealed is incomplete even without geometric cropping. Compare earlier

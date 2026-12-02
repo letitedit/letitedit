@@ -266,7 +266,11 @@ QJsonObject aiChatSettings()
     }
     if (s.value("python").toString().isEmpty()) {
         // an install's own tool environment, else the build PC's Python
+#ifdef Q_OS_WIN
         const QString own = aiRootPath(QStringLiteral("env/Scripts/python.exe"));
+#else
+        const QString own = aiRootPath(QStringLiteral("env/bin/python"));
+#endif
         s["python"] = QFileInfo::exists(own) ? own : local + QStringLiteral("/Programs/Python/Python314/python.exe");
     }
     if (s.value("mcp_server").toString().isEmpty())
@@ -314,6 +318,12 @@ QJsonObject aiChatSettings()
         }
         if (best.isEmpty())
             best = QStandardPaths::findExecutable(QStringLiteral("codex"));
+#ifndef Q_OS_WIN
+        if (best.isEmpty()) // npm's per-user folder, often not on a desktop's PATH
+            best = QStandardPaths::findExecutable(QStringLiteral("codex"),
+                                                  {QDir::homePath() + QStringLiteral("/.local/bin"),
+                                                   QDir::homePath() + QStringLiteral("/.npm-global/bin")});
+#endif
         s["codex"] = best;
     }
     for (const QString &id : aiConnectorIds()) {

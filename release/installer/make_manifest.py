@@ -29,6 +29,7 @@ HF = 'https://huggingface.co'
 # relative to dest), 'hf-cache' (Hugging Face hub cache: dest/hub/models--org--name/snapshots/<rev>/<file> +
 # refs/main), 'single' (one file listed in bullets). tiers: hardware.py tiers on which the feature runs it locally
 # (gpu8 / gpu4 / cpu); env: the Python environment that runs it (None = bridge env or a program).
+DF_LINUX = 'https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl'
 ENTRIES = [
     dict(id='qwen3.5-4b', record='models/hf/SOURCE.md', section='Qwen/Qwen3.5-4B', layout='hf-cache', dest='models/hf',
          title='Qwen3.5-4B vision model', features=['footage log written by a local model (shot_log)'],
@@ -60,9 +61,15 @@ ENTRIES = [
          env='voice_dots'),
     dict(id='deepfilternet', record='models/deepfilternet/SOURCE.md', layout='single', dest='models/deepfilternet',
          title='DeepFilterNet voice clean-up', features=['voice clean-up (letitedit_fix)'],
-         tiers=['gpu8', 'gpu4', 'cpu'], env=None),
+         tiers=['gpu8', 'gpu4', 'cpu'], env=None,
+         # off Windows the entry's 'linux' goes over it (model_fetch.manifest): the same release's Linux program
+         linux=dict(origin=DF_LINUX, size_bytes=36417296, size_text='34.7 MB', files=[dict(
+             path=DF_LINUX.rsplit('/', 1)[-1], url=DF_LINUX, bytes=36417296,
+             sha256='70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da',
+             hash_source='downloaded 2026-11-28 (T392)', executable=True)])),
     dict(id='ffmpeg-vidstab', record='models/ffmpeg-vidstab/SOURCE.md', layout='single', dest='models/ffmpeg-vidstab',
-         title='FFmpeg 8.1 with vid.stab', features=['shake fix (letitedit_fix stabilise)'],
+         title='FFmpeg 8.1 with vid.stab',
+         features=['shake fix (letitedit_fix stabilise)', 'text layers ({ass}, drawtext and subtitles filters)'],
          tiers=['gpu8', 'gpu4', 'cpu'], env=None, extract='extracted',
          # BtbN's 'latest' file is rebuilt every day: the manifest pins the dated autobuild of the same FFmpeg commit
          # (n8.1.3-18-g46d899d7a0, built 2026-10-19; size and SHA-256 from GitHub's release asset digest) and falls
@@ -418,6 +425,8 @@ def build_entry(spec, root, check_hashes, report):
             report.append(f"{e['id']}: {f['path']} has no URL")
     e['size_bytes'] = sum(f.get('bytes') or 0 for f in e['files'])
     e['size_text'] = human(e['size_bytes'])
+    if spec.get('linux'):
+        e['linux'] = spec['linux']
     return e
 
 

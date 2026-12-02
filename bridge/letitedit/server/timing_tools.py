@@ -14,7 +14,7 @@ from typing import Literal
 import letitedit.server.compact_reply as compact_reply
 import letitedit.timing.timing_views as timing_views
 
-RESULTS = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'timing' / 'results'
+RESULTS = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'timing' / 'results'
 BRIEF_LIST = 60          # lists longer than this are cut in detail='brief' (the full result is in result_file)
 
 DOC = """Timing, motion and rhythm of an edit or a video as numbers and pictures you can read: where the cuts are

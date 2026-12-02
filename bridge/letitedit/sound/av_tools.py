@@ -20,6 +20,7 @@ Times are seconds.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import json
@@ -36,9 +37,9 @@ from pathlib import Path
 import numpy as np
 
 HERE = _paths.BRIDGE
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-MELT = APP / 'melt.exe'
-MODELS = Path(os.environ.get('LETITEDIT_VFX', (_SAI_ROOT + '\\vfx'))) / 'models'
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+MELT = host.app_program('melt', APP)
+MODELS = Path(os.environ.get('LETITEDIT_VFX', os.path.join(_SAI_ROOT, 'vfx'))) / 'models'
 VITTRACK = MODELS / 'vittrack_2023sep.onnx'
 YUNET = MODELS / 'yunet_2023mar.onnx'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -58,6 +59,7 @@ def _out_dir(kind, out_dir=None):
         d = Path(out_dir)
     else:
         d = Path(tempfile.gettempdir()) / 'letitedit_ai' / kind / (time.strftime('%Y%m%d-%H%M%S') + f'-{uuid.uuid4().hex[:4]}')
+        return _paths.create_tool_output_folder(d)
     d.mkdir(parents=True, exist_ok=True)
     return d
 

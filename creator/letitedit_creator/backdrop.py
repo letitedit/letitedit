@@ -49,7 +49,10 @@ def browser():
     for p in EDGE_CANDIDATES:
         if Path(p).exists():
             return p
-    found = shutil.which("msedge") or shutil.which("chrome") or shutil.which("chromium")
+    names = ("msedge", "chrome", "chromium")
+    if os.name != "nt":   # the Linux names, searched only off Windows
+        names += ("google-chrome", "chromium-browser", "microsoft-edge")
+    found = next(filter(None, map(shutil.which, names)), None)
     if not found:
         raise RuntimeError("no Edge/Chrome found to render the screen; pass an image instead")
     return found

@@ -9,6 +9,7 @@ Nothing here needs the editor window or changes the project:
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import contextlib
@@ -32,11 +33,11 @@ import letitedit.timeline.timeline_model as tm
 
 font_env.ensure()  # melt loads the font library itself (LETITEDIT_FONT_DIRS), whatever Windows loaded at sign-in
 
-APP = Path((_SAI_ROOT + '\\app'))
-MELT = APP / 'melt.exe'
-FFMPEG = APP / 'ffmpeg.exe'
-FFPROBE = APP / 'ffprobe.exe'
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+APP = Path(os.path.join(_SAI_ROOT, 'app'))
+MELT = host.app_program('melt', APP)
+FFMPEG = host.app_program('ffmpeg', APP)
+FFPROBE = host.app_program('ffprobe', APP)
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 NO_WINDOW = 0x08000000
 
 
@@ -132,7 +133,7 @@ def _live_snapshot():
 
 def _work(kind):
     d = CACHE / kind / f'{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:6]}'
-    d.mkdir(parents=True, exist_ok=True)
+    d = _paths.create_tool_output_folder(d)
     import letitedit.core.cache_budget as cache_budget
     cache_budget.trim_soon(CACHE)     # T95: every new folder trims old ones, beside this call
     return d
@@ -388,8 +389,8 @@ def storyboard(project, per_page=15, tile_h=340, page_w=1800, per_shot=3, start_
     pngs = render_frames(timeline, path, picks, work)
     W, H = timeline.profile['width'], timeline.profile['height']
     try:
-        font = ImageFont.truetype(r'C:\Windows\Fonts\arial.ttf', 15)
-        bold = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf', 15)
+        font = ImageFont.truetype(str(host.system_font('arial.ttf')), 15)
+        bold = ImageFont.truetype(str(host.system_font('arialbd.ttf')), 15)
     except OSError:
         font = bold = ImageFont.load_default()
     text_h, gap = 44, 8
@@ -1780,26 +1781,35 @@ def _caption_position_findings(script, es, frame, layout, project, cue_ink, add)
         import letitedit.pictures.caption_layout as cl
         if any(cl.covers_face_part(ink, box, pts) for box, pts in faces or []):
             add(a, f'caption covers the face or mouth: "{text[:60]}"')
-    # Where the room is: below the lowest chin in the video, down to the area TikTok and Shorts leave free (Reels' ad
-    # guidance, the bottom 35%, is not applied here). Captions sitting well above the middle of that room, close under
-    # the face, are one finding for the video, with the place to put them.
+    # Where the room is in each cue's own frame: below its lowest chin, down to the area TikTok and Shorts leave free
+    # (Reels' ad guidance, the bottom 35%, is not applied here). Ink clear between faces belongs to a split's seam,
+    # not the lower speaker's room. Actual face coverage is checked above in every layout.
     try:
         import letitedit.pictures.caption_layout as cl
-        chins = [box[3] for faces in seen.values() for box, _ in faces]
-        if chins and entries and frame.h > frame.w * 1.05:
-            top, bottom = max(chins), cl.frame_spec(script['profile'], 'tiktok').safe[3]
-            centre = (top + bottom) / 2
-            heights = sorted(ink[3] - ink[1] for _, _, ink, _ in entries)
-            if bottom - top >= 1.5 * heights[len(heights) // 2]:
-                high = [(a, ink) for a, _, ink, _ in sorted(entries) if (ink[1] + ink[3]) / 2 < centre - 0.05 * frame.h]
-                if high:
-                    mid = sorted((ink[1] + ink[3]) / 2 for _, ink in high)[len(high) // 2]
-                    add(high[0][0], f'captions sit high: {len(high)} of {len(entries)} are centred at about '
-                        f'{100 * mid / frame.h:.0f}% of the frame height, close under the face, while the room below '
-                        f'the lowest chin ({100 * top / frame.h:.0f}%) down to where the apps cover the picture '
-                        f'({100 * bottom / frame.h:.0f}%) has its middle at {100 * centre / frame.h:.0f}%; '
-                        f'put them there, one place for the whole video (letitedit_caption_fit places them at '
-                        f'"free"; this check cannot see a hand or a graphic that needs that spot)')
+        if entries and frame.h > frame.w * 1.05:
+            bottom = cl.frame_spec(script['profile'], 'tiktok').safe[3]
+            high = []
+            for a, b, ink, _ in sorted(entries):
+                faces = seen.get(round((a + b) / 2, 2)) or []
+                if not faces:
+                    continue
+                if (any(box[3] <= ink[1] for box, _ in faces)
+                        and any(box[1] >= ink[3] for box, _ in faces)):
+                    continue
+                top = max(box[3] for box, _ in faces)
+                centre = (top + bottom) / 2
+                if (bottom - top >= 1.5 * (ink[3] - ink[1])
+                        and (ink[1] + ink[3]) / 2 < centre - 0.05 * frame.h):
+                    high.append((a, ink, top, centre))
+            if high:
+                at, _, top, centre = high[0]
+                mid = sorted((ink[1] + ink[3]) / 2 for _, ink, _, _ in high)[len(high) // 2]
+                add(at, f'captions sit high: {len(high)} of {len(entries)} are centred at about '
+                    f'{100 * mid / frame.h:.0f}% of the frame height; at {fmt(at)}, the room below '
+                    f'the lowest chin ({100 * top / frame.h:.0f}%) down to where the apps cover the picture '
+                    f'({100 * bottom / frame.h:.0f}%) has its middle at {100 * centre / frame.h:.0f}% '
+                    f'(measured in each caption\'s own frame; this check cannot see a hand or a graphic '
+                    f'that needs that spot)')
     except Exception:  # noqa: BLE001 - a placement this cannot measure is not called a fault
         pass
 
@@ -2123,7 +2133,7 @@ def graphic_overlaps(timeline, graphics=None, limit=40):
     return out
 
 
-YUNET = Path(os.environ.get('LETITEDIT_VFX', (_SAI_ROOT + '\\vfx'))) / 'models' / 'yunet_2023mar.onnx'
+YUNET = Path(os.environ.get('LETITEDIT_VFX', os.path.join(_SAI_ROOT, 'vfx'))) / 'models' / 'yunet_2023mar.onnx'
 
 
 _FACE_DETECTORS = {}

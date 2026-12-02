@@ -22,6 +22,7 @@ Every chunk's frame count is checked; the joined preview must have exactly the r
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import hashlib
@@ -35,9 +36,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-MELT, FFMPEG, FFPROBE = APP / 'melt.exe', APP / 'ffmpeg.exe', APP / 'ffprobe.exe'
-CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+MELT, FFMPEG, FFPROBE = host.app_program('melt', APP), host.app_program('ffmpeg', APP), host.app_program('ffprobe', APP)
+CACHE_ROOT = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 CHUNKS = CACHE_ROOT / 'timing' / 'chunks'
 PREVIEWS = CACHE_ROOT / 'timing' / 'previews'
 AUDIO = CACHE_ROOT / 'timing' / 'audio'

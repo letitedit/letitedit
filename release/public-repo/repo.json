@@ -1,0 +1,8 @@
+{
+ "description": "Your AI edits. You edit. Same timeline. Free, open-source video editor with MCP, Python and automation tools. Bring your own AI.",
+ "homepage": "https://letitedit.app",
+ "topics": ["video-editor", "ai-video-editor", "open-source", "shotcut", "mlt", "claude-code", "codex", "local-ai", "shorts", "captions", "windows", "mcp", "mcp-server", "python", "ffmpeg", "opentimelineio", "video-automation", "ai-agents"],
+ "settings": {"has_issues": true, "has_discussions": true, "has_projects": false, "has_wiki": false},
+ "fork_pr_approval": "first_time_contributors",
+ "discord_invite": "https://discord.gg/XunSm28cjF"
+}

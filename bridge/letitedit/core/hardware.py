@@ -39,9 +39,10 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from letitedit.core import host
 
-SETTINGS = Path(os.environ.get('LETITEDIT_SETTINGS', (_SAI_ROOT + '\\settings.json')))
-MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', (_SAI_ROOT + '\\models')))
+SETTINGS = Path(os.environ.get('LETITEDIT_SETTINGS', os.path.join(_SAI_ROOT, 'settings.json')))
+MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 DEFAULTS = {
@@ -158,6 +159,11 @@ def _ram():
                     ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
                     ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
                     ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+    if not host.WINDOWS:
+        total, available = host.memory_total(), host.memory_free()[0]
+        if total is None or available is None:
+            return None, None
+        return round(total / 1024 ** 3, 1), round(available / 1024 ** 3, 1)
     try:
         m = MS()
         m.dwLength = ctypes.sizeof(MS)
@@ -290,7 +296,7 @@ def check(refresh=False, torch=False, ttl_s=None, gpu8_mb=None, gpu4_mb=None, _r
         gpus = _nvidia_smi()
         ram, ram_free = _ram()
         r = {'gpu': gpus, 'nvidia': bool(gpus), 'cpu_cores': os.cpu_count(), 'ram_gb': ram, 'ram_free_gb': ram_free,
-             'disk': _disks([MODELS_HOME, os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))])}
+             'disk': _disks([MODELS_HOME, os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))])}
         best = max(gpus, key=lambda g: g['total_mb']) if gpus else None
         r['gpu_total_mb'] = best['total_mb'] if best else None
         r['gpu_free_mb'] = best['free_mb'] if best else None

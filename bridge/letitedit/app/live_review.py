@@ -20,6 +20,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -41,7 +42,7 @@ def _pid_alive(pid):
             os.kill(int(pid), 0)
         except OSError:
             return False
-        return True
+        return not host.exited(pid)
     import ctypes
     kernel = ctypes.windll.kernel32
     handle = kernel.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION

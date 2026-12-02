@@ -25,6 +25,40 @@ DEVICE_WORDS = {
 }
 # what a Look measured beside its recipe (Learn and Import a style save them; a library Look has only its recipe)
 MEASUREMENTS = ('visual.json', 'lighting.json', 'grade.json', 'sound.json', 'sources.json', 'graphic-kit.json')
+
+
+def look_files(identity, given=()):
+    """One Look's own files: its recipe, its shared recipe and the named measurements beside a recipe (from the
+    offered Look `identity` and any recipe paths in `given`). Never a whole folder of Looks."""
+    from letitedit.looks import looks
+    files = [Path(p) for p in given if p and Path(p).is_absolute()]
+    recipes = [p for p in files if p.name.lower() == 'recipe.md']
+    if identity and identity not in ('auto', 'none', 'freestyle'):
+        card = looks.offered(identity) or {}
+        if card.get('recipe'):
+            recipe = Path(card['recipe'])
+            files.append(recipe)
+            recipes.append(recipe)
+        if card.get('recipe_shared'):
+            files.append(Path(card['recipe_shared']))
+    for recipe in recipes:
+        for name in MEASUREMENTS:
+            measured = recipe.with_name(name)
+            if not measured.is_symlink() and measured.is_file():
+                files.append(measured)
+    return list(dict.fromkeys(map(str, files)))
+
+
+def theme_files(theme_id):
+    """A chosen Theme's recipe and shared recipe; nothing for no Theme or one that isn't offered."""
+    from letitedit.looks import looks
+    if not theme_id:
+        return []
+    try:
+        theme = next((t for t in looks.catalog().get('themes') or [] if t.get('id') == theme_id), None) or {}
+    except (OSError, ValueError):
+        return []
+    return [str(Path(theme[k])) for k in ('recipe', 'recipe_shared') if theme.get(k) and Path(theme[k]).is_absolute()]
 # a measured file's own identity, not a device to place
 FILE_KEYS = {'format', 'version', 'reference_sha256', 'duration_s', 'limits', 'from', 'skipped_samples'}
 # recipe sections about the footage, where the Look fits, its format, its limits or what it must not do: not devices

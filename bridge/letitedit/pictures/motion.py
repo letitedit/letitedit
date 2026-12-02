@@ -21,6 +21,7 @@ carries the 'generated' metadata (gen_common) and a sidecar <file>.json with the
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import contextlib
@@ -38,13 +39,14 @@ from pathlib import Path
 
 import letitedit.pictures.gen_common as gc
 
-MOTION = Path(os.environ.get('LETITEDIT_MOTION', (_SAI_ROOT + '\\motion')))
+MOTION = Path(os.environ.get('LETITEDIT_MOTION', os.path.join(_SAI_ROOT, 'motion')))
 BLOCKS = MOTION / 'blocks'
 RUNTIME = MOTION / 'runtime' / 'motion.js'
 CANVAS_RENDER = MOTION / 'runtime' / 'canvas-render.js'
 PLUS = MOTION / 'runtime' / 'motion-plus.js'   # springs, curves, camera (3 Nov); loaded into every page, hashed only when used
 DRAW = MOTION / 'runtime' / 'draw.js'          # scene drawing helpers (M.draw): in a page only when its script uses them
 WORLD = MOTION / 'runtime' / 'world.js'         # pictures, a camera that never stops, the page check (M.world): as M.draw, in a page only when used
+CRAFT = MOTION / 'runtime' / 'craft.js'         # the motion-craft kit (M.craft, T396): 3D rig, atmospheres, cards, kinetic type, transitions; as M.draw
 LOOKS = MOTION / 'runtime' / 'looks'           # drawing hands (M.look.<name>): each in a page, and in its hash, only when its script names it
 SHADER_RUNTIME = MOTION / 'runtime' / 'shaders.js'
 SHADERS = MOTION / 'runtime' / 'shaders'
@@ -56,7 +58,7 @@ _PLUS_NAMES = re.compile(r"\bM\s*\.\s*(?:spring|springSettle|springEase|bezier|s
 ENGINE = MOTION / 'engine' / 'node_modules' / 'hyperframes' / 'bin' / 'hyperframes.mjs'
 CHROME_ROOT = MOTION / 'chrome'
 CACHE = gc.CACHE / 'motion'
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 NO_WINDOW = gc.NO_WINDOW
 WORKERS = 2                 # Chrome workers per render (each ~256 MB); the PC rule is one heavy job at a time
 CANVAS_PAGES = 4            # pages drawing a canvas scene at once (the PC rule: 4 threads)
@@ -93,7 +95,7 @@ def _version_tuple(text):
 
 
 def node_exe():
-    own = MOTION / 'node' / 'node.exe'
+    own = MOTION / 'node' / 'node.exe' if host.WINDOWS else MOTION / 'node' / 'bin' / 'node'
     found = str(own) if own.exists() else shutil.which('node')
     if not found:
         raise RuntimeError('Node.js is missing: motion clips need motion\\node\\node.exe (the installer puts it there) '
@@ -130,7 +132,9 @@ def browser_version(path):
     """The version of an installed Edge/Chrome: its newest version-named folder beside the exe ('156.0.4314.50'),
     the shell's from its folder name; '' when unknown."""
     p = Path(path)
-    m = re.search(r'(\d+\.\d+\.\d+\.\d+)', str(p.parent.parent.name if p.parent.name.endswith('-win64') else ''))
+    m = re.search(r'(\d+\.\d+\.\d+\.\d+)',
+                  str(p.parent.parent.name if p.parent.name.endswith(('-win64',) if host.WINDOWS else ('-win64', '-linux64'))
+                      else ''))
     if m:
         return m.group(1)
     try:
@@ -143,6 +147,8 @@ def browser_version(path):
 def installed_browsers():
     """Chromium browsers on this PC motion clips can draw with, in the order they are used:
     [{'kind': shell | edge | chrome, 'path', 'version'}]. Edge/Chrome builds older than BROWSER_MIN_MAJOR are left out."""
+    if not host.WINDOWS:
+        return _usable_browsers(_system_browsers())
     env = os.environ
     pf, pf86 = env.get('ProgramFiles', r'C:\Program Files'), env.get('ProgramFiles(x86)', r'C:\Program Files (x86)')
     local = env.get('LOCALAPPDATA', '')
@@ -152,6 +158,18 @@ def installed_browsers():
              *[('edge', os.path.join(b, 'Microsoft', 'Edge', 'Application', 'msedge.exe')) for b in (pf86, pf, local) if b],
              ('chrome', _app_path('chrome.exe')),
              *[('chrome', os.path.join(b, 'Google', 'Chrome', 'Application', 'chrome.exe')) for b in (pf, pf86, local) if b]]
+    return _usable_browsers(cands)
+
+
+def _system_browsers():
+    """Off Windows: the candidates, in order: the shell in motion/chrome, then Edge, Chrome or Chromium on PATH."""
+    shell = sorted(CHROME_ROOT.glob('chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell'))
+    return [('shell', str(shell[-1]) if shell else None),
+            *[('edge', shutil.which(n)) for n in ('microsoft-edge', 'microsoft-edge-stable')],
+            *[('chrome', shutil.which(n)) for n in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')]]
+
+
+def _usable_browsers(cands):
     out, seen = [], set()
     for kind, path in cands:
         if not path or os.path.normcase(path) in seen or not os.path.isfile(path):
@@ -278,7 +296,7 @@ def engine_env():
     env.update({'HYPERFRAMES_NO_TELEMETRY': '1', 'DO_NOT_TRACK': '1', 'HYPERFRAMES_NO_UPDATE_CHECK': '1',
                 'HYPERFRAMES_NO_AUTO_INSTALL': '1', 'HYPERFRAMES_SKIP_SKILLS': '1',
                 'HYPERFRAMES_NO_PREVIEW_DISCOVERY': '1', 'HYPERFRAMES_BROWSER_PATH': browser_exe(),
-                'HYPERFRAMES_FFMPEG_PATH': str(APP / 'ffmpeg.exe'), 'HYPERFRAMES_FFPROBE_PATH': str(APP / 'ffprobe.exe'),
+                'HYPERFRAMES_FFMPEG_PATH': str(host.app_program('ffmpeg', APP)), 'HYPERFRAMES_FFPROBE_PATH': str(host.app_program('ffprobe', APP)),
                 'HYPERFRAMES_EXTRACT_CACHE_DIR': str(CACHE / 'extract'), 'NO_COLOR': '1',
                 # On Windows the engine takes a snapshot of every ancestor process when a render starts and cancels
                 # ("render_cancelled_parent_exited") when any of them goes. Our exports are background jobs started
@@ -390,6 +408,8 @@ def _kill_tree(proc):
     """The engine process, its browsers and everything they started."""
     if os.name == 'nt':
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        host.kill_tree(proc.pid)
     proc.kill()
 
 
@@ -632,9 +652,15 @@ def uses_world(s):
     return bool(s.get('script')) and bool(re.search(r'\bM\s*\.\s*world\b', s['script']))
 
 
+def uses_craft(s):
+    """True when the script reaches for the motion-craft kit (M.craft), which then rides along in the page."""
+    return bool(s.get('script')) and bool(re.search(r'\bM\s*\.\s*craft\b', s['script']))
+
+
 def uses_plus(s):
-    """True when the script uses something motion-plus.js added (springs, new curves, the camera, M.draw)."""
-    return bool(s.get('script')) and bool(_PLUS_NAMES.search(s['script']))
+    """True when the script uses something motion-plus.js added (springs, new curves, the camera, M.draw), or M.craft,
+    which is built on them."""
+    return bool(s.get('script')) and (bool(_PLUS_NAMES.search(s['script'])) or uses_craft(s))
 
 
 _LOOK_USE = re.compile(r"\bM\s*\.\s*look\b(\s*\.\s*([A-Za-z_]\w*))?")
@@ -718,6 +744,8 @@ def digest(s, width, height, fps, saved=None):
         parts['draw'] = _part(saved, 'draw', DRAW)
     if uses_world(s):
         parts['world'] = _part(saved, 'world', WORLD)
+    if uses_craft(s):
+        parts['craft'] = _part(saved, 'craft', CRAFT)
     used = looks_used(s)
     if used:                  # the same promise: a scene that names no hand keeps the digest it always had
         parts['looks'] = {n: _hand_text(saved, n) for n in used}
@@ -840,7 +868,7 @@ html, body {{ margin: 0; padding: 0; background: transparent; }}
 <script>window.LIM_SPEC = {safe(spec_js)};</script>
 <script>{safe(_part(saved, 'rt', RUNTIME))}</script>
 <script>{safe(_part(saved, 'plus', PLUS))}</script>
-{('<script>' + safe(_part(saved, 'draw', DRAW)) + '</script>') if uses_draw(s) else ''}{('<script>' + safe(_part(saved, 'world', WORLD)) + '</script>') if uses_world(s) else ''}{''.join('<script>' + safe(_hand_text(saved, n)) + '</script>' for n in looks_used(s))}{''.join(shader_js)}<script>{safe(block_js)}</script>
+{('<script>' + safe(_part(saved, 'draw', DRAW)) + '</script>') if uses_draw(s) else ''}{('<script>' + safe(_part(saved, 'world', WORLD)) + '</script>') if uses_world(s) else ''}{('<script>' + safe(_part(saved, 'craft', CRAFT)) + '</script>') if uses_craft(s) else ''}{''.join('<script>' + safe(_hand_text(saved, n)) + '</script>' for n in looks_used(s))}{''.join(shader_js)}<script>{safe(block_js)}</script>
 <script>M.start();</script>
 </body></html>
 """
@@ -859,7 +887,7 @@ def _page_text(page):
 
 
 def saved_parts(page, s):
-    """What a page built by build_page carries: {'rt', 'plus', 'draw', 'world', 'looks': {name: text}, 'kit'}. Only the pieces
+    """What a page built by build_page carries: {'rt', 'plus', 'draw', 'world', 'craft', 'looks': {name: text}, 'kit'}. Only the pieces
     it has. None when there is no such page, or it is not laid out as build_page writes it."""
     try:
         html = _page_text(page)
@@ -870,7 +898,7 @@ def saved_parts(page, s):
         return None
     scripts = [x.replace('<\\/script', '</script') for x in re.findall(r'<script>(.*?)</script>', html[first:last], re.S)]
     named = looks_used(s)
-    extras = ['draw'] * uses_draw(s) + ['world'] * uses_world(s)
+    extras = ['draw'] * uses_draw(s) + ['world'] * uses_world(s) + ['craft'] * uses_craft(s)
     middle = scripts[2:-1]
     shader_names = shaders_used(s)
     tail = len(extras) + len(named) + (1 + len(shader_names) if uses_shaders(s) else 0)
@@ -920,7 +948,7 @@ def saved_page(page, width, height, work, fps=None):
 def differs_from_this_pc(saved, s):
     """What a scene's saved copy has that this PC's files don't: {'motion runtime': 'changed', 'paperCraft': 'gone'}."""
     out = {}
-    for key, file, label in (('rt', RUNTIME, 'motion runtime'), ('plus', PLUS, 'motion additions'), ('draw', DRAW, 'M.draw'), ('world', WORLD, 'M.world')):
+    for key, file, label in (('rt', RUNTIME, 'motion runtime'), ('plus', PLUS, 'motion additions'), ('draw', DRAW, 'M.draw'), ('world', WORLD, 'M.world'), ('craft', CRAFT, 'M.craft')):
         if key in (saved or {}) and (not file.exists() or file.read_text(encoding='utf-8') != saved[key]):
             out[label] = 'changed' if file.exists() else 'gone'
     for name, text in ((saved or {}).get('looks') or {}).items():
@@ -1055,6 +1083,8 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
     sheet_path = path.with_name(path.name + '.sheet.jpg')
     if path.exists() and (Path(str(path) + '.json').exists() or (path / 'generated.json').exists()):
         _carry_credits(path, s)
+        _paths.record_stage_outputs(path, str(path) + '.json' if s['format'] != 'png' else None,
+                                    sheet_path if sheet_path.exists() else None)
         return {'path': str(path), 'cached': True, 'alpha': s['format'] != 'mp4', 'format': s['format'],
                 'sheet': str(sheet_path) if sheet_path.exists() else None, 'spec': s,
                 'sidecar': str(path) + '.json' if s['format'] != 'png' else str(path / 'generated.json')}
@@ -1106,6 +1136,7 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
         pass
     shutil.rmtree(work, ignore_errors=True)
     _carry_credits(path, s)
+    _paths.record_stage_outputs(path, side, sheet)
     return {'path': str(path), 'cached': False, 'alpha': s['format'] != 'mp4', 'format': s['format'],
             'seconds': round(time.time() - t0, 1), 'sheet': sheet, 'sidecar': side, 'spec': s,
             'missing_fonts': built['missing_fonts']}

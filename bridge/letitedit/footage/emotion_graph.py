@@ -55,7 +55,7 @@ from pathlib import Path
 import numpy as np
 
 VERSION = 1
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'emotion'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'emotion'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VIDEO_EXT = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.m2ts', '.webm', '.mxf'}
 

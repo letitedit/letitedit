@@ -37,6 +37,7 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.timeline.render_queue`
 - `letitedit.timeline.split_edit`
 - `letitedit.timeline.stack`
+- `letitedit.timeline.text_fonts`
 - `letitedit.timeline.timeline_model`
 - `letitedit.timeline.timeline_speech`
 

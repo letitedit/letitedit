@@ -137,6 +137,17 @@ def resolve(picture):
     return path, [at or 0], None
 
 
+def look_recipe(look_id):
+    """The named Look's recipe text, or None when no Look is named: Auto ("Let the AI pick") names none, as in a Short."""
+    import letitedit.looks.looks as looks
+    if not look_id or look_id == looks.AI_PICKS:
+        return None
+    try:
+        return looks.read(look_id)['recipe_text']
+    except KeyError as exc:
+        raise state.StudioError('look_unknown', 'The requested Look is not available.', retry='after_change') from exc
+
+
 def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase='layout'):
     """guidance: the unmet prefers' reasons, for check's one redo (phase 'layout_redo')."""
     inp, folder = job['inputs'], work(job_dir)
@@ -160,13 +171,8 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
             data['candidates'].append({'index': index, 'path': str(Path(source).resolve()), 'at': at,
                                        'moment_id': mid, 'working': str(target), 'preview': str(preview),
                                        'width': width, 'height': height})
-    look = ''
-    if inp.get('look_id'):
-        import letitedit.looks.looks as looks
-        try:
-            look = looks.read(inp['look_id'])['recipe_text']
-        except KeyError as exc:
-            raise state.StudioError('look_unknown', 'The requested Look is not available.', retry='after_change') from exc
+    look = look_recipe(inp.get('look_id'))
+    if look is not None:
         data['look_hash'] = hashlib.sha256(look.encode()).hexdigest()[:16]
     family_names = (inp.get('brand_kit') or {}).get('fonts') or []
     # Names only from the installed catalog: no first-use font download.
@@ -188,7 +194,7 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
                 '\n') if guidance else '') +
               json.dumps({'layout': inp['layout'], 'text': text, 'candidates': [
                   {'candidate': n, 'source_index': c['index']} for n, c in enumerate(data['candidates'])],
-                  'brand_kit': inp.get('brand_kit'), 'look_recipe': look}, ensure_ascii=False))
+                  'brand_kit': inp.get('brand_kit'), 'look_recipe': look or ''}, ensure_ascii=False))
     judgment = ai.ask({**job, 'ai': data['ai_choice']}, folder, phase, prompt,
                       [c['preview'] for c in data['candidates']], check)
     chosen = []

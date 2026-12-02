@@ -15,6 +15,9 @@
 #include "letitedit/chat/newvideotools.h"
 #include "letitedit/chat/aicodexprobe.h"
 #include "letitedit/chat/stagesessionsline.h"
+#include "util.h"
+
+#include <QStandardPaths>
 
 static void aiVoiceTurnDone(AiChat *c);
 static void aiChatShowActiveModel(AiChat *c);
@@ -30,6 +33,28 @@ static bool aiChatStart(AiChat *c);
 static void aiChatRefreshChoices(AiChat *c);
 static QJsonObject aiLeanRecord(AiChat *c);
 static void aiLeanLoad(AiChat *c, const QJsonObject &lean);
+
+// Our launcher's library and Qt folders, taken out of what an AI program inherits: the programs it starts are the
+// system's own, and a newer system's programs can't run with our libraries (Linux; nothing is set on Windows).
+static void aiCleanChildEnvironment(QProcessEnvironment &env)
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MAC)
+    const QString app = QFileInfo(QCoreApplication::applicationDirPath()).dir().absolutePath() + QLatin1Char('/');
+    QStringList kept;
+    for (const QString &folder : env.value(QStringLiteral("LD_LIBRARY_PATH")).split(QLatin1Char(':'), Qt::SkipEmptyParts)) {
+        if (!folder.startsWith(app))
+            kept << folder;
+    }
+    if (kept.isEmpty())
+        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
+    else
+        env.insert(QStringLiteral("LD_LIBRARY_PATH"), kept.join(QLatin1Char(':')));
+    env.remove(QStringLiteral("QT_PLUGIN_PATH"));
+    env.remove(QStringLiteral("QML2_IMPORT_PATH"));
+#else
+    Q_UNUSED(env)
+#endif
+}
 
 AiChat *&aiChatInstance()
 {
@@ -1785,6 +1810,7 @@ static bool aiChatStart(AiChat *c)
     c->proc->setWorkingDirectory(work);
     auto env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("LETITEDIT_OWNER"));
+    aiCleanChildEnvironment(env);
     const QString path = aiChatPythonPath(s);
     if (!path.isEmpty())
         env.insert(QStringLiteral("PATH"), path);
@@ -1823,6 +1849,32 @@ static void aiCodexTurnEnded(AiChat *c, const QString &outcome = QStringLiteral(
 #include "letitedit/chat/aicodexserver.h"
 
 static void aiChatRefreshHistory(AiChat *c);
+
+// A console window of its own running program with args, for the person to use (the CLI's sign-in, a chat continued
+// in the CLI). Windows: cmd.exe, left open afterwards. Elsewhere: the desktop's terminal (Debian and Ubuntu's chosen
+// one first, then the common ones). False when there is none.
+static bool aiOpenConsole(const QString &title, const QString &program, const QStringList &args)
+{
+#ifdef Q_OS_WIN
+    QStringList cmd{QStringLiteral("/c"), QStringLiteral("start"), title, QStringLiteral("cmd.exe"), QStringLiteral("/k"),
+                    program};
+    return QProcess::startDetached(QStringLiteral("cmd.exe"), cmd + args);
+#else
+    Q_UNUSED(title)
+    static const QList<QStringList> terminals{{QStringLiteral("x-terminal-emulator"), QStringLiteral("-e")},
+                                              {QStringLiteral("gnome-terminal"), QStringLiteral("--")},
+                                              {QStringLiteral("kgx"), QStringLiteral("--")},
+                                              {QStringLiteral("konsole"), QStringLiteral("-e")},
+                                              {QStringLiteral("xfce4-terminal"), QStringLiteral("-x")},
+                                              {QStringLiteral("xterm"), QStringLiteral("-e")}};
+    for (const QStringList &t : terminals) {
+        const QString exe = QStandardPaths::findExecutable(t.at(0));
+        if (!exe.isEmpty())
+            return Util::startDetached(exe, QStringList{t.at(1), program} + args); // without our library folder
+    }
+    return false;
+#endif
+}
 
 // Ends the running Claude Code between two turns. The conversation is saved on disk; the next start resumes it.
 static void aiChatStopClaude(AiChat *c)
@@ -1918,13 +1970,12 @@ static void aiChatRefreshHistory(AiChat *c)
                 return;
             if (c->proc && !c->busy)
                 aiChatStopClaude(c);
-            QStringList args{QStringLiteral("/c"), QStringLiteral("start"), QString(), QStringLiteral("cmd.exe"),
-                             QStringLiteral("/k"), exe};
+            QStringList args;
             if (c->engine == QLatin1String("codex"))
                 args << aiCodexChoiceArgs(s) << QStringLiteral("resume") << c->sessionId;
             else
                 args << QStringLiteral("--resume") << c->sessionId << aiClaudeInstructionArgs(s) << aiClaudeChoiceArgs(s);
-            QProcess::startDetached(QStringLiteral("cmd.exe"), args);
+            aiOpenConsole(QString(), exe, args);
         });
     }
 }
@@ -3728,7 +3779,7 @@ static void aiChatBuildConversation(AiChat *c, QWidget *panel)
             }
             return;
         }
-        QDesktopServices::openUrl(url);
+        Util::openUrl(url);
     });
 }
 
@@ -4056,12 +4107,8 @@ static void aiChatSignInPressed(AiChat *c)
     }
     const bool codex = aiChatIsCodex(s);
     const QString exe = QDir::toNativeSeparators(s.value(codex ? "codex" : "claude").toString());
-    QStringList cmd{QStringLiteral("/c"), QStringLiteral("start"),
-                    codex ? QStringLiteral("Codex sign-in") : QStringLiteral("Claude Code sign-in"),
-                    QStringLiteral("cmd.exe"), QStringLiteral("/k"), exe};
-    if (codex)
-        cmd << QStringLiteral("login");
-    QProcess::startDetached(QStringLiteral("cmd.exe"), cmd);
+    const bool opened = aiOpenConsole(codex ? QStringLiteral("Codex sign-in") : QStringLiteral("Claude Code sign-in"), exe,
+                                      codex ? QStringList{QStringLiteral("login")} : QStringList());
     if (c->proc) {
         c->busy = false;
         aiChatEndGently(c->proc);
@@ -4072,7 +4119,13 @@ static void aiChatSignInPressed(AiChat *c)
         aiChatSetBusy(c, false);
     }
     c->signIn->hide();
-    aiChatAdd(c, QStringLiteral("note"), QStringLiteral("After signing in, send your message again."));
+    if (opened)
+        aiChatAdd(c, QStringLiteral("note"), QStringLiteral("After signing in, send your message again."));
+    else
+        aiChatAdd(c, QStringLiteral("note"),
+                  QStringLiteral("No terminal window could be opened here. Open a terminal, run %1, sign in, then send "
+                                 "your message again.")
+                      .arg(codex ? QStringLiteral("\"%1\" login").arg(exe) : QStringLiteral("\"%1\"").arg(exe)));
 }
 
 // New chat: the running one is saved and a new one starts for the same project.

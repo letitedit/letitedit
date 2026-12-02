@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 LOG = Path(os.environ.get('LETITEDIT_CACHE') or ROOT / 'cache') / 'first-use.log'
 _ok = set()
@@ -158,6 +159,10 @@ def env_of(python):
         import letitedit.core.env_build as eb
         p = Path(python).resolve() if Path(python).exists() else Path(os.path.abspath(python))
         envs = Path(eb.ENVS_HOME).resolve() if Path(eb.ENVS_HOME).exists() else Path(os.path.abspath(eb.ENVS_HOME))
+        if not host.WINDOWS:      # a venv's bin/python is a link to the base Python: follow its folder, never the file
+            p = Path(os.path.abspath(python))
+            home = p.parent.parent.resolve() if p.parent.parent.exists() else p.parent.parent
+            return home.name if p.name.startswith('python') and p.parent.name == 'bin' and home.parent == envs else None
         if p.name.lower() == 'python.exe' and p.parent.name.lower() == 'scripts' and \
                 p.parent.parent.parent == envs:
             return p.parent.parent.name

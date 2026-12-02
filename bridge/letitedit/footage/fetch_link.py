@@ -41,6 +41,7 @@ from pathlib import Path
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows)
 
 from letitedit.core import paths as _paths
+from letitedit.core import host  # noqa: E402
 
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 PIN_FILE = Path(_paths.BRIDGE) / 'ytdlp_pin.json'
@@ -89,7 +90,12 @@ def tool_dir():
 
 
 def pin():
-    return json.loads(PIN_FILE.read_text(encoding='utf-8-sig'))
+    """The pinned release for this system: the Windows build, or off Windows the pin's 'linux' entry over it."""
+    p = json.loads(PIN_FILE.read_text(encoding='utf-8-sig'))
+    if not host.WINDOWS and isinstance(p.get('linux'), dict):
+        p = {**p, **p['linux']}
+    p.pop('linux', None)
+    return p
 
 
 def _sha256(path):
@@ -101,7 +107,7 @@ def _sha256(path):
 
 
 def _exe_for(version):
-    return tool_dir() / version / 'yt-dlp.exe'
+    return tool_dir() / version / host.exe('yt-dlp')
 
 
 def _current():
@@ -139,6 +145,8 @@ def _download_checked(url, target, nbytes, sha256):
         part.unlink(missing_ok=True)
         raise Refused('downloader_missing', f'The downloaded video downloader did not match its pinned size and SHA-256 '
                                             f'({got} bytes, {h.hexdigest()[:12]}...); it was thrown away.')
+    if not host.WINDOWS:
+        os.chmod(part, 0o755)          # a program to run
     os.replace(part, target)
 
 
@@ -158,6 +166,12 @@ def ensure_downloader():
     if exe.is_file() and exe.stat().st_size == nbytes:
         return exe
     p = pin()
+    if not host.WINDOWS and p['url'].endswith('.exe'):      # only the Windows build is pinned: the system's own, if any
+        found = shutil.which('yt-dlp')
+        if found:
+            return Path(found)
+        raise Refused('downloader_missing', "The video downloader (yt-dlp) isn't on this computer: only its Windows "
+                                            "build is set up for downloading. Install yt-dlp from your system's packages.")
     if _setting() != 'auto':
         raise Refused('downloader_missing', f"The video downloader (yt-dlp {p['version']}, {nbytes / 1048576:.0f} MB, "
                                             f"{p['origin']}) is not on this PC and settings.json model_downloads is not 'auto'.")
@@ -252,8 +266,8 @@ def _base_args(exe):
 
 
 def _flags():
-    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    return flags | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
+    # in Windows' words; off Windows quiet_subprocess drops them and keeps the low priority (a nice of 10)
+    return quiet_subprocess.CREATE_NO_WINDOW | quiet_subprocess.BELOW_NORMAL_PRIORITY_CLASS
 
 
 def _run(args, timeout, cwd):

@@ -22,6 +22,7 @@ from letitedit.footage.takes_measure import (  # noqa: E402
 from letitedit.footage.takes_groups import (  # noqa: E402
     _measure_bits
 )
+from letitedit.core import host  # noqa: E402
 
 
 # ------------------------------------------------------------------ previews
@@ -35,8 +36,7 @@ def _font(px, bold=False):
         from PIL import ImageFont
         for name in (('segoeuib.ttf', 'arialbd.ttf') if bold else ('segoeui.ttf', 'arial.ttf')):
             try:
-                _FONT_CACHE[key] = ImageFont.truetype(os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts',
-                                                                   name), int(px))
+                _FONT_CACHE[key] = ImageFont.truetype(str(host.system_font(name)), int(px))
                 break
             except OSError:
                 continue

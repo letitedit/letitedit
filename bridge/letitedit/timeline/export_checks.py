@@ -8,6 +8,7 @@ import stat as _stat
 from pathlib import Path
 
 import letitedit.looks.look_check as look_check
+from letitedit.core import host  # noqa: E402
 
 
 def receipt_path(project):
@@ -318,10 +319,11 @@ def rebased(script, folder, former):
     saw it), the slashes as they were."""
     pattern = _folder_pattern(folder, in_json=False)
     parts = [p for p in re.split(r'[\\/]+', str(former)) if p]
+    root = '/' if not host.WINDOWS and str(former).startswith('/') else ''    # the pattern takes the old one with it
 
     def swap(match):
         sep = '/' if '/' in match.group(0) and '\\' not in match.group(0) else '\\'
-        return sep.join(parts)
+        return root + sep.join(parts)
 
     def walk(value):
         if isinstance(value, dict):

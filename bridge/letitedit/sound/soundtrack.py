@@ -320,6 +320,7 @@ def plan(project, song, sections=None, hits=None, protect=None, start=None, end=
     out['preview_artifacts'] = arts
     out['seconds'] = _r(time.time() - t_start, 2)
     _json_write(_plan_path(plan_id), out)
+    _paths.record_stage_output(_plan_path(plan_id))
     return out
 
 

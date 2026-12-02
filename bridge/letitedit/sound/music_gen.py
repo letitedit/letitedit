@@ -32,11 +32,12 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import letitedit.sound.model_tools as model_tools  # noqa: E402
+from letitedit.core import host  # noqa: E402
 
 MODEL = 'ACE-Step/Ace-Step1.5 (acestep-v15-turbo 2B DiT + VAE + Qwen3-Embedding-0.6B; DiT-only, no 5 Hz LM)'
 LICENCE = ('MIT (code and weights): https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE, '
            'https://huggingface.co/ACE-Step/Ace-Step1.5')
-MUSIC_PYTHON = Path(os.environ.get('LETITEDIT_MUSIC_PYTHON', model_tools.ENVS / 'music_acestep' / 'Scripts' / 'python.exe'))
+MUSIC_PYTHON = Path(os.environ.get('LETITEDIT_MUSIC_PYTHON', host.venv_python(model_tools.ENVS / 'music_acestep')))
 CACHE = model_tools.CACHE.parent / 'music_gen'
 DEFAULTS = {'steps': 8, 'shift': 3.0, 'extra_s': 8.0, 'length': 30.0, 'cuts_on': 'downbeat', 'peak_db': -1.0,
             'min_s': 10.0, 'max_s': 600.0}

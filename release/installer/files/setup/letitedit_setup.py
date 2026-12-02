@@ -11,7 +11,8 @@ Each file is copied to <file>.before-letitedit-<time> before it is changed, writ
 What was written is kept in <install>\setup\registrations.json so that unregister() (run by the uninstaller) removes
 only letitedit's own entries - and only while they still point into this install.
 
-    python -I letitedit_setup.py detect | hardware | unregister | cleanup [--working-files]
+    python -I letitedit_setup.py detect | hardware | register [claude] [codex] | unregister | cleanup [--working-files]
+(register with no names: each of the two that is on this computer; the Linux installer runs it.)
 """
 from __future__ import annotations
 
@@ -31,14 +32,16 @@ except ImportError:  # pragma: no cover
     tomllib = None
 
 APP = Path(__file__).resolve().parent.parent
+if os.name != 'nt' and (APP / '.prefix').is_symlink():
+    APP = (APP / '.prefix').resolve()
 REG = APP / 'setup' / 'registrations.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 CODEX_MARKET = 'letitedit'
 CODEX_PLUGIN = f'letitedit@{CODEX_MARKET}'
-# The person's own settings, removed only when they ask at uninstall (caches, job records and the like always go: the
-# installer's [UninstallDelete]). In the install folder, and the editor's folders in %LOCALAPPDATA%\letitedit.
+# The person's settings and working folders, removed only on explicit full removal. Studio's local jobs can hold
+# finished videos, subtitles and projects. Other project and output locations are left alone.
 WORKING = ('appdata',)
-WORKING_LOCAL = ('chat', 'progress', 'sharing', 'ai')
+WORKING_LOCAL = ('chat', 'progress', 'sharing', 'ai', 'studio', 'new-video-runs')
 
 
 def bridge():
@@ -51,8 +54,10 @@ def home():
     return Path(os.path.expanduser('~'))
 
 
-def python_exe():
-    return APP / 'env' / 'Scripts' / 'python.exe'
+def python_exe(app=None):
+    r"""The install's own Python: env\Scripts\python.exe on Windows, env/bin/python elsewhere."""
+    env = (app or APP) / 'env'
+    return env / 'Scripts' / 'python.exe' if os.name == 'nt' else env / 'bin' / 'python'
 
 
 def stamp():
@@ -83,7 +88,10 @@ def detect_claude():
     w = shutil.which('claude')
     if w:
         found.append(w)
-    for p in (home() / '.local' / 'bin' / 'claude.exe', Path(os.environ.get('APPDATA', '')) / 'npm' / 'claude.cmd'):
+    places = (home() / '.local' / 'bin' / 'claude.exe', Path(os.environ.get('APPDATA', '')) / 'npm' / 'claude.cmd')
+    if os.name != 'nt':         # the native installer's place, and an older local npm install (often not on PATH)
+        places = (home() / '.local' / 'bin' / 'claude', home() / '.claude' / 'local' / 'claude')
+    for p in places:
         if p.is_file() and str(p) not in found:
             found.append(str(p))
     cfg = claude_config()
@@ -100,6 +108,9 @@ def detect_codex():
         found.append(w)
     local = os.environ.get('LOCALAPPDATA', '')
     found += [p for p in glob.glob(os.path.join(local, 'OpenAI', 'Codex', 'bin', '*', 'codex.exe')) if p not in found]
+    if os.name != 'nt':         # npm's per-user folders, often not on PATH
+        found += [str(p) for p in (home() / '.local' / 'bin' / 'codex', home() / '.npm-global' / 'bin' / 'codex')
+                  if p.is_file() and str(p) not in found]
     app = Path(local) / 'OpenAI' / 'Codex'
     cfg = codex_home() / 'config.toml'
     # a ~/.codex folder alone doesn't count: installing the skills can make one
@@ -110,7 +121,7 @@ def detect_codex():
 # ------------------------------------------------------------------ Claude Code
 
 def claude_entry(app=APP):
-    return {'type': 'stdio', 'command': str(app / 'env' / 'Scripts' / 'python.exe'),
+    return {'type': 'stdio', 'command': str(python_exe(app)),
             'args': [str(app / 'bridge' / 'letitedit_mcp.py')], 'env': {'PYTHONUTF8': '1'}}
 
 
@@ -514,8 +525,7 @@ def envs_for(tier):
 
 def cleanup(working_files=False):
     """Run by the uninstaller before it deletes its files: remove the downloaded models (only what model_fetch
-    downloaded) and, when asked, the person's letitedit settings (WORKING, WORKING_LOCAL, settings.json, the chat's
-    panel.json)."""
+    downloaded) and, when asked, the person's letitedit settings and working folders."""
     out = {'unregister': unregister(), 'models_removed': [], 'working_removed': []}
     try:
         bridge()
@@ -555,6 +565,8 @@ def cleanup(working_files=False):
                 shutil.rmtree(p, ignore_errors=True)
                 out['working_removed'].append(d)
         local = Path(os.environ['LOCALAPPDATA']) / 'letitedit' if os.environ.get('LOCALAPPDATA') else None
+        if local is None and os.name != 'nt':        # the editor's per-user folders there (XDG data)
+            local = Path(os.environ.get('XDG_DATA_HOME') or home() / '.local' / 'share') / 'letitedit'
         for d in WORKING_LOCAL if local else ():
             p = local / d
             if p.is_dir():
@@ -568,12 +580,31 @@ def cleanup(working_files=False):
     return out
 
 
+def register(names=()):
+    """Register with the named apps ('claude', 'codex'), or with each one found on this computer. Returns
+    {app: result | {'error': ...} | {'skipped': 'not found'}}."""
+    out = {}
+    for key, detect, do in (('claude', detect_claude, register_claude), ('codex', detect_codex, register_codex)):
+        if names and key not in names:
+            continue
+        if not names and not detect()['found']:
+            out[key] = {'skipped': 'not found on this computer'}
+            continue
+        try:
+            out[key] = do()
+        except Exception as ex:  # noqa: BLE001
+            out[key] = {'error': f'{type(ex).__name__}: {ex}'}
+    return out
+
+
 def main(argv):
     cmd = argv[0] if argv else 'detect'
     if cmd == 'detect':
         print(json.dumps({'claude': detect_claude(), 'codex': detect_codex()}, indent=1))
     elif cmd == 'hardware':
         print('\n'.join(hardware()['lines']))
+    elif cmd == 'register':
+        print(json.dumps(register(argv[1:]), indent=1))
     elif cmd == 'unregister':
         print(json.dumps(unregister()))
     elif cmd == 'cleanup':

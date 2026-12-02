@@ -1239,6 +1239,8 @@ def _compile_fx(doc, item, base_items, used, fps, fx_effects, track_fx=()):
             rendered = made.render(recipe, doc.width, doc.height, fps, out_dir=_made_dir(doc))
         except Exception as exc:  # noqa: BLE001
             raise type(exc)(f'{iid}: {exc}') from None
+        for note in rendered.get('notes') or []:        # such as a font that isn't here
+            doc.render_notes.append(f'{iid}: {note}')
         kinds = [st['fix']['kind'] for st in recipe['stages'] if 'fix' in st]
         caption = item.get('name') or (f"{os.path.basename(item['clip'])} (fix: {', '.join(kinds)})" if kinds
                                        else f"{os.path.basename(item['clip'])} (ffmpeg)")
@@ -1478,6 +1480,7 @@ def _compile_graphic(doc, item, base_items, used, fps):
     if n is not None:
         recipe['len'] = n / fps
     rendered = graphics.render(recipe, doc.width, doc.height, fps, kit=doc.kit, out_dir=_graphics_dir(doc))
+    _paths.record_stage_outputs(rendered['path'])      # an unattended stage may open the layer it placed
     if n is None:
         n = max(1, round(rendered['recipe']['len'] * fps))
     p = rendered['recipe']['params']
@@ -1926,19 +1929,21 @@ def _edge_notes(op, notes):
 def _apply_captions(script, op):
     """Apply one caption operation, keeping its cues, style and result notes together."""
     fix = None
+    fit = not str(op.get('note', '')).startswith('letitedit_caption_fit')
+    if op.get('from_speech') or ('cues' in op and fit):
+        kit = kit_for(script)
+        cap_kit = kit['captions']
+        limits = {key: int(op.get(key, cap_kit.get(key) or default))
+                  for key, default in (('max_chars', 42), ('max_lines', 2))}
     if op.get('from_speech'):
         from letitedit.timeline.timeline_speech import caption_fixes, captions_from_speech, style_fixes
-        kit = kit_for(script)
-        cap_kit = kit['captions']      # the style's line length when the op doesn't say
         # the style's spelling list (captions.corrections, e.g. from My style) unless style_fix: false; the
         # op's own fix wins on the same words
         use_style = op.get('style_fix', True) is not False
         fix, counts = caption_fixes(kit, op.get('fix'), use_style), {}
         op['cues'] = captions_from_speech(script, chunk=op.get('chunk', 'short' if op.get('animate') else 'sentence'),
-                                          max_chars=int(op.get('max_chars', cap_kit.get('max_chars') or 42)),
-                                          max_lines=int(op.get('max_lines', cap_kit.get('max_lines') or 2)),
                                           with_words=bool(op.get('animate')), fix=fix,
-                                          fillers=bool(op.get('fillers', False)), counts=counts)
+                                          fillers=bool(op.get('fillers', False)), counts=counts, **limits)
         op['_result'] = f"{len(op['cues'])} captions from what is said on the timeline"
         own = {str(v) for v in (op.get('fix') or {}).values()}
         styled = {str(v) for v in style_fixes(kit).values()} - own if use_style else set()
@@ -1946,18 +1951,16 @@ def _apply_captions(script, op):
         if done:
             op['_result'] += (f"; spelled the Look's way ({kit.source}'s captions.corrections): "
                               + ', '.join(done) + ' (style_fix: false leaves them out)')
-    if ('cues' in op and not op.get('from_speech') and op.get('align', True) is not False
-            and not str(op.get('note', '')).startswith('letitedit_caption_fit')):
+    if 'cues' in op and fit and not op.get('from_speech') and op.get('align', True) is not False:
         from letitedit.timeline.timeline_speech import align_cues_to_words
         op['cues'], aligned = align_cues_to_words(script, op['cues'])
         if aligned['moved']:
             op['_result'] = (op.get('_result', '') + '; ' if op.get('_result') else '') +                         (f"{aligned['moved']} of {len(op['cues'])} cues moved to their words' times on the timeline "
                  f"(largest move {aligned['largest_move_s']:g} s; align: false keeps given times)")
-    if 'cues' in op and not str(op.get('note', '')).startswith('letitedit_caption_fit'):
+    if 'cues' in op and fit:
         from letitedit.timeline.timeline_speech import tidy_caption_cues
         original = op['cues']
-        op['cues'] = tidy_caption_cues(original, max_chars=int(op.get('max_chars', 42)),
-                                       max_lines=int(op.get('max_lines', 2)))
+        op['cues'] = tidy_caption_cues(original, **limits)
         if op['cues'] != original:
             op['_result'] = (op.get('_result', '') + '; ' if op.get('_result') else '') + \
                             'repaired phrase endings and reading time'

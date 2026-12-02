@@ -40,11 +40,12 @@ import uuid
 from pathlib import Path
 
 import letitedit.timeline.made as made
+from letitedit.core import host  # noqa: E402
 
 os.environ.setdefault('OPENCV_LOG_LEVEL', 'ERROR')   # OpenCV's own warnings would go to the console
-CREATOR_DIR = Path(os.environ.get('LETITEDIT_CREATOR', (_SAI_ROOT + '\\creator')))
-VFX_DIR = Path(os.environ.get('LETITEDIT_VFX', (_SAI_ROOT + '\\vfx')))
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache'))) / 'vfx-items'
+CREATOR_DIR = Path(os.environ.get('LETITEDIT_CREATOR', os.path.join(_SAI_ROOT, 'creator')))
+VFX_DIR = Path(os.environ.get('LETITEDIT_VFX', os.path.join(_SAI_ROOT, 'vfx')))
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'vfx-items'
 ENGINE = 1
 MATTE_ENGINE = 3
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -320,7 +321,7 @@ def _probe(path):
     st = os.stat(path)
     key = (str(path), st.st_size, int(st.st_mtime))
     if key not in _probes:
-        ffprobe = made.APP_FFMPEG.with_name('ffprobe.exe')
+        ffprobe = made.APP_FFMPEG.with_name(host.exe('ffprobe'))
         r = subprocess.run([str(ffprobe), '-v', 'error', '-show_entries',
                             'stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation:'
                             'format=duration', '-of', 'json', str(path)],
@@ -741,7 +742,7 @@ def _tag_copy(src, dst, alpha):
 
 
 def _frames_of(path):
-    ffprobe = made.APP_FFMPEG.with_name('ffprobe.exe')
+    ffprobe = made.APP_FFMPEG.with_name(host.exe('ffprobe'))
     r = subprocess.run([str(ffprobe), '-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries',
                         'stream=nb_read_packets', '-of', 'csv=p=0', str(path)], capture_output=True, text=True,
                        creationflags=NO_WINDOW)

@@ -187,6 +187,7 @@ def _write_result(job_dir, job, state, versions, cost, outputs, output, err, war
         r['error'] = err or error('internal', 'The job ended without saying why.')
     r['warnings'] = warnings or []
     licences.for_job(r, job.get('contract_version'))   # no id from a later minor than the job's (contract 1.6)
+    result_ai_for_reader(r, job.get('contract_version'))
     files.write_json(job_dir / 'result.json', r)
     if _CRASH_AFTER_RESULT:                    # tests: a kill between the commit and the rest
         _CRASH_AFTER_RESULT()
@@ -197,6 +198,16 @@ def _write_result(job_dir, job, state, versions, cost, outputs, output, err, war
 
 
 _CRASH_AFTER_RESULT = None
+
+
+def result_ai_for_reader(result, reader_version):
+    """A carried review or cost receipt can name an AI the caller cannot read. Keep the verdict and cost."""
+    engines = contract.ai_engines(reader_version)
+    for section, label in (('cost', 'ai'), ('review', 'critic')):
+        data = result.get(section) or {}
+        engine = (data.get(label) or {}).get('engine')
+        if engine and engine not in engines:
+            result[section] = {k: v for k, v in data.items() if k != label}
 
 
 def cost_line(started_t, ai=None, measured=False, waited_s=0.0, **kw):

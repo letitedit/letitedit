@@ -133,18 +133,31 @@ def _tool(name):
     return name if name.startswith('letitedit_') else f'letitedit_{name}'
 
 
+def _installed_tools():
+    from letitedit.app import skill_sections
+    from letitedit.server import tool_docs_v2
+    return tool_docs_v2.TOOLS | ({'letitedit_skill'} if skill_sections.enabled() else set())
+
+
 def tools_for(name, extras=()):
     """The tool names of profile `name` (SHARED first, then its own, then the extras: group names or tool names, with
     or without 'letitedit_'), without repeats. An unknown profile name is an error."""
     if name not in PROFILES:
         raise ValueError(f"no tool profile {name!r} (profiles: {', '.join(PROFILES)})")
-    import letitedit.server.tool_docs_v2 as tool_docs_v2
+    known = _installed_tools()
     out = list(SHARED) + list(PROFILES[name])
     for extra in extras or ():
-        if extra not in EXTRAS and _tool(extra) not in tool_docs_v2.TOOLS:
+        if extra not in EXTRAS and _tool(extra) not in known:
             raise ValueError(f"{extra!r} is not an extra group ({', '.join(EXTRAS)}) or a tool name")
         out.extend(EXTRAS.get(extra) or (_tool(extra),))
     return tuple(dict.fromkeys(out))
+
+
+def all_tools():
+    """Installed tool names that can widen a profile when a client cannot use the Python fallback."""
+    from letitedit.server import toolset
+    omitted = toolset.without()
+    return tuple(sorted(_installed_tools() - omitted))
 
 
 def extras_for(request='', brief=None):
@@ -170,10 +183,10 @@ def active():
         print(f"letitedit: {PROFILE_ENV}={name!r} is not a tool profile ({', '.join(PROFILES)}); every tool is offered",
               file=sys.stderr)
         return None
-    import letitedit.server.tool_docs_v2 as tool_docs_v2
+    known = _installed_tools()
     extras, unknown = [], []
     for extra in _names(os.environ.get(EXTRA_ENV)):
-        (extras if extra in EXTRAS or _tool(extra) in tool_docs_v2.TOOLS else unknown).append(extra)
+        (extras if extra in EXTRAS or _tool(extra) in known else unknown).append(extra)
     if unknown:     # a server that starts beats one that refuses to: said on stderr (the MCP client's log)
         import sys
         print(f"letitedit: {EXTRA_ENV} names {', '.join(unknown)}: not an extra group or a tool, left out",
@@ -206,7 +219,12 @@ def note(profile, all_tools=()):
     rest = sorted(t[len('letitedit_'):] for t in set(all_tools) - set(profile['tools']))
     text = (f"Tool profile '{profile['name']}': this tool server offers {len(shown)} of the letitedit tools as tools "
             f"({', '.join(shown)}).")
-    if rest:
+    if rest and os.environ.get('LETITEDIT_STAGE_FILES'):
+        # An unattended stage's client has no shell (stage_files.py), so the Python route below is not open to it.
+        text += (" letitedit_guide is one of them: every guide section and any tool in full come from it "
+                 "(letitedit_guide('<topic>')). "
+                 f"The other {len(rest)} ({', '.join(rest)}) are not offered in this unattended stage.")
+    elif rest:
         from letitedit.core import paths
         text += (" letitedit_guide is one of them: every guide section and any tool in full come from it "
                  "(letitedit_guide('<topic>')). "

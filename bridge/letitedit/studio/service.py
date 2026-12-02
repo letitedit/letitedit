@@ -26,6 +26,7 @@ import letitedit.studio.files as files
 import letitedit.studio.runner as runner
 import letitedit.studio.state as state
 import letitedit.studio.validate as validate
+from letitedit.core import host  # noqa: E402
 
 RUNNER = 'letitedit.studio.runner:run'
 TIMEOUT_S = {'capabilities': 600}
@@ -36,7 +37,7 @@ JOB_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$')
 def home():
     h = os.environ.get('LETITEDIT_STUDIO_HOME')
     if not h:
-        base = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')
+        base = str(host.local_data(windows_default=lambda: Path.home() / 'AppData' / 'Local'))
         h = os.path.join(base, 'letitedit', 'studio')
     p = files.claim_home(h, 'letitedit')
     for sub in ('registry', 'queue', 'inbox', 'jobs'):
@@ -75,7 +76,9 @@ class Knowledge:
         elif key == 'layouts':
             value = {layout['id'] for layout in capabilities.still_layouts()}
         elif key == 'ai_available':
-            value = capabilities.ai_info()['available']
+            # Validation checks installation. The worker checks background activation before it starts a making job.
+            from letitedit.app import ai_clis
+            value = capabilities.installed_engines(contract.ai_engines(contract.CONTRACT_VERSION), ai_clis.chat_settings())
         elif key == 'install_root':
             value = str(capabilities.ROOT)
         elif key == 'find_job':

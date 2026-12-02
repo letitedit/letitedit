@@ -7,6 +7,7 @@ in that window as undoable steps and reads see its unsaved state.
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import hashlib
@@ -21,9 +22,9 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-CACHE = Path(os.environ.get('LETITEDIT_CACHE', (_SAI_ROOT + '\\cache')))
-APP = Path(os.environ.get('LETITEDIT_APP', (_SAI_ROOT + '\\app')))
-FFPROBE, FFMPEG = APP / 'ffprobe.exe', APP / 'ffmpeg.exe'
+CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
+APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
+FFPROBE, FFMPEG = host.app_program('ffprobe', APP), host.app_program('ffmpeg', APP)
 VIDEO = {'.mov', '.mp4', '.m4v', '.mkv', '.avi', '.mts', '.m2ts', '.webm', '.mxf', '.wmv', '.3gp'}
 IMAGE = {'.png', '.jpg', '.jpeg', '.heic', '.webp', '.bmp', '.tif', '.tiff', '.gif'}
 AUDIO = {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.aiff', '.aif'}
@@ -512,8 +513,8 @@ def footage_sheets(files, every_s=None, count=None, times=None, row_h=None, page
     if not vids:
         return []
     try:
-        font = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf', 14)
-        small = ImageFont.truetype(r'C:\Windows\Fonts\arial.ttf', 11)
+        font = ImageFont.truetype(str(host.system_font('arialbd.ttf')), 14)
+        small = ImageFont.truetype(str(host.system_font('arial.ttf')), 11)
     except OSError:
         font = small = ImageFont.load_default()
 
@@ -1539,8 +1540,8 @@ def clip_sheet_file(path, n=None):
         return None
     strip = Image.open(io.BytesIO(r.stdout)).convert('RGB')
     try:
-        font = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf', 15)
-        small = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf', 13)
+        font = ImageFont.truetype(str(host.system_font('arialbd.ttf')), 15)
+        small = ImageFont.truetype(str(host.system_font('arialbd.ttf')), 13)
     except OSError:
         font = small = ImageFont.load_default()
     per_row = 8 if h > w else 6
@@ -1597,8 +1598,8 @@ def _word_section(path, lines, page_w=1800):
     if cache.exists():
         return Image.open(cache).convert('RGB')
     try:
-        font = ImageFont.truetype(r'C:\Windows\Fonts\arial.ttf', 12)
-        bold = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf', 15)
+        font = ImageFont.truetype(str(host.system_font('arial.ttf')), 12)
+        bold = ImageFont.truetype(str(host.system_font('arialbd.ttf')), 15)
     except OSError:
         font = bold = ImageFont.load_default()
     times = [min(max(0.0, (info.get('duration') or 0) - 0.1), a + min(0.4, (b - a) / 2)) for a, b, _ in lines]

@@ -20,6 +20,7 @@ Commands (one JSON object per line; every reply carries the request's "cmd" and 
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import array
@@ -40,9 +41,9 @@ HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-PANEL_SETTINGS = Path(os.environ.get('LETITEDIT_PANEL_SETTINGS', (_SAI_ROOT + '\\chat\\panel.json')))
-FFMPEG = Path((_SAI_ROOT + '\\app\\ffmpeg.exe'))
-WHISPER_CLI = Path((_SAI_ROOT + '\\app\\whisper-cli.exe'))
+PANEL_SETTINGS = Path(os.environ.get('LETITEDIT_PANEL_SETTINGS', os.path.join(_SAI_ROOT, 'chat', 'panel.json')))
+FFMPEG = Path(str(host.app_program('ffmpeg', os.path.join(_SAI_ROOT, 'app'))))
+WHISPER_CLI = Path(str(host.app_program('whisper-cli', os.path.join(_SAI_ROOT, 'app'))))
 NO_WINDOW = 0x08000000
 
 # Every number and choice the push-to-talk path uses. The editor reads ptt_key, max_record_s, sample_rate_hz,
@@ -257,6 +258,8 @@ def _powershell(script):
 
 def speak(text, cfg=None, wav_out=None, wait=True):
     """Say text with a Windows voice (to the speakers, or to wav_out). Returns the process when wait=False."""
+    if not host.WINDOWS:
+        raise RuntimeError(host.windows_only('The reply voice'))
     cfg = cfg or settings()
     p = subprocess.Popen(_powershell(_ps_script(text, cfg, wav_out)), stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
@@ -267,6 +270,8 @@ def speak(text, cfg=None, wav_out=None, wait=True):
 
 
 def voices():
+    if not host.WINDOWS:
+        return []                      # the reply voice is Windows' own speech
     script = ('Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; '
               '$s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name + "|" + '
               '$_.VoiceInfo.Culture + "|" + $_.VoiceInfo.Gender }')

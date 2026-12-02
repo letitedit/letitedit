@@ -6,10 +6,11 @@ Brief fields this reads (all optional; the letitedit router's brief.json plus th
   goal, genre or mode, audience, tone, desired_response   editorial, reported for the reviewer
   deliverables: [{kind: short|long, target_s, tolerance}] length within tolerance seconds (tolerance_s also accepted),
                                                         else +/- max(5% of target, 2 s)
-  required_lines / must_keep: ["line", {"line": ...}, {"source": file, "from": s, "to": s}, ...]
+  required_lines: ["line", {"line": ...}]               literal speech requirements
+  must_keep: [{"line": ...}, {"source": file, "from": s, "to": s}, ...]
+    bare strings retain literal checking unless the original request identifies them as editorial prose
   must_avoid: ["line", {"source": file, "from": s, "to": s}, ...]
-  claims: ["$12", "Wanderlodge", ...]                      exact names and numbers that must be said (and spelled
-                                                            right in captions)
+  claims: ["$12", "Wanderlodge", ...]                      exact names and numbers that must be said or shown
   ending: "line" | {"line": ...} | {"source": file, "from": s, "to": s} | free text (needs review)
   narration: "none" | "own voice" | "ai voice ok"
   wordless: true | speech: "none" | "wordless"            no spoken dialogue intended
@@ -23,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
+from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -118,7 +121,7 @@ SAME_WORD = {'bucks': 'dollars', 'buck': 'dollars', 'dollar': 'dollars', 'percen
 def words(text):
     """Normalised words for matching: lower case, Unicode letters and digits, $12 -> 12 dollars ("12 bucks" too),
     numbers as digits."""
-    text = re.sub(r'\$\s?(\d[\d,.]*)', r'\1 dollars', str(text))
+    text = re.sub(r'\$\s?(\d[\d,.]*)', r'\1 dollars', str(text).translate(str.maketrans('‘’', "''")))
     text = re.sub(r'(\d),(\d{3})', r'\1\2', text)
     return [SAME_WORD.get(w, w) for w in _numbers(re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower()))]
 
@@ -178,6 +181,207 @@ def find_split_name(claim, cues):
                     return (1.0, cues[stream[i][1]][0], cues[stream[j][1]][1],
                             ' '.join(word for word, _ in stream[i:j + 1]))
                 break
+    return None
+
+
+# Claims need exact, ordered amounts. The fuzzy line matcher can skip a word
+# between two numbers or match a number embedded in a larger amount.
+_SCALES = {'thousand': 1_000, 'million': 1_000_000, 'billion': 1_000_000_000}
+_MONTHS = {name: month for month, names in enumerate(
+    ('jan january', 'feb february', 'mar march', 'apr april', 'may', 'jun june', 'jul july',
+     'aug august', 'sep sept september', 'oct october', 'nov november', 'dec december'), 1)
+    for name in names.split()}
+_ORDINALS = dict(zip('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth '
+                     'thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth '
+                     'thirtieth'.split(), (*range(1, 21), 30)))
+_DIGIT_DATE = re.compile(r'(?<!\w)(\d{1,4})([/.\-])(\d{1,2})\2(\d{1,4})(?!\w)')
+_AMOUNT = r'[+\-]?(?:\d{1,3}(?:[, ]\d{3}(?!\d))+|\d+)(?:\.\d+)?'
+_CLAIM_TOKEN = re.compile(r'@\d{4}-\d{2}-\d{2}|[+\-]?\d+(?:\.\d+)?(?:(?:st|nd|rd|th)\b)?|[^\W\d_]+|%')
+
+
+def _date_token(year, month, day):
+    try:
+        return '@' + date(int(year), int(month), int(day)).isoformat()
+    except ValueError:
+        return None
+
+
+def _digit_date(match):
+    a, _, b, c = match.groups()
+    if len(a) == 4:
+        token = _date_token(a, b, c)
+    elif len(c) == 4:
+        # Use month-first when a fully numeric date is ambiguous.
+        token = _date_token(c, b, a) if int(a) > 12 else _date_token(c, a, b)
+    else:
+        token = None
+    return token or match[0]
+
+
+def _small_number(tokens, i):
+    word = tokens[i]
+    value = _UNITS.get(word, _TENS.get(word, _ORDINALS.get(word)))
+    if value is None:
+        return None, i
+    i += 1
+    if word in _TENS and i < len(tokens):
+        unit = _UNITS.get(tokens[i], _ORDINALS.get(tokens[i], 0))
+        if 0 < unit < 10:
+            return value + unit, i + 1
+    return value, i
+
+
+def _integer(tokens, start, below=float('inf')):
+    """Read a written-out integer without joining separate quantities."""
+    part, i = _small_number(tokens, start)
+    if part is None:
+        return None, start
+    if i < len(tokens) and tokens[i] == 'hundred':
+        part *= 100
+        i += 1
+        rest = i + (i < len(tokens) and tokens[i] == 'and')
+        if rest < len(tokens):
+            value, end = _small_number(tokens, rest)
+            if value is not None:
+                part, i = part + value, end
+    scale = _SCALES.get(tokens[i]) if i < len(tokens) else None
+    if scale is None or scale >= below:
+        return part, i
+    part *= scale
+    i += 1
+    rest = i + (i < len(tokens) and tokens[i] == 'and')
+    if rest < len(tokens):
+        value, end = _integer(tokens, rest, below=scale)
+        if value is not None and value < scale and (end == len(tokens) or tokens[end] not in _SCALES):
+            return part + value, end
+    return part, i
+
+
+def _named_date(tokens, at):
+    """Find a date starting at a day or a month, including a spoken year."""
+    a = tokens[at]
+    other = at + 1
+    if other < len(tokens) and tokens[other] in ('the', 'of'):
+        other += 1
+    if other + 1 >= len(tokens):
+        return None, 0
+    b, year = tokens[other:other + 2]
+    month, day = (_MONTHS[a], b) if a in _MONTHS else (_MONTHS.get(b), a)
+    if month is None or not day.isdecimal():
+        return None, 0
+    if len(year) == 4 and year.isdecimal():
+        return _date_token(year, month, day), other + 2 - at
+    rest = tokens[other + 2:other + 3]
+    if len(year) == 2 and year.isdecimal() and rest and rest[0].isdecimal() and len(rest[0]) <= 2:
+        return _date_token(int(year) * 100 + int(rest[0]), month, day), other + 3 - at
+    return None, 0
+
+
+def _claim_tokens(text):
+    text = unicodedata.normalize('NFKC', str(text)).lower().replace('−', '-')
+    text = _DIGIT_DATE.sub(_digit_date, text)
+    text = re.sub(r'(?<=[a-z])[-‐‑–](?=\d)', ' ', text)  # GPL-3 or GPL 3
+    text = re.sub(r'(-?)\$\s*(' + _AMOUNT + ')', r'\1\2 dollars', text)
+    text = re.sub(_AMOUNT, lambda m: re.sub(r'[, ]', '', m[0]), text)
+    text = re.sub(r'\b(?:per cent|percent)\b', '%', text)
+    raw = _CLAIM_TOKEN.findall(text)
+    parts, i = [], 0
+    while i < len(raw):
+        part = raw[i]
+        negative = part in ('minus', 'negative') and i + 1 < len(raw)
+        at = i + 1 if negative else i
+        number, end = _integer(raw, at)
+        if number is not None:
+            part = str(number)
+            i = end - 1
+        elif negative and re.fullmatch(r'\d+(?:\.\d+)?', raw[at]):
+            part, i = raw[at], at
+        else:
+            negative = False
+        if part.isdecimal() and raw[i + 1:i + 2] == ['point']:
+            fraction, end = [], i + 2
+            while end < len(raw):
+                digit = str(_UNITS.get(raw[end], raw[end]))
+                if not digit.isdecimal():
+                    break
+                fraction.append(digit)
+                end += 1
+            if fraction:
+                part += '.' + ''.join(fraction)
+                i = end - 1
+        if negative:
+            part = '-' + part
+        part = SAME_WORD.get(part, part)
+        part = re.sub(r'^(\d+)(?:st|nd|rd|th)$', r'\1', part)
+        if re.fullmatch(r'[+\-]?\d+(?:\.\d+)?', part):
+            whole, _, fraction = part.partition('.')
+            digits = whole.lstrip('+-').lstrip('0') or '0'
+            fraction = fraction.rstrip('0')
+            sign = '-' if whole.startswith('-') and (digits != '0' or fraction) else ''
+            part = sign + digits + ('.' + fraction if fraction else '')
+        parts.append(part)
+        i += 1
+    out, i = [], 0
+    while i < len(parts):
+        token, length = _named_date(parts, i)
+        out.append(token or parts[i])
+        i += length if token else 1
+    return out
+
+
+def _number_token(token):
+    return token[0] in '@-0123456789'
+
+
+def _claim_key(tokens, mask=False):
+    parts = []
+    for token in tokens:
+        if _number_token(token):
+            value = ('@' if token.startswith('@') else 'n') if mask else token
+            parts.append(f'#{value}#')
+        else:
+            parts.append(token)
+    return ''.join(parts)
+
+
+def _claim_hit(want, text, wrong_number=False):
+    """Match a complete phrase at token boundaries, allowing names with different spacing."""
+    expected = _claim_key(want)
+    wanted = _claim_key(want, mask=True) if wrong_number else expected
+    if not wanted:
+        return False
+    have = _claim_tokens(text)
+    for start in range(len(have)):
+        key = ''
+        for end in range(start, min(len(have), start + len(wanted))):
+            key += _claim_key((have[end],), wrong_number)
+            if key == wanted:
+                if not wrong_number or _claim_key(have[start:end + 1]) != expected:
+                    return True
+                break
+            if not wanted.startswith(key):
+                break
+    return False
+
+
+def _said_claim(want, cues, wrong_number=False):
+    """Check single cues first, then adjacent cues when a phrase crosses a cue boundary."""
+    for start, end, text in cues:
+        if _claim_hit(want, text, wrong_number):
+            return start, end
+    window = []
+    for start, end, text in cues:
+        if window and start - window[-1][1] > 0.75:
+            window.clear()
+        window.append((start, end, text))
+        # Number words can turn into one token, including a date's day and year.
+        window = window[-(len(want) * 4 + 8):]
+        if len(window) > 1 and _claim_hit(want, ' '.join(c[2] for c in window), wrong_number):
+            first = 0
+            while first + 1 < len(window) and _claim_hit(
+                    want, ' '.join(c[2] for c in window[first + 1:]), wrong_number):
+                first += 1
+            return window[first][0], end
     return None
 
 
@@ -375,12 +579,15 @@ class _Hearing:
         said = [c for c in self.said if since is None or c[1] >= since]
         if not said:
             return None
-        score, s, e, _ = find_line(line, said)
-        if score < (1.0 if exact else LINE_MATCH):
-            split = find_split_name(line, said) if exact else None
-            if not split:
+        if exact:
+            hit = _said_claim(_claim_tokens(line), said)
+            if hit is None:
                 return None
-            score, s, e, _ = split
+            s, e = hit
+        else:
+            score, s, e, _ = find_line(line, said)
+            if score < LINE_MATCH:
+                return None
         if s is None or (tail_from is not None and e < tail_from):
             return None
         return s, e
@@ -445,8 +652,9 @@ UNRUN_WHY = "the review's transcript didn't run, so this wasn't checked: listen 
 
 # ---------------------------------------------------------------- the check
 
-def _check_required(brief, used, add, cues, written_from, hear):
+def _check_required(brief, used, add, cues, written_from, hear, drawn, requested_from=None):
     """Check required words and source moments without treating visual wishes as speech."""
+    written_from = (written_from or '').strip() or None
     required_lines = list(brief.get('required_lines') or [])
     for entry in required_lines + list(brief.get('must_keep') or []) + list(brief.get('required_moments') or []):
         if _range_req(entry):
@@ -465,17 +673,32 @@ def _check_required(brief, used, add, cues, written_from, hear):
                 '' if share >= 0.8 else 'the moment is missing or cut short')
             continue
         moment = moment_description(entry)
-        if (hear.whole and isinstance(entry, str) and entry not in required_lines and not wordless(brief)
-                and hear.where_said(entry)):
-            add('must_keep', entry, 'unknown', hear.evidence(entry), NOT_HEARD,     # said on the timeline: a line
-                **hear.by_ear(entry))
-            continue
-        if (moment and entry not in required_lines) or (isinstance(entry, str) and entry not in required_lines
-                      and (wordless(brief) or not speech_cues(cues))):
-            add('must_keep', moment or entry, 'unknown',
-                why='picture or sound moment: the reviewer must judge it in the export')
-            continue
         line = entry.get('line') if isinstance(entry, dict) else str(entry)
+        quoted = (isinstance(entry, str) and len(entry) > 1
+                  and (entry[0], entry[-1]) in (('"', '"'), ("'", "'"), ('“', '”'), ('‘', '’')))
+        if quoted:
+            line = entry[1:-1]
+        # A brief is AI-authored; the original request is the person's record.
+        # Keep legacy literal checking when that provenance is unavailable. For
+        # a generated brief, quoted request lines are literal; unquoted editorial
+        # descriptions belong with typed moments, even if they reuse its words.
+        request_quotes = re.findall(r'''"([^"]+)"|“([^”]+)”|(?<!\w)'(.+?)'(?!\w)|(?<!\w)‘(.+?)’(?!\w)''',
+                                    requested_from or '', flags=re.DOTALL)
+        own_quote = any(find_line(line, [(0, 0, next(v for v in group if v))])[0] >= LINE_MATCH
+                        for group in request_quotes) if line else False
+        own_written = written_from is not None and find_line(line, [(0, 0, written_from)])[0] >= LINE_MATCH
+        prose = (isinstance(entry, str) and entry not in required_lines and not quoted and not own_written
+                 and not own_quote and (bool(written_from and written_from.strip())
+                                        or bool(requested_from and requested_from.strip())))
+        if moment or prose:
+            _, s, e, heard = find_line(moment or line, cues)
+            evidence = (f'closest transcript at {s:.1f}-{e:.1f} s: "{heard}"' if s is not None else '')
+            add('must_keep', moment or line, 'unknown', evidence,
+                'required moment: the reviewer judges meaning and order in the export against the transcript and source evidence')
+            continue
+        if entry not in required_lines and line and _shown_claim(_claim_tokens(line), drawn):
+            add('must_keep', line, 'pass', "shown in the project's on-screen text")
+            continue
         if hear.whole:
             if hear.cut(line) and not (written_from is not None
                                        and find_line(line, [(0, 0, written_from)])[0] < LINE_MATCH):
@@ -535,9 +758,42 @@ def _check_avoided(brief, used, add, cues, hear):
             f'heard at {s:.1f}-{e:.1f} s: "{heard}"' if score >= LINE_MATCH else 'not heard')
 
 
-def _check_claims(brief, cues, captions, editor_words, written_from, add, hear):
+def _shown_claim(tokens, drawn, wrong_number=False):
+    return any(_claim_hit(tokens, text, wrong_number) for text in drawn)
+
+
+def _check_claims(brief, cues, captions, editor_words, add, hear, drawn, written_from=None, drawn_uncertain=False):
     """Check exact claims and caption spelling with transcription uncertainty intact."""
     for claim in brief.get('claims') or []:
+        want = _claim_tokens(claim)
+        numeric = any(_number_token(t) for t in want)
+        captioned = captions is not None and _claim_hit(want, captions)
+        # In a spoken edit captions can be a transcription of the same claim.
+        # Keep the speech check, including the existing uncertainty for names.
+        shown = _shown_claim(want, drawn) or (wordless(brief) and captioned)
+        # A bare number or date has no wording that links another number to
+        # this claim. Check for contradictions only when there is that context.
+        has_context = numeric and any(not _number_token(t) for t in want)
+        spoken = _said_claim(want, cues) if not (hear.whole or hear.unrun) else None
+        if has_context and (_shown_claim(want, drawn, wrong_number=True)
+                            or (captions is not None and _claim_hit(want, captions, wrong_number=True))):
+            add('claim', claim, 'fail', why='the on-screen text gives another number for this claim')
+            continue
+        if shown and not spoken and has_context and not (hear.whole or hear.unrun):
+            if wrong := _said_claim(want, cues, wrong_number=True):
+                add('claim', claim, 'fail', f'heard at {wrong[0]:.1f} s', 'shown, but said as another number')
+                continue
+        if drawn_uncertain:
+            if has_context and not (hear.whole or hear.unrun) and (wrong := _said_claim(want, cues, wrong_number=True)):
+                add('claim', claim, 'fail', f'heard at {wrong[0]:.1f} s', 'said as another number')
+                continue
+            # Opaque drawing could supply this phrase or contradict a known
+            # literal. Neither absence nor correctness follows from its code.
+            add('claim', claim, 'unknown', why='custom graphic text needs frame review: confirm the claim and its exact number in the export')
+            continue
+        if shown and not spoken:
+            add('claim', claim, 'pass', "shown in the project's on-screen text")
+            continue
         if hear.whole:
             add('claim', claim, 'unknown', hear.evidence(claim, exact=True), NOT_HEARD, **hear.by_ear(claim, exact=True))
             continue
@@ -546,44 +802,35 @@ def _check_claims(brief, cues, captions, editor_words, written_from, add, hear):
             add('claim', claim, 'unknown' if at else 'fail', hear.unrun_evidence(claim, exact=True),
                 UNRUN_WHY if at else hear.unrun_why(), **hear.by_ear(claim, exact=True))
             continue
-        score, s, e, heard = find_line(claim, cues)
-        if score < 1.0:
-            split = find_split_name(claim, cues)
-            if split:
-                score, s, e, heard = split
-        if score < 1.0:
+        if not spoken:
+            _, s, _, heard = find_line(claim, cues)
             # a name heard almost right ("let it add it" for LetItEdit) is probably the transcriber's mistake: listen to it;
             # a number must match exactly
-            near = (heard and not re.search(r'\d', claim) and SequenceMatcher(
+            near = (heard and not numeric and SequenceMatcher(
                 None, ' '.join(words(claim)), ' '.join(words(heard))).ratio() >= NAME_NEAR)
             if near:
                 add('claim', claim, 'unknown', f'heard as "{heard}" at {s:.1f} s',
                     'probably said: the transcriber may have misheard the name; listen to confirm')
-            elif not re.search(r'\d', claim) and any(spelled_in(claim, t) for t in (captions, editor_words)):
+            elif not numeric and (captioned or (editor_words and _claim_hit(want, editor_words))):
                 add('claim', claim, 'unknown', f'closest in the review\'s transcript: "{heard}"' if heard else '',
                     'the captions or the editing transcript have it; the review\'s smaller speech model did not hear it; listen to confirm')
             elif at := hear.missed('claim', claim, exact=True):
                 add('claim', claim, 'unknown', _missed_evidence(at), _missed_why(at), **hear.by_ear(claim, exact=True))
             else:
-                add('claim', claim, 'fail', f'closest: "{heard}"' if heard else '', 'not said exactly in the render')
+                add('claim', claim, 'fail', f'closest: "{heard}"' if heard else '',
+                    'not said exactly in the render or found in on-screen text')
             continue
-        evidence = f'said at {s:.1f} s'
-        if captions is not None and written_from is not None and not spelled_in(claim, captions):
-            pass      # no footage: this Look's words on screen are few and chosen, so a claim said and not shown is kept
-        elif captions is not None and re.search(r'\d', claim):
-            # a number: the captions show the same amount, in any form ("$12", "12 dollars", "twelve bucks"); a
-            # missing or different number fails
-            if claim not in captions:
-                want, have = words(claim), words(captions)
-                if not any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1)):
-                    add('claim', claim, 'fail', evidence, 'said, but missing from the captions or written as another '
-                                                          'number')
-                    continue
-                evidence += f'; on screen in other words than "{claim}"'
-        elif captions is not None:
-            if not spelled_in(claim, captions):
-                add('claim', claim, 'fail', evidence, 'said, but missing or misspelled in the captions')
+        evidence = f'said at {spoken[0]:.1f} s'
+        if captions is not None:
+            if not captioned and written_from is not None:
+                pass      # no footage: this Look's words on screen are few and chosen, so a claim said and not shown is kept
+            elif not captioned:
+                why = ('said, but missing from the captions or written as another number' if numeric
+                       else 'said, but missing or misspelled in the captions')
+                add('claim', claim, 'fail', evidence, why)
                 continue
+            if numeric and claim not in captions:
+                evidence += f'; on screen in other words than "{claim}"'
         add('claim', claim, 'pass', evidence)
 
 
@@ -641,15 +888,20 @@ def _check_ending(brief, used, duration_s, add, cues, tail_from, hear):
 
 
 def check(brief, cues, duration_s=None, kind=None, timeline=None, captions=None, editor_words=None, written_from=None,
-          fps=30.0, said=None, deaf=None, said_complete=False, transcript_ran=True):
+          fps=30.0, said=None, deaf=None, said_complete=False, transcript_ran=True, drawn=(), drawn_uncertain=False,
+          requested_from=None):
     """brief: dict. cues: the render's transcript [(start_s, end_s, text)]. duration_s/kind: of the render.
     timeline: a timeline_model.Timeline of the project (for source-range requirements and narration), or None.
-    captions: the caption text of the project (for spelling of claims), or None.
+    captions: captions drawn into the video (also checked for spelling of spoken claims), or None.
+    drawn: text from visible graphics or code scenes, independent of speech.
     editor_words: what the better speech model heard in the project's sources, or None. The transcript in cues comes from a small model,
-    so a name it can't find but the captions or these words have is something to confirm by ear, not a claim that wasn't said.
+    so a name it can't find but the captions or these words have is something to confirm by ear.
     written_from: for a video with no footage, the person's own description. Such a video has nothing to cut a line out of, so its
     must-keep is held to what the person said: their own words, unheard, are broken; the AI's summary of the story, which no render
-    would say word for word, goes to the reviewer. Nor does such a video owe captions: a claim said aloud stands without them.
+    would say word for word, goes to the reviewer. Empty text supplies no provenance.
+    requested_from: the original New video request's own text (also for footage). Its quoted lines remain literal;
+    other generated bare must-keeps are editorial descriptions. None means provenance is unavailable, so legacy
+    literal checking is retained. Typed required_moments always request semantic review.
     said: the timeline's words in render time (timeline_speech.timeline_words rows), or None. deaf: hearing()'s answer,
     or None. said_complete: said has every clip with sound (no clip's words unknown). When the render's transcript can't
     be relied on at all (deaf whole), nothing said is judged from it: claims, lines to keep or avoid and a spoken ending
@@ -671,11 +923,12 @@ def check(brief, cues, duration_s=None, kind=None, timeline=None, captions=None,
     used = uses(timeline) if timeline is not None else None
     tail_from = (duration_s or 0) * 0.85 if duration_s else None
 
-    _check_required(brief, used, add, cues, written_from, hear)
+    visible = [*drawn, captions] if captions else drawn
+    _check_required(brief, used, add, cues, written_from, hear, visible, requested_from)
 
     _check_avoided(brief, used, add, cues, hear)
 
-    _check_claims(brief, cues, captions, editor_words, written_from, add, hear)
+    _check_claims(brief, cues, captions, editor_words, add, hear, drawn, written_from, drawn_uncertain)
 
     _check_ending(brief, used, duration_s, add, cues, tail_from, hear)
 

@@ -833,8 +833,8 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     stages, _, guides, phase = _unit(stage)
     if phase is not None and lean:
         raise IncompleteStart('Lean stage hand-offs and phases are separate runs; start one or the other.')
-    if ai not in ('claude', 'codex'):
-        raise IncompleteStart('A stage starter needs the resolved Claude or Codex engine.')
+    if ai not in ('claude', 'codex', 'antigravity'):
+        raise IncompleteStart('A stage starter needs the resolved Claude, Codex or Antigravity engine.')
     if not isinstance(request, str) or not request.strip():
         raise IncompleteStart('The original New video request is required.')
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:

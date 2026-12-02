@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -74,6 +75,7 @@ def _folder(out_dir, kind):
         d = Path(out_dir)
     else:
         d = CACHE / 'views' / kind / f'{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:6]}'
+        return _paths.create_tool_output_folder(d)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -86,7 +88,7 @@ def _font(px, bold=False):
     if key not in _FONTS:
         from PIL import ImageFont
         try:
-            _FONTS[key] = ImageFont.truetype(r'C:\Windows\Fonts\arialbd.ttf' if bold else r'C:\Windows\Fonts\arial.ttf',
+            _FONTS[key] = ImageFont.truetype(str(host.system_font('arialbd.ttf' if bold else 'arial.ttf')),
                                              int(px))
         except OSError:
             _FONTS[key] = ImageFont.load_default()

@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * letitedit: where letitedit is installed (the folder holding bridge/letitedit_mcp.py, chat/, instances/, appdata/,
  * command-reference.json). LETITEDIT_ROOT when it names such a folder; else the editor's own folder or one of the
- * two above it (an install keeps the editor in <root>/app); else C:/LetItEdit (the build PC). The value found is
+ * two above it (an install keeps the editor in <root>/app); else C:/LetItEdit (the build PC) on Windows, and on
+ * Linux the per-user install folder, $XDG_DATA_HOME/letitedit (~/.local/share/letitedit). The value found is
  * put into LETITEDIT_ROOT for every process the editor starts (the tool server reads it too).
  */
 #ifndef AIROOT_H
@@ -32,8 +33,15 @@ inline QString aiRoot()
                     break;
             }
         }
-        if (found.isEmpty())
+        if (found.isEmpty()) {
+#ifdef Q_OS_WIN
             found = QStringLiteral("C:/LetItEdit");
+#else
+            const QString data = qEnvironmentVariable("XDG_DATA_HOME");
+            found = QDir::cleanPath((data.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : data)
+                                    + QStringLiteral("/letitedit"));
+#endif
+        }
         qputenv("LETITEDIT_ROOT", QDir::toNativeSeparators(found).toUtf8());
         return found;
     }();
@@ -44,6 +52,16 @@ inline QString aiRoot()
 inline QString aiRootPath(const QString &relative)
 {
     return aiRoot() + QLatin1Char('/') + relative;
+}
+
+// A program in <root>/app: <name>.exe on Windows; on Linux the wrapper <name> (release/linux/LAYOUT.md).
+inline QString aiAppProgram(const QString &name)
+{
+#ifdef Q_OS_WIN
+    return aiRootPath(QStringLiteral("app/") + name + QStringLiteral(".exe"));
+#else
+    return aiRootPath(QStringLiteral("app/") + name);
+#endif
 }
 
 #endif // AIROOT_H

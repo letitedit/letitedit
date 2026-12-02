@@ -33,7 +33,7 @@ def _speakers_brief(res, words=False, spans=False):
         text = json.dumps(res, indent=1, default=str)
         full = folder / (hashlib.sha1(text.encode('utf-8')).hexdigest()[:16] + '.json')
         full.write_text(text, encoding='utf-8')
-        out['full'] = str(full)
+        out['full'] = paths.record_stage_output(str(full))
     except OSError:
         pass
 

@@ -38,6 +38,7 @@ import unicodedata
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
+from letitedit.core import host  # noqa: E402
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 APP = ROOT / 'app'
 SETTINGS = Path(os.environ.get('LETITEDIT_SETTINGS', ROOT / 'settings.json'))
@@ -75,7 +76,7 @@ def folder() -> Path:
     env = os.environ.get('LETITEDIT_MY_ASSETS')
     if env:
         return Path(env)
-    return _settings_dir() or (Path.home() / 'Documents' / 'letitedit' / 'My assets')
+    return _settings_dir() or ((Path.home() / 'Documents' if host.WINDOWS else host.documents()) / 'letitedit' / 'My assets')
 
 
 def side(root=None) -> Path:

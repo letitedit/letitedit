@@ -23,6 +23,8 @@ import os
 import re
 from pathlib import Path
 
+from letitedit.studio.contract_schemas import version
+
 # id: commercial_use, attribution_required (None: not known), the limits a field cannot hold
 LICENCES = {
     'own': ('allowed', False,
@@ -96,12 +98,6 @@ def block(lid, note=None, attribution_text=None, content_id=None):
     if content_id:
         out['content_id_registered'] = content_id
     return out
-
-
-def version(text):
-    """(major, minor) of a contract_version string; (1, 0) for anything that isn't one (the oldest a job can be)."""
-    m = re.fullmatch(r'\s*(\d+)\.(\d+)\s*', str(text or ''))
-    return (int(m.group(1)), int(m.group(2))) if m else (1, 0)
 
 
 def for_version(lic, contract_version):
