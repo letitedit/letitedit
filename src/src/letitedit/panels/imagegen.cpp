@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/panels/imagegen.h"
 
 #include "letitedit/chat/aichatpanel.h"
@@ -234,7 +235,7 @@ private:
 
         auto options = new QHBoxLayout;
         options->addWidget(new QLabel(tr("How many"), this));
-        m_count = new QSpinBox(this);
+        m_count = PanelWheel::protect(new QSpinBox(this));
         m_count->setObjectName(QStringLiteral("imageGenCount"));
         m_count->setRange(1, 6);
         options->addWidget(m_count);

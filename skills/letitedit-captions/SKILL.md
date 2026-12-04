@@ -36,6 +36,12 @@ references/tool-recipes.md; styles by mode: references/styles.md.
   default) [GEN].
 
 ## 2. Style by mode
+For speaker colours, use the IDs in the project log. Animated speech captions accept
+`speaker_colours: {"S1":{"highlight":"#55BBEE"},"S2":{"highlight":"#FFCC33"}}`.
+For a native subtitle feed per voice, `only_speaker: "S1"` selects that voice's cues for the feed's style.
+On a hand-styled `word_captions` graphic, set `params.style_speaker` to the ID whose colour you used.
+The saved `speaker_ids` identify the words; a mixed phrase can carry both IDs.
+
 - **A person talking to camera in a vertical short gets word-pop, whatever the world behind them feels like:** a heavy face on one line
   of 1-3 words, thick outline, the said word in the accent colour and growing as it's said. A calm feel doesn't make captions thin: the
   run with regular-weight, mixed-case words on two lines and a 2.5 px outline lost on captions, and the other's were no bigger per letter,

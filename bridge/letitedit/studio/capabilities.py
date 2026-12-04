@@ -18,13 +18,12 @@ import letitedit.studio.files as files
 
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or paths.ROOT_TEXT))
 HERE = Path(__file__).resolve().parent
-AVAILABLE = {'capabilities', 'index', 'short', 'retext', 'still', 'conform', 'revise'}   # kinds that run on this install, each after its real run here
+AVAILABLE = {'capabilities', 'index', 'short', 'retext', 'still', 'conform', 'revise', 'sketch'}   # kinds that run on this install, each after its real run here
 TRY_ENV = 'LETITEDIT_STUDIO_TRY_KINDS'   # tests only: kinds switched on before their real run has passed (a, b)
-STILL_SIZES = [{'id': 'story_9x16', 'width': 1080, 'height': 1920}]
 NOT_YET = 'Not on this install yet.'
 DELIVERY_LUFS, DELIVERY_TP = -14.0, -1.0
 USES_AI = set(estimates.USES_AI)
-HEAVY = {'index', 'match', 'inspect', 'short', 'batch_shorts', 'still', 'revise', 'retext', 'conform', 'learn'}
+HEAVY = {'index', 'match', 'inspect', 'short', 'batch_shorts', 'still', 'revise', 'retext', 'conform', 'learn', 'sketch'}
 TIERS = {'short': ['preview', 'final'], 'batch_shorts': ['preview', 'final']}
 PROXY_MAX_BYTES = 8_000_000
 RULE_KINDS = ('must', 'never', 'prefer')        # a job's rule kinds (contract 1.5 added prefer)
@@ -168,6 +167,8 @@ def typical(registry_dir=None, want=None, reader_version=None):
             if label:
                 fig['ai'] = label
             measured.setdefault(key, []).append(fig)
+    if not contract.sketch_reader(reader_version):
+        measured.pop('sketch', None)
     return estimates.choose_all(ref, want, measured, engines=contract.ai_engines(reader_version))
 
 
@@ -183,11 +184,15 @@ def tried():
     return {k.strip() for k in os.environ.get(TRY_ENV, '').split(',') if k.strip()}
 
 
-def kinds_info():
+def kinds_info(reader_version=None):
     out = {}
     for kind in contract.kinds():
+        if kind == 'sketch' and not contract.sketch_reader(reader_version):
+            continue
         ok = kind in AVAILABLE or kind in tried()
         d = {'available': ok, 'uses_ai': kind in USES_AI, 'heavy': kind in HEAVY}
+        if kind == 'sketch':
+            d.update(contract.sketch_options())
         if not ok:
             d['why_not'] = NOT_YET
         if kind in TIERS:
@@ -196,9 +201,16 @@ def kinds_info():
     return out
 
 
-def still_layouts():
+def still_sizes(reader_version=None):
+    import letitedit.studio.still_rules as still_rules
+    return [{'id': size, 'width': still_rules.SIZES[size][0], 'height': still_rules.SIZES[size][1]}
+            for size in still_rules.sizes(reader_version)]
+
+
+def still_layouts(reader_version=None):
     import letitedit.studio.still as still
-    return list(still.drawing.LAYOUTS.values()) if 'still' in tried() else still.offered()
+    found = list(still.drawing.LAYOUTS.values()) if 'still' in tried() else still.offered()
+    return still.still_rules.catalogue(found) if contract.sketch_reader(reader_version) else found
 
 
 def build(home=None, entry_points=None, include=None, ai=None, reader_version=None):
@@ -208,18 +220,18 @@ def build(home=None, entry_points=None, include=None, ai=None, reader_version=No
     want = set(include or ('looks', 'platforms', 'stills_layouts', 'caption_styles', 'typical', 'limits'))
     looks, themes = looks_list() if 'looks' in want else ([], [])
     who = ai_info(reader_version)
-    out = {'contract_version': contract.CONTRACT_VERSION, 'contract_versions_accepted': [str(contract.MAJOR)],
-           'letitedit_version': letitedit_version(), 'kinds': kinds_info(), 'ai': who,
+    out = {'contract_version': contract.CONTRACT_VERSION if contract.sketch_reader(reader_version) else '1.7', 'contract_versions_accepted': [str(contract.MAJOR)],
+           'letitedit_version': letitedit_version(), 'kinds': kinds_info(reader_version), 'ai': who,
            'looks': looks, 'themes': themes,
            'platforms': platforms_list() if 'platforms' in want else [],
-           'still_sizes': STILL_SIZES, 'stills_layouts': still_layouts(),
+           'still_sizes': still_sizes(reader_version), 'stills_layouts': still_layouts(reader_version),
            'caption_styles': [{'id': 'look', 'name': "The Look's own captions"}, {'id': 'none', 'name': 'No captions'}],
            'rule_kinds': list(RULE_KINDS),
            'rule_checks': [{'id': 'blur_plates', 'status': 'ai_review_only', 'note': 'No licence plate detector yet.'},
                            {'id': 'house_numbers', 'status': 'ai_review_only', 'note': 'No house number detector yet.'},
                            {'id': 'kids_faces', 'status': 'ai_review_only', 'note': 'No face detector for this yet.'}],
            'priorities': ['urgent', 'normal', 'dev'],
-           'limits': {'concurrent_jobs': 1, 'max_references': 3, 'max_still_motion_seconds': 60,
+           'limits': {'concurrent_jobs': 2 if contract.sketch_reader(reader_version) else 1, 'max_references': 3, 'max_still_motion_seconds': 60,
                       'proxy_max_bytes': PROXY_MAX_BYTES, 'free_disk_gb_needed': FREE_DISK_GB_NEEDED},
            'typical': typical(home / 'registry' if home else None, ai or who.get('default'), reader_version)
            if 'typical' in want else {}}

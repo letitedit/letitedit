@@ -34,6 +34,7 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.timeline.made`
 - `letitedit.timeline.op_specs`
 - `letitedit.timeline.project_journal`
+- `letitedit.timeline.speaker_record`
 - `letitedit.timeline.render_queue`
 - `letitedit.timeline.split_edit`
 - `letitedit.timeline.stack`

@@ -25,7 +25,8 @@ RETRY = {      # error code -> retry, when the code doesn't say otherwise
     'ai_unavailable': 'after_change', 'ai_limit': 'after', 'ai_failed': 'yes', 'render_failed': 'yes',
     'out_of_memory': 'yes', 'disk_full': 'after_change', 'timeout': 'yes', 'interrupted_too_often': 'yes',
     'cancelled': 'yes', 'location_not_removed': 'no', 'internal': 'yes',
-    'hdr_not_supported': 'after_change', 'hdr_not_delivered': 'no',
+    'still_text': 'after_change', 'still_pictures': 'after_change', 'still_size': 'after_change',
+    'still_frame': 'after_change', 'hdr_not_supported': 'after_change', 'hdr_not_delivered': 'no',
 }
 AI_LIMIT_RETRY_S = 3600       # ai_limit's retry_after_s when the AI gives no reset time
 
@@ -67,7 +68,7 @@ def write_status(job_dir, job, **changes):
         st = read_status(job_dir)
         if st.get('job_id') not in (None, job.get('job_id')):
             st = {}
-        st.update({'contract_version': contract.CONTRACT_VERSION, 'job_id': job.get('job_id'),
+        st.update({'contract_version': contract.writer_version(job), 'job_id': job.get('job_id'),
                    'kind': job.get('kind')})
         tier = (job.get('inputs') or {}).get('tier')
         if tier:
@@ -98,11 +99,11 @@ def event(job_dir, job, type_, **fields):
     under the folder's lock that every result.json is written under, so the terminal event stays the job's last; once
     the result exists it is not written and None is returned."""
     if type_ not in ATTEMPT_EVENTS:
-        return files.append_event(job_dir, contract.CONTRACT_VERSION, job.get('job_id'), type_, **fields)
+        return files.append_event(job_dir, contract.writer_version(job), job.get('job_id'), type_, **fields)
     with files.folder_lock(job_dir):
         if result_exists(job_dir):
             return None
-        return files.append_event(job_dir, contract.CONTRACT_VERSION, job.get('job_id'), type_, **fields)
+        return files.append_event(job_dir, contract.writer_version(job), job.get('job_id'), type_, **fields)
 
 
 @contextlib.contextmanager
@@ -165,7 +166,7 @@ def write_result(job_dir, job, state, versions, cost, outputs=None, output=None,
 
 
 def _write_result(job_dir, job, state, versions, cost, outputs, output, err, warnings, started, attempts, extra):
-    r = {'contract_version': contract.CONTRACT_VERSION, 'job_id': job.get('job_id'), 'kind': job.get('kind')}
+    r = {'contract_version': contract.writer_version(job), 'job_id': job.get('job_id'), 'kind': job.get('kind')}
     tier = (job.get('inputs') or {}).get('tier')
     if tier:
         r['tier'] = tier
@@ -177,8 +178,13 @@ def _write_result(job_dir, job, state, versions, cost, outputs, output, err, war
         r['from_job'] = job['from_job']
     if attempts:
         r['attempts'] = attempts
-    r['versions'] = versions
+    r['versions'] = {**versions, 'contract': r['contract_version']} if job.get('kind') == 'capabilities' else versions
     r['cost'] = cost
+    if job.get('kind') == 'sketch' and state != 'done':
+        from letitedit.studio import sketch_batch
+        entries, outputs = sketch_batch.finished(job_dir)
+        if entries:
+            r['output'] = {'entries': entries}
     r['outputs'] = files.delivered(outputs)      # never the box file or other internal bookkeeping (T357)
     r.update(extra or {})
     if state == 'done':

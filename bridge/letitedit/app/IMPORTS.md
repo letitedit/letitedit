@@ -25,6 +25,9 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.app.codex_session` (T401: Codex exec/resume transport, native delivery receipts and session recovery)
 - `letitedit.app.stage_files` (T426: the runner grants file access for one unattended editing stage)
 - `letitedit.app.antigravity_session` (T405: pinned Google ACP headless transport, notice and billing gates, recovery receipts)
+- `letitedit.app.antigravity_budget` (the declaration and prompt limits shared by the runner, ACP host and tool server)
+- `letitedit.app.antigravity_reading` (T444: the manuals in parts agy keeps whole, for the tool server; the runner's check
+  that a session's required reading arrived)
 - `letitedit.app.letitedit_client`
 - `letitedit.app.letitedit_instances`
 - `letitedit.app.live_edit`

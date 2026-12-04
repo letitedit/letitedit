@@ -12,7 +12,7 @@ black edges, `crop: keep` keeps the borders); the subject and captions must stay
 sharpness number rise even on a soft result: judge by the frames. When: handheld b-roll meant to be steady, a walking
 shot that wobbles. Not: tripod or already-steady talking heads, a pan or a deliberate handheld feel, shots where
 something big moves in the frame. Check: the after-value, the sheet, and `letitedit_check_frames` of the real cut; revert
-(`action: revert`) when it isn't clearly better. The first use downloads the vid.stab engine (184 MB): ask the person
+(`action: revert`) when it isn't clearly better. The first use downloads the vid.stab engine (185 MB): ask the person
 first on a new PC. [OURS]
 
 **FINISH-1b Speed changes: pitch, sound and slow motion.** Do: set `speed` on the clip (`{clip, in, out, speed}`; the

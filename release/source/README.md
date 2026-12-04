@@ -17,19 +17,18 @@ binaries must get the complete corresponding source, the licence texts and the n
    clip's links freed with it + 0005 a kept frame's decoder freed after a cache eviction + 0006 a closed resample filter freed + 0007 a frame's release no longer reads its freed cache item + 0008 one sound device at a time, Linux only), built with `C:\LetItEdit\engine-patches\build_modules.sh` (the modules) and
    `engine-patches\mlt-cache-held-item\build_libmlt.sh` (the framework, 0004, 0005 and 0007), `engine-patches\mlt-resample-close\build_resample.sh` (the resample module, 0006) (engine-patches\README.md).
 3. **Upstream Shotcut 26.9.27's own dependency source** (FFmpeg n9.0.2, MLT 7.41.0, frei0r, movit, OpenCV,
-   rubberband, whisper.cpp, x264, x265 ...): `upstream\shotcut-src-26.9.27.txz` (312 MB, SHA-256 matches the
-   release's sha256sums.txt, kept in `upstream\`).
-4. **MSYS2-packaged DLLs** (Qt 6.11.2, x264, x265, SDL2, ICU, cairo ...: 168 files byte-identical to MSYS2 packages,
-   see `app-binaries-manifest.tsv`): source tarballs listed in `msys2-sources.tsv` (59 packages from 55 source
-   archives, ~730 MB incl. the full gcc source; all present on repo.msys2.org on 2026-10-20), downloaded with
-   `python -I msys2_sources.py fetch <dir>`. Not downloaded yet (MSYS2 removes old versions over time, so fetch
-   them before a release).
-5. **Licence texts and notices**: C:\LetItEdit\THIRD-PARTY-NOTICES.md, app\COPYING.txt (GPL-3), plus LGPL-3.0 and
-   LGPL-2.1 texts for Qt/MLT (not yet in app\; add them), the Lottie Simple License (app\share\shotcut\elements).
+   whisper.cpp ...): `upstream\shotcut-src-26.9.27.txz` (312 MB, SHA-256 matches the release's sha256sums.txt, kept in
+   `upstream\`), with `shotcut-patches\` for the bigsh0t and LADSPA effects.
+4. **MSYS2-packaged DLLs** (Qt 6.11.2, x264, x265, SoX, Rubber Band, libmad, HarfBuzz ...: 202 files, see
+   `app-binaries-manifest.tsv`) and Eigen, compiled into two others: source archives listed in `msys2-sources.tsv`
+   (86 packages from 82 archives, 780 MB incl. the full gcc source), downloaded with
+   `python -I msys2_sources.py fetch <dir>` and all kept in `release\sources` since 3 Dec 2026 (MSYS2 removes old
+   versions over time, so fetch a changed one at once).
+5. **Licence texts and notices**: THIRD-PARTY-NOTICES.md, app\COPYING.txt (GPL-3), `licences\` (GPL-2, LGPL-2.1, LGPL-3 and
+   the Windows libraries' notices), the Lottie Simple License (app\share\shotcut\elements).
 6. **A different name** from "Shotcut" for the program (trademark/confusion; upstream asks forks to rebrand).
 
-Options for 3 and 4: ship the archives next to the binaries (simplest, ~1 GB), or host them on the same site as the
-binaries (GPLv3 6(d)), or include the written offer below (GPLv3 6(b), valid 3 years).
+3 and 4 are attached to the same release as the installer. The written offer is a backup, installed with the program.
 
 ## Platform selection
 
@@ -45,15 +44,18 @@ manifest includes 0004, 0005 and 0007. The Linux-only release steps are in `rele
 | make-fork-source.sh | builds `out\<stamp>\` (fork tree + patch, patched MLT tree, BUILD.txt, SHA256SUMS) without touching src\ |
 | mlt-patches\ | 0001 fonts-from-folders, 0002 Qt 6 font weights, 0003 captions to the end, 0004 a clip's normalizer links freed with it, 0005 a kept frame's decoder freed after a cache eviction, 0006 a closed resample filter freed, 0007 a frame's release no longer reads its freed cache item, 0008 one sound device at a time (Linux only) (the patches of engine-patches\modules) |
 | BUILD.txt | how each binary was built |
-| make_binary_manifest.py, app-binaries-manifest.tsv | every .exe/.dll in app\: SHA-256 and origin (fork, patched MLT, MSYS2 package+version, Shotcut 26.9.27 CI) |
-| msys2_sources.py, msys2-sources.tsv | MSYS2 source archive URLs/sizes for the MSYS2 DLLs |
+| make_binary_manifest.py, app-binaries-manifest.tsv | every program file the installer ships (`motion\` and `setup\` too): SHA-256 and origin (fork, patched MLT, MSYS2 package+version, Shotcut 26.9.27 CI). Made with `--installer <checkout>\release\installer` after staging; `make_release_sources.py` refuses a list that is not exactly what the installer ships |
+| shotcut-patches\ | bigsh0t-710e7345 and ladspa-swh-0bde1056: Shotcut's archive plus the patch is the exact source of those effects |
+| known-binaries.tsv | the recorded origin, by SHA-256, of each program file that came with Shotcut's Windows build and is not byte-identical to an installed MSYS2 package, and of the three MLT modules patched here (a rebuilt one needs a new row); a file in neither is `unknown`. `make_release_sources.py` refuses a Windows bundle with a file whose source it does not carry, or whose origin in the list is not the one recorded or found here |
+| msys2_sources.py, msys2-sources.tsv | MSYS2 source archive URLs, sizes and SHA-256s for the MSYS2 DLLs and compiled-in parts |
 | upstream\ | shotcut-src-26.9.27.txz + the release's sha256sums |
-| WRITTEN-OFFER.txt | written-offer text to include if the source archives are not shipped with the binaries |
+| WRITTEN-OFFER.txt, WRITTEN-OFFER-linux.txt | the written offers the installers ship; `make_public_repo.py` puts the release's own page in the public copy |
 
 ## Other GPL programs letitedit uses (separate programs, not linked)
-- BtbN FFmpeg 8.1 GPL with vid.stab (models\ffmpeg-vidstab): source = FFmpeg tag n8.1 + BtbN/FFmpeg-Builds
-  scripts at the build's commit (the zip's name says "latest" = rolling; the exact FFmpeg commit is printed by
-  `ffmpeg -version`); ship its LICENSE.txt and an offer, or have the installer download it from GitHub on first use.
+- FFmpeg 8.1 GPL with vid.stab, libass and drawtext (models\ffmpeg-vidstab), n8.1.3-27-g8dca1586f4: not shipped; downloaded
+  from FFmpeg-Builds on GitHub on first use, one exact file (`release/installer/records/ffmpeg-vidstab-SOURCE.md`). Source:
+  FFmpeg commit 8dca1586f4, the FFmpeg-Builds scripts at 5031c6f1082414e53688d39e521849905071070d, and the libraries those
+  scripts pin. Handing the program out ourselves would need all of that beside it; LICENSE.txt and an offer are not enough.
 - Blender 4.5.14 / 5.2 (vfx\blender): GPL-3.0-or-later; source at https://download.blender.org/source/ ; best
   downloaded by the installer, not shipped.
 - espeak-ng (inside the espeakng-loader wheel) and phonemizer-fork: GPL-3.0; sources on PyPI (sdists) and

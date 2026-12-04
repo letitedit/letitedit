@@ -61,6 +61,7 @@ MUSIC_SOURCES = (('music-library', 'letitedit_library'), ('starter-music', 'leti
 MUSIC_KINDS = {'letitedit_library': 'library', 'youtube_audio_library': 'library', 'pixabay': 'library',
                'written': 'written', 'ai_made': 'ai_made', 'person_file': 'person_file',
                'in_source_footage': 'in_source_footage'}
+NO_MUSIC_CHOICE = ('none', 'file', 'added_in_app_later')     # music modes that leave no music for the AI to choose
 _WINDOWS = {}                # job id -> its StudioWindow, while this process runs it
 
 
@@ -347,6 +348,15 @@ def final_rules_text(rules):
     return text
 
 
+def no_ai_music(inp, kept=False):
+    """The line (in a list) for a job whose AI may choose music and that doesn't list ai_made, else []. Its platform label is
+    the caller's to take on: a job that wants it lists ai_made. Not a "Music:" line, which would read as New video's field.
+    kept: the job carries on an earlier video (a final, a revise), whose own music is not to be taken out."""
+    music = (inp or {}).get('music') or {}
+    ok = 'ai_made' in (music.get('allowed_sources') or ()) or music.get('mode') in NO_MUSIC_CHOICE
+    return [] if ok else ['Make no new AI-made music (letitedit_music_make).' if kept else 'No AI-made music (letitedit_music_make) in this one.']
+
+
 def about_text(job, srcs, notes=None):
     """New video's 'What it's about' box: the idea, the footage to use, the rules, the brand kit, music and captions,
     in plain words. The Studio's own asks (the rule notes, the post text) are one line each at the end."""
@@ -408,6 +418,7 @@ def about_text(job, srcs, notes=None):
             bits.append('no music registered with Content ID')
         if bits:
             out.append('Music: ' + '; '.join(bits) + '.')
+    out.extend(no_ai_music(inp))
     if inp.get('captions') == 'none':
         out.append('No captions.')
     if notes:
@@ -929,10 +940,11 @@ def runner_request(job, run, project):
 
 # What the job's window gives its AI and tool server that a run without the window needs too (T331 P12): the job's own
 # chat settings (the job's `ai` applied: the critic and every other tool that reads the chat's choice read them, never
-# the person's panel.json), its progress and learning folders, Look sharing off, and its lane in the PC lock's line.
+# the person's panel.json), its progress and learning folders, Look sharing off, its lane in the PC lock's line, and
+# only stock that needs no credit (a Studio caller posts without one).
 RUNNER_WINDOW_ENV = ('LETITEDIT_CHAT_SETTINGS', 'LETITEDIT_PROGRESS_DIR', 'LETITEDIT_LEARN_JOBS',
                      'LETITEDIT_SHARE_URL', 'LETITEDIT_SHARING_DIR', 'LETITEDIT_LOCK_PRIORITY',
-                     'LETITEDIT_STUDIO_LEGACY_CRITIC')
+                     'LETITEDIT_STUDIO_LEGACY_CRITIC', 'LETITEDIT_STOCK_CREDIT_FREE')
 
 
 FINAL_CHANGES = ('tier', 'rules', 'platforms', 'deliver', 'notes_for_final')
@@ -1437,6 +1449,7 @@ def final_request(job, run):
                                                                **{k: inp[k] for k in ('rules', 'deliver') if k in inp}}},
                       {**srcs, 'ranges': []}).splitlines()
     asks = [ln for ln in tail if ln.startswith(('When the review is done', 'At the end add a journal note'))]
+    extra += no_ai_music({**(run.get('earlier_job') or {}).get('inputs', {}), **inp}, kept=True)
     request += '\n' + '\n'.join(extra + asks) if extra or asks else ''
     return request, handover
 
@@ -2348,10 +2361,30 @@ def _ai_labels(parts, plats):
                               'why': why, 'rule_as_of': '2026-11'} for p in plats}}
 
 
+def _track_identity(track):
+    """{artist, sha256} of a track, each only when known: a library song's artist from its folder's list, and the hash of
+    the song file itself. `title` stays the file's name, which callers match on (T465); the file's path is not given."""
+    path, out = track.get('path'), {}
+    if not path or not os.path.isabs(str(path)):
+        return out
+    if track.get('source') == 'letitedit_library':
+        artist = str((licences.song_row(path) or {}).get('Artist') or '').strip()
+        if artist:
+            out['artist'] = artist
+    try:
+        out['sha256'] = files.sha256_file(path)
+    except OSError:                                  # moved or unreadable since: the title still names it
+        pass
+    return out
+
+
 def _music_field(job, parts):
-    tracks = []
+    tracks, known = [], {}                           # a song placed as several clips is read once
     for t in parts['music']['tracks']:
-        tracks.append({'title': t['title'], 'source': t['source'],
+        key = (t['source'], str(t.get('path')))
+        if key not in known:
+            known[key] = _track_identity(t)
+        tracks.append({'title': t['title'], **known[key], 'source': t['source'],
                        'licence': licences.of_song(t['source'], t.get('path')), 'ranges': t['ranges']})
     policy = (job.get('inputs') or {}).get('music')
     if not policy:

@@ -80,7 +80,10 @@ def effective(job, folder, before):
         inp.pop('tier', None)
     else:
         inp['tier'] = before.get('tier') or inp.get('tier') or 'final'
+    sizes = inp.get('sizes')
     inp.update(job.get('inputs') or {})
+    if sizes and overlays.is_still(before):
+        inp['sizes'] = sizes                            # a still keeps its own sizes
     if 'overlay_text' not in inp:
         inp['overlay_text'] = [item for _, item in overlays.carried(before.get('text_items'))]
     if not inp.get('platforms'):
@@ -210,7 +213,7 @@ def review_queue(run):
         f'For each zero-based note index call letitedit_review_note(project={json.dumps(str(project))}, '
         'note=<index>, state="done", what=<what changed>), or state="could_not", why=<reason>. '
         'For a partial change use could_not with both what and why. Never claim a note done without checking it.',
-        short.final_rules_text(inp.get('rules') or [])]
+        short.final_rules_text(inp.get('rules') or []), *short.no_ai_music(inp, kept=True)]
     files.write_json(batch / 'notes.json', {'notes': rows})
     files.write_json(batch / 'delivery.json', {'state': 'waiting', 'project': str(project),
                                              'lines': lines, 'takes': '', 'count': len(rows)})
@@ -313,7 +316,7 @@ def review(ctx, job_dir, job, attempt, check=lambda: None):
                 'fix changed that outcome. Original notes: ' +
                 json.dumps(view['inputs'].get('notes') or [], ensure_ascii=False))
     rules = view['inputs'].get('rules') or []
-    request += '\n' + short.final_rules_text(rules)
+    request += '\n' + '\n'.join([short.final_rules_text(rules), *short.no_ai_music(view['inputs'], kept=True)])
     if rules:
         request += '\nAfter review, add one journal note per rule: ' + json.dumps(rules, ensure_ascii=False)
         request += ('\nUse `rule:<id>: applied|not_applicable|not_met|could_not_check: '

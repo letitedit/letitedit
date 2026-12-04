@@ -4,6 +4,7 @@
  * (letitedit's additions to encodedock.cpp, moved out of Shotcut's file; the
  * declarations stay in its header.)
  */
+#include "letitedit/workspace/panelwheel.h"
 #include "docks/encodedock.h"
 #include "letitedit/dialogs/lejobs.h"
 #include "letitedit/export/exportchecks.h"
@@ -301,7 +302,7 @@ void EncodeDock::buildStudioQuality(QWidget *simple, QVBoxLayout *form)
     explanation->setProperty("studioMuted", true);
     form->addWidget(explanation);
     form->addWidget(new QLabel(tr("Quality"), simple));
-    m_studioQuality = new QComboBox(simple);
+    m_studioQuality = PanelWheel::protect(new QComboBox(simple));
     m_studioQuality->setObjectName(QStringLiteral("studioExportQuality"));
     m_studioQuality->addItems({tr("Recommended"), tr("Smaller file"), tr("Best quality")});
     form->addWidget(m_studioQuality);
@@ -315,7 +316,7 @@ void EncodeDock::buildStudioQuality(QWidget *simple, QVBoxLayout *form)
                                             : tr("A clear picture without an unnecessarily large file."));
     });
     form->addWidget(new QLabel(tr("Video size"), simple));
-    m_studioSize = new QComboBox(simple);
+    m_studioSize = PanelWheel::protect(new QComboBox(simple));
     m_studioSize->setObjectName(QStringLiteral("studioExportSize"));
     m_studioSize->addItems({tr("Same as project (recommended)"), tr("Up to 1080p"), tr("Up to 720p")});
     form->addWidget(m_studioSize);

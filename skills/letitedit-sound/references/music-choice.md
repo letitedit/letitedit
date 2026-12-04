@@ -45,7 +45,7 @@ in the analysis) when the video should end on the music.
   it fits the mood [GEN]; the feature editors' "Star Wars, not Star Wars" temp rule points the same way [AOTC Skeleton
   Crew] (our reading, not their claim).
 - **When nothing fits:** leave the section dry (if no track accompanies it, it may need none) [AOTC Invite], write a score
-  for the cut (SKILL section 2a), or make a bed with `letitedit_music_make(description, length, bpm, key, hits)`: instrumental, made on this PC, licence noted in
+  for the cut (SKILL section 2a), or, where SKILL section 2c allows it, make a bed with `letitedit_music_make(description, length, bpm, key, hits)` (section 6): instrumental, made on this PC, licence noted in
   its result; describe instruments, mood and energy, then listen.
 
 ## 4. Licences
@@ -70,3 +70,19 @@ in the analysis) when the video should end on the music.
 - **Tone conventions are search words, not rules** (percussive and minor for urgent, ambient for contemplative,
   strings or piano for tender); one scene works urgent or stately by intent (section 1 above)
   [ITE esNXgCJh-yk 08:47; ITE KAO0n3C0kAg 16:28].
+
+## 6. Making a track with letitedit_music_make (letitedit-sound section 2c)
+- **Describe it in several dimensions at once:** style or genre, era, mood, the instruments by name (the lead one first), texture
+  (warm, crisp, airy, punchy, lush), production (live recording, lo-fi, studio-polished) and shape (soft opening, building,
+  big ending); close with `instrumental, no vocals`. Specific beats vague; a looser description leaves the model more room;
+  styles that contradict each other blend badly. [ACE]
+- **Tempo, key and meter go in `bpm`, `key` and `time_signature`,** not in the words; a tempo word that disagrees with `bpm`
+  (a "slow ballad" at 160) pulls the result apart. 60-180 bpm is steady ground: slow 60-80, middle 90-120, fast 130-180. [ACE]
+- **Under talk:** ask for a bed (soft drums or none, no lead melody, pads or plucked chords), since a busy lead fights the words
+  however quiet it is (SKILL section 4). [OURS]
+- **The length is the length:** `project` or `length` gives that many seconds of music. `cuts='project'` lands downbeats on the
+  cuts, `hits` land one event on a moment, and `hits=[[<end>, 'end']]` finishes on the track's own ending rather than a fade. [OURS]
+- **Takes are cheap:** the same description with another `seed` is another take in seconds. Make two, lay both against the
+  section map (section 2 above), keep the better one and say why. [OURS]
+- **Listen before it goes in:** an instrumental can still hold a sung syllable or a choir; `letitedit_hear` and
+  `letitedit_check_range` on the opening, the joins and the ending. [OURS]

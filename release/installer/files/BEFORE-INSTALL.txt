@@ -16,7 +16,8 @@ What you need
 - The internet during the install: letitedit sets up its own copy of Python (about 30 MB) and the packages
   its tools use (about 300 MB). Your own Python, if you have one, is not changed.
 - Microsoft's C++ runtime. If Windows doesn't have it, setup installs it and asks for administrator permission once.
-- Claude Code or Codex, to talk to the tools. Setup adds the tools to them; it never signs in for you.
+- Claude Code, Codex or Antigravity, to talk to the tools. Setup adds the tools to Claude Code and Codex; Antigravity
+  connects inside the app. Setup never signs in for you.
 
 Local AI models (downloaded later, not part of the install)
 - No model besides the beat finder is included. Setup shows which ones suit your PC and their sizes; you choose

@@ -91,7 +91,17 @@ def source_paths(job):
             kind = 'folder' if key in FOLDER_KEYS else 'file' if key in FILE_KEYS else None
             if kind or _ABSOLUTE.match(value):
                 out.append((field, value, kind or 'any'))
-    walk(job.get('inputs'), 'inputs', None)
+    if job.get('kind') == 'sketch':
+        for i, entry in enumerate((job.get('inputs') or {}).get('entries') or []):
+            if not isinstance(entry, dict):
+                continue
+            sources = [('source', entry.get('source'))] if entry.get('type') == 'picture' else [
+                (f'sources.{j}', src) for j, src in enumerate(entry.get('sources') or [])]
+            for field, src in sources:
+                if isinstance(src, dict) and isinstance(src.get('path'), str):
+                    out.append((f'inputs.entries.{i}.{field}.path', src['path'], 'file'))
+    else:
+        walk(job.get('inputs'), 'inputs', None)
     return out
 
 
@@ -127,6 +137,12 @@ def output_dir_problem(job, job_dir, knowledge):
     for field, path, kind in source_paths(job):
         if not Path(path).is_absolute():
             continue                                   # refused by the source checks; nothing to compare
+        if job.get('kind') == 'sketch':
+            # Reading or resolving a remote source belongs to the entry worker and its deadline.
+            parent = Path(os.path.normpath(path)).parent
+            if any(Path(os.path.normpath(own)).is_relative_to(parent) for own in (d, os.path.realpath(d))):
+                return _problem('output_dir', 'output_dir_refused', 'Choose a job folder outside the source folder.')
+            continue
         folder = path if kind == 'folder' or Path(path).is_dir() else os.path.dirname(path)
         if folder and _inside(d, folder):
             return _problem('output_dir', 'output_dir_refused',
@@ -261,6 +277,9 @@ def _check_known(job, knowledge, problems):
     layouts = knowledge.get('layouts')
     if layouts is not None and job.get('kind') == 'still' and inp.get('layout') not in layouts:
         problems.append(_problem('inputs.layout', 'layout_unknown', f'No stills layout "{inp.get("layout")}".'))
+    still_problems = knowledge.get('still_problems')
+    if job.get('kind') == 'still' and still_problems and (layouts is None or inp.get('layout') in layouts):
+        problems += still_problems(inp, job.get('contract_version'))
     engine = (job.get('ai') or {}).get('engine')
     allowed = contract.ai_engines(job.get('contract_version'))
     choices = [('ai.engine', engine)]
@@ -294,6 +313,8 @@ def _check_sources(job, problems):
         p = Path(path)
         if not p.is_absolute():
             problems.append(_problem(field, 'invalid_job', f'Not an absolute path: {path}'))
+        elif job.get('kind') == 'sketch':
+            continue  # unreadable and missing sources get individual answers
         elif kind == 'folder' and not p.is_dir():
             problems.append(_problem(field, 'source_missing', f'The folder {path} is not there (moved, renamed or '
                                      'on a drive that is not connected).'))
@@ -361,6 +382,8 @@ def validate(ref=None, knowledge=None, job=None, job_dir=None):
                 problems.append(_problem('kind', 'invalid_job', 'kind must be the name of a kind of job.'))
         else:
             avail = (knowledge.get('kinds') or {}).get(kind)
+            if kind == 'sketch' and not contract.sketch_reader(version):
+                avail = False
             if kind and avail is False:
                 problems.append(_problem('kind', 'kind_not_installed', f'The kind "{kind}" is not available on this '
                                          'install yet (see capabilities).'))
@@ -391,7 +414,7 @@ def first_code(report):
     codes = [p['code'] for p in report.get('problems') or []]
     for code in ('unsupported_version', 'output_dir_refused', 'job_id_conflict', 'kind_not_installed',
                  'source_missing', 'source_unreadable', 'from_job_unusable', 'look_unknown', 'platform_unknown',
-                 'layout_unknown', 'ai_unavailable'):
+                 'layout_unknown', 'still_text', 'still_pictures', 'still_size', 'still_frame', 'ai_unavailable'):
         if code in codes:
             return code
     return codes[0] if codes else 'invalid_job'

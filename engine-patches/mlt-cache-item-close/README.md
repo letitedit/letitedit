@@ -39,5 +39,15 @@ without the eviction; the counts are what the process keeps at the end):
 | 0005 alone | segmentation fault on the first kept frame's release (could not run) | 0, 0, +4.4 MB |
 | 0005 and this patch | 0 threads, 0 files, +6.5 MB (PASS) | 0, 0, +4.4 MB |
 
-Not yet run on Windows: `libmlt-7.dll` needs a rebuild with this patch (`mlt-cache-held-item\build_libmlt.sh`
-applies it after 0005) and `check_engine.py`'s full pass before it ships there.
+## Proof (Windows, `libmlt-7.dll` `7322e551...` built 3 Dec 2026, MLT 63218a28 with 0004, 0005 and this patch)
+
+With Windows' normal heap nothing shows on either engine (the freed block seems to keep its contents). Under the debug heap,
+which overwrites freed blocks (a process started by a debugger), the same five cycles with the kept frame released
+while its clip is still open (`tests/t471/fault_probe.py`, stacks in `tests/t471/fault-stacks.txt`):
+
+| engine | evicted | without the eviction |
+|---|---|---|
+| 0004 and 0005 (`dadb18e4...`) | access violation on the first kept frame's release, with the Linux crash's stack | 5 cycles, no fault |
+| 0004, 0005 and this patch | 5 cycles, no fault, 0 threads kept | 5 cycles, no fault |
+
+`check_engine.py`: all eight checks pass on a copy of the app (`tests/t471/REPORT.md`).

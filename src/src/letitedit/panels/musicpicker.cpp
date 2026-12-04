@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/panels/musicpicker.h"
 
 #include "Logger.h"
@@ -1421,11 +1422,11 @@ private:
         m_search->setClearButtonEnabled(true);
         layout->addWidget(m_search);
         auto *genreRow = new QHBoxLayout;
-        m_genre = new QComboBox(this);
+        m_genre = PanelWheel::protect(new QComboBox(this));
         m_genre->setObjectName(QStringLiteral("addMusicGenre"));
         m_genre->setAccessibleName(QObject::tr("Music genre"));
         m_genre->addItem(QObject::tr("All genres"));
-        m_mood = new QComboBox(this);
+        m_mood = PanelWheel::protect(new QComboBox(this));
         m_mood->setObjectName(QStringLiteral("addMusicMood"));
         m_mood->setAccessibleName(QObject::tr("Music mood"));
         m_mood->addItem(QObject::tr("All moods"));
@@ -1433,7 +1434,7 @@ private:
         genreRow->addWidget(m_mood, 1);
         layout->addLayout(genreRow);
         auto *rangeRow = new QHBoxLayout;
-        m_length = new QComboBox(this);
+        m_length = PanelWheel::protect(new QComboBox(this));
         m_length->setObjectName(QStringLiteral("addMusicLength"));
         m_length->setAccessibleName(QObject::tr("Music length"));
         m_length->addItem(QObject::tr("Any length"), 0);
@@ -1441,7 +1442,7 @@ private:
         m_length->addItem(QObject::tr("1–3 minutes"), 180);
         m_length->addItem(QObject::tr("3–5 minutes"), 300);
         m_length->addItem(QObject::tr("Over 5 minutes"), 301);
-        m_bpm = new QComboBox(this);
+        m_bpm = PanelWheel::protect(new QComboBox(this));
         m_bpm->setObjectName(QStringLiteral("addMusicBpm"));
         m_bpm->setAccessibleName(QObject::tr("Music tempo"));
         m_bpm->addItem(QObject::tr("Any tempo"), 0);

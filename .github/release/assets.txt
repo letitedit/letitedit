@@ -1,6 +1,5 @@
 # The Release's files: the draft release staging-<tag> must hold exactly these.
-LINUX-SOURCES.txt
-letitedit-1.0.0-beta-20261202.3-linux-x86_64.run
-letitedit-1.0.0-beta-20261202.3-linux-x86_64.run.sha256
+letitedit-1.0.0-beta-20261203.1-msys2-sources.tar
+letitedit-Setup-1.0.0-20261203.1.exe
 mlt-63218a28-src.tar.gz
 shotcut-src-26.9.27.txz

@@ -52,22 +52,31 @@ def iss_lines(path):
     return lines
 
 
-def collect():
-    """(files the installer ships, patterns that matched nothing), as letitedit.iss names them."""
+def shipped():
+    """([(file, where it is installed, relative to the install folder)], patterns that matched nothing, the staged files
+    that aren't there yet), as letitedit.iss names them."""
     roots = allowed_roots()
     # the promoted editor, or the staged one build.ps1 -Exe packages
     executable = os.environ.get('LETITEDIT_INSTALLER_EXE') or \
         Path((ROOT / 'app/ai-assist-executable.txt').read_text().strip()).name
     result = []
     missing = []
+    unstaged = []
+    section = ''
     for line in iss_lines(HERE / 'letitedit.iss'):
+        header = re.match(r'\s*\[(\w+)\]', line)
+        section = header[1] if header else section
         match = re.match(r'Source: "([^"]+)"', line)
         if not match:
+            if section == 'Files' and not header and line.strip() and line.lstrip()[0] not in ';#':
+                raise ValueError('A [Files] line this list cannot read: ' + line)
             continue
         source = match[1].replace('{#Src}', str(ROOT)).replace('{#Exe}', executable)
         pattern = Path(source)
         if not pattern.is_absolute():
             pattern = HERE / pattern
+        dest = re.search(r'DestDir: "([^"]+)"', line)[1].replace('{app}', '').strip('\\').replace('\\', '/')
+        name = re.search(r'DestName: "([^"]+)"', line)
         excludes = re.search(r'Excludes: "([^"]+)"', line)
         excluded = excludes[1].split(',') if excludes else []
         matches = []
@@ -84,15 +93,22 @@ def collect():
                 matches = [file for file in pattern.parent.glob(pattern.name) if file.is_file()]
         elif pattern.is_file():
             matches = [pattern]
-        if not matches and not staged_at_build(pattern):
-            missing.append(str(pattern))
+        if not matches:
+            (unstaged if staged_at_build(pattern) else missing).append(str(pattern))
         for file in matches:
             if is_excluded(file, pattern.parent, excluded):
                 continue
             if not any(file.resolve().is_relative_to(root) for root in roots):
                 raise ValueError('Installer source outside letitedit: ' + str(file))
-            result.append(str(file))
-    return result, missing
+            target = name[1] if name else file.relative_to(pattern.parent).as_posix()
+            result.append((str(file), f'{dest}/{target}'.lstrip('/')))
+    return result, missing, unstaged
+
+
+def collect():
+    """(files the installer ships, patterns that matched nothing)."""
+    result, missing, _ = shipped()
+    return [file for file, _ in result], missing
 
 
 def main():

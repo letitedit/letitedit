@@ -9,9 +9,11 @@ For at least three years from the date you received this copy, and for as long a
 for this version are offered, letitedit (teamletitedit@gmail.com) will give anyone who has received
 the object code, on request, a complete machine-readable copy of the corresponding source code of these components,
 on a physical medium customarily used for software interchange or by download, for a charge no more than the cost
-of physically performing the distribution. The source is also available at: https://github.com/letitedit/letitedit/releases/tag/v1.0.0-beta-20261202.3.
+of physically performing the distribution. The source is also available at: https://github.com/letitedit/letitedit/releases/tag/v1.0.0-beta-20261203.1.
 
-The release's "Source code" archives contain the editor, tool server, Linux build and packaging scripts, and MLT
-patches. The MLT source archive and LINUX-SOURCES.txt are attached to the release. The inventory lists the exact
-source links for the shared libraries and Qt plugins. For other components, contact the address above and identify
-the Linux package version.
+The corresponding source consists of: the release's "Source code" archives (the tools at the top, the editor in
+src/), MLT's source mlt-63218a28-src.tar.gz with letitedit's patches in release/source/mlt-patches/, the MSYS2
+source packages listed in release/source/msys2-sources.tsv (attached to the release as one tar), Shotcut 26.9.27's
+own source, shotcut-src-26.9.27.txz (attached to the release), with the patches in release/source/shotcut-patches/,
+and any other component's source, on request. Where each program file's source is:
+release/source/app-binaries-manifest.tsv. How each part is built: release/source/BUILD.txt.

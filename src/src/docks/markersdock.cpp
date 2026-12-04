@@ -140,6 +140,11 @@ MarkersDock::MarkersDock(QWidget *parent)
     scrollArea->setLayout(vboxLayout);
 
     m_treeView = new MarkerTreeView();
+    m_treeView->setObjectName(QStringLiteral("markerList"));
+    auto *removeSelected = m_treeView->addAction(tr("Remove Selected Marker"), QKeySequence(Qt::Key_Delete),
+                                                  this, &MarkersDock::onRemoveRequested);
+    removeSelected->setShortcutContext(Qt::WidgetShortcut);
+    Actions.add("markerRemoveSelectedAction", removeSelected, tr("Markers"));
     m_treeView->setItemDelegateForColumn(0, new ColorItemDelegate(m_treeView));
     m_treeView->setItemsExpandable(false);
     m_treeView->setRootIsDecorated(false);

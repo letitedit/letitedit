@@ -88,6 +88,35 @@ native Sharp packages (`.node` and `.wasm`), and the distribution's, looked up i
 `rpm`), private library folders included. If a library has no verified source, the command lists it and stops. Keep the
 inventory beside the original package and checksum when preparing the public release.
 
+### Ubuntu's source packages
+
+`LINUX-SOURCES.txt` names the Ubuntu source package and exact version of every library copied from Ubuntu. Those source
+packages go on the release as one tar, `letitedit-<version>-linux-ubuntu-sources.tar`, made beside the inventory:
+
+    python3 -I release/linux/ubuntu_sources.py fetch --inventory LINUX-SOURCES.txt --dir <folder>    # names and sizes
+    python3 -I release/linux/ubuntu_sources.py fetch --inventory LINUX-SOURCES.txt --dir <folder> --go --max-bytes <N>
+    python3 -I release/linux/ubuntu_sources.py record --dir <folder>    # writes ubuntu-sources.tsv: review, commit
+    python3 -I release/linux/ubuntu_sources.py tar --inventory LINUX-SOURCES.txt --dir <folder>
+
+The folder is kept outside the repository on the build server. `fetch` lists what is new and its size; `--go` downloads
+it, after the owner's yes. Check a new `.dsc` against Ubuntu's signed index before recording it. `tar` and
+`make_public_repo.py` refuse when a package's source is missing, altered, or not the version the inventory names.
+
+### The engine's sources
+
+The sources of what `build-engine.sh` builds go on the release as a second tar,
+`letitedit-<version>-linux-engine-sources.tar`, made from the engine folder the package was built from (it is only
+read; no network):
+
+    python3 -I release/linux/engine_sources.py record --engine <engine> --editor <editor>   # engine-sources.tsv: review, commit
+    python3 -I release/linux/engine_sources.py tar --inventory LINUX-SOURCES.txt --engine <engine> --editor <editor>
+    python3 -I release/linux/engine_sources.py attach no      # or yes: the one switch, whether releases carry it
+
+Use the tools checkout the engine was built with: the tar holds its MLT patches and build scripts. `tar`,
+`make_public_repo.py` and `publish.py` refuse a part that is missing, altered, extra or at another commit, an empty
+submodule and an unknown fetched file. `attach` rewrites `engine-sources.tsv`'s first line and the wording in the notes,
+the offer and `BUILD-linux.txt`; commit those together, before the package and its inventory are made.
+
 ## Checking it
 
 `tests/t390/` (in the tools repository) has the proof scripts: `bridge_ping.py` (the editor started headless opens a

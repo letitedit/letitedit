@@ -45,6 +45,10 @@ def _speakers_brief(res, words=False, spans=False):
         return {f: {'spans': len(v), 'first': round(min(a for a, _ in v), 2), 'last': round(max(b for _, b in v), 2)}
                 for f, v in per.items()}
     if not spans:
+        if 'turns' in out and out.get('full'):
+            out['turns'] = {f: {'count': len(rows), 'sure': sum(r['sure'] for r in rows),
+                                'unsure_examples': [r for r in rows if not r['sure']][:2]}
+                            for f, rows in out['turns'].items()}
         for key in ('speakers', 'faces'):
             if isinstance(out.get(key), list):
                 out[key] = [{**x, 'spans': brief_spans(x.get('spans'))} if isinstance(x, dict) and 'spans' in x else x
@@ -315,7 +319,11 @@ def register(mcp, Image):
                          face_long_px: int | None = None, face_min_score: float | None = None,
                          face_min_px: int | None = None, face_threshold: float | None = None,
                          face_count: int | None = None, face_match: float | None = None, samples: int | None = None,
-                         sample_words: int | None = None, words: bool = False, spans: bool = False) -> list:
+                         sample_words: int | None = None, words: bool = False, spans: bool = False,
+                         lines: list | None = None) -> list:
+        if lines:
+            from letitedit.footage import speaker_lines
+            return [speaker_lines.report(files, lines)]
         res = index_tools.speakers(files, count=count, names=names, faces=faces, out_dir=out_dir, method=method,
                                    threshold=threshold, segment_s=segment_s, min_segment_s=min_segment_s,
                                    pause_s=pause_s, voice_overlap=voice_overlap, match=match,
@@ -329,7 +337,8 @@ def register(mcp, Image):
     letitedit_speakers.__doc__ = (index_tools.speakers.__doc__ or '') + "\nwords=False (default) gives a count per file " \
         "instead of every word; spans=False (default) gives each speaker's (and face's) spans as a count, first and " \
         "last time per file instead of every span. The full result, every word and span included, is saved as a " \
-        "file named in the reply (`full`)."
+        "file named in the reply (`full`). lines=[[start, end], ...] with one file measures those source ranges only, " \
+        "each by its own sound against the file's confident turns: {id, sure, reasons, voices, parts}."
     mcp.tool(structured_output=False)(letitedit_speakers)
 
     import letitedit.sound.model_tools as model_tools

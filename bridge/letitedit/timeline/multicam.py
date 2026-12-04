@@ -149,9 +149,25 @@ def _cover_end(g, pieces, t, margin, fps):
 
 # ============================================================================ who speaks when
 
-def _speech_words(op, angles, pieces, notes):
+def _speech_words(op, angles, pieces, notes, record=None):
     """Words in sync time: [{keys, who, s, e, w}]. keys: the lower-case names and ids the word's speaker goes by."""
     given = op.get('speech')
+    # A checked line of the project's speaker record corrects the measured words. Speech given in the op is the person's
+    # own instruction and stays as it is.
+    recorded = [g for g in angles if record and record.by_file.get(record.key(g['file']))]
+
+    def corrected(words):
+        known = {k: w for w in words for k in w['keys']}        # an id's remembered name, from the words that carry it
+        for word in words:
+            for g in recorded:
+                row = record.lookup(g['file'], *((word[k]-g['at'])*g['speed'] for k in ('s', 'e')))
+                if row and row.get('by') == 'checked' and row.get('sure') and row['id'].lower() not in word['keys']:
+                    same = known.get(row['id'].lower())
+                    name = record.names.get(row['id']) or (same['who'] if same else row['id'])
+                    word.update(who=name, keys={row['id'].lower(), name.lower()} | (same['keys'] if same else set()))
+                    break
+        return words
+
     if given is not None:
         if not isinstance(given, list):
             raise ValueError('multicam: speech is a list of {who, from, to} in sync seconds')
@@ -185,7 +201,7 @@ def _speech_words(op, angles, pieces, notes):
         out.append({'keys': keys, 'who': w.get('name') or w.get('speaker'), 's': g['at'] + float(w['s']) / g['speed'],
                     'e': g['at'] + float(w['e']) / g['speed'], 'w': str(w.get('w') or '')})
     notes.append(f"who speaks when: letitedit_speakers' words of {g['name']}")
-    return out, g['name']
+    return corrected(out), g['name']
 
 
 def _timeline_words(words, pieces):
@@ -680,7 +696,7 @@ def _clip(g, p, a, b, fps, angles):
     return it
 
 
-def _choose_sound_track(op, lay, angles, notes, angle_named, main, layout, fps, by_key):
+def _choose_sound_track(op, lay, angles, notes, angle_named, main, layout, fps, by_key, record=None):
     """Choose the continuous sound source and map main-track clips to its clock."""
     sound = op.get('sound')
     words, speech_src = None, None
@@ -701,7 +717,7 @@ def _choose_sound_track(op, lay, angles, notes, angle_named, main, layout, fps, 
             else:
                 span = (lo, hi if hi is not None else min(a['end'] for a in cands))
                 try:
-                    words, speech_src = _speech_words(op, angles, [], notes)
+                    words, speech_src = _speech_words(op, angles, [], notes, record)
                 except Exception as exc:  # noqa: BLE001 - no speakers yet: score the sound without them
                     words = []
                     notes.append(f'who speaks when: not known yet ({exc})')
@@ -847,7 +863,9 @@ def apply_op(script, op):
             raise ValueError(f"multicam: {what} {v!r} is not one of the angles ({', '.join(by_name)})")
         return g
 
-    words, speech_src = _choose_sound_track(op, lay, angles, notes, angle_named, main, layout, fps, by_key)
+    from letitedit.timeline import speaker_record
+    record = speaker_record.load(script.get('_speaker_project', script.get('project')))
+    words, speech_src = _choose_sound_track(op, lay, angles, notes, angle_named, main, layout, fps, by_key, record)
 
     # the cameras' own full clips on other video tracks (letitedit_sync's stack) would cover the cut
     track_name = op.get('track') or 'Angles'
@@ -872,7 +890,7 @@ def apply_op(script, op):
         raise ValueError('multicam: the main track has no clip of an angle in that range')
     T0, T1 = pieces[0]['t0'], pieces[-1]['t1']
     if words is None:
-        words, speech_src = _speech_words(op, angles, pieces, notes)
+        words, speech_src = _speech_words(op, angles, pieces, notes, record)
     tw = _timeline_words(words, pieces)
     if speech_src != 'given' and (not tw or T1 - max(w['t1'] for w in tw) > 30 or min(w['t0'] for w in tw) - T0 > 30):
         heard = (f"{clock(min(w['t0'] for w in tw))}-{clock(max(w['t1'] for w in tw))}" if tw else 'nowhere')

@@ -35,7 +35,7 @@ sections or a `sound:` journal note.
 
 ## 2. Where the music comes from
 **Two routes, your own choice per video:** write it in code for this cut (2a, `letitedit_music_write`), or real music:
-a library track (2b, `letitedit_library`), one made with `letitedit_music_make`, or a file the person gave. What the
+a library track (2b, `letitedit_library`), one made with `letitedit_music_make` (2c), or a file the person gave. What the
 person gave or the brief fixes comes first (their own song, a Look's or style's music rules, a cut to a song). A score
 that keeps failing its check is a reason to change route. Writing works on any PC; the library holds only what this
 PC has. Every route lands on the Music track. [OURS]
@@ -65,6 +65,20 @@ format and order of work above it.
 **When:** a library or on-demand song (`Music: library`, or an automatic choice that may pick one). **Do:** read
 references/music-choice.md in full before choosing (section 5: what a search shows, on-demand songs, tone conventions
 as search words). Section 2's rules hold here too.
+
+## 2c. Music made on this PC
+**Which engine, for music that is to be made (`Music: made`, or your own choice to have some made):** a score (2a).
+`letitedit_music_make` only when the person's own words ask for AI-made or generated music, or name it. This line is the
+one place that sets it.
+**Where it runs:** `letitedit_hardware`'s line "music made here" says `local GPU`. It gives a whole instrumental production
+(played instruments, drums, a mix) from a description, seconds per take. A score (2a) runs on every PC, and is the fallback when
+the line says anything else or the call answers that it can't run here. When the line says only the files are missing, a
+call would first download about 10 GB: write the score, unless the person asked for that download.
+**A score suits better** where the notes have to do something: hits on exact beats or frames (6a), a stinger, a cue of a few
+seconds, a motif answering named words, a change by one line. Not `letitedit_music_make`: a request that names the music it
+allows and leaves this out (a job's `music only from ...`, `No AI-made music`). **Do:** read references/music-choice.md
+section 6 in full before the first take. Say in the closing message that the music is AI-made: the posting apps ask. Check:
+the take has been listened to for stray voices, and its `short_by_s` is absent [OURS].
 
 ## 3. Shape the track: never wallpaper
 - **Re-cut the song to the story:** a soft start (loop or borrow a quiet section), the beat entering on a story moment

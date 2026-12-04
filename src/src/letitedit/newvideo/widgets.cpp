@@ -18,6 +18,7 @@
 // New video's own widgets: the sliders, the choice and Look cards, the moving previews, the file tiles.
 // (Split out of firstcut.cpp; the class is declared in newvideodialog.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "newvideodialog.h"
 
 namespace NewVideo {
@@ -86,11 +87,13 @@ QPixmap importPicture()
 }
 
 CustomSlider::CustomSlider(QWidget *parent)
-    : QSlider(Qt::Horizontal, parent) { setFocusPolicy(Qt::ClickFocus); }
+    : QSlider(Qt::Horizontal, parent)
+{
+    setFocusPolicy(Qt::ClickFocus);
+    PanelWheel::protect(this);
+}
 
 void CustomSlider::onTouch(std::function<void()> action) { m_onTouch = std::move(action); }
-
-void CustomSlider::wheelEvent(QWheelEvent *event) { event->ignore(); }
 
 void CustomSlider::mousePressEvent(QMouseEvent *event)
 {

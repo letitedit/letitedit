@@ -139,6 +139,11 @@ def _short_stages(job):
     return [(name, _checked(func)) for name, func in short.stages(job)]
 
 
+def _sketch_stages():
+    from letitedit.studio import sketch
+    return [('entries', _checked(sketch.entries))]
+
+
 def _retext_stages():
     import letitedit.studio.retext as retext
     return [(name, _checked(func)) for name, func in retext.STAGES]
@@ -147,6 +152,13 @@ def _retext_stages():
 def _conform_stages():
     import letitedit.studio.conform as conform
     return [(name, _checked(func)) for name, func in conform.STAGES]
+
+
+def _inspect_stages():
+    if not capabilities.kinds_info()['inspect']['available']:
+        raise state.StudioError('kind_not_installed', 'The kind "inspect" is not available on this install yet.')
+    from letitedit.studio import inspect_video
+    return [(name, _checked(func)) for name, func in inspect_video.STAGES]
 
 
 def _revise_stages():
@@ -171,9 +183,11 @@ def _still_stages():
 STAGES = {
     'capabilities': [('read', _stage_capabilities)],
     'index': _index_stages,
+    'sketch': _sketch_stages,
     'short': _short_stages,
     'retext': _retext_stages,
     'conform': _conform_stages,
+    'inspect': _inspect_stages,
     'still': _still_stages,
     'revise': _revise_stages,
 }

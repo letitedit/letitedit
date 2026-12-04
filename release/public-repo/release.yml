@@ -9,7 +9,7 @@
 # The Release's text is .github/release/notes.md at the tag; GitHub adds the tag's source archives itself.
 #
 # It runs only on GitHub's own runners (ubuntu-latest), never a self-hosted one: this repository is public.
-# It uses no actions, only the GitHub CLI and jq that GitHub's runners carry, and no secret but its own token.
+# It uses no actions, only the GitHub CLI, curl and jq that GitHub's runners carry, and no secret but its own token.
 name: release
 
 on:
@@ -56,7 +56,9 @@ jobs:
             | jq -r '.[] | "\(.id) \(.name)"' > staged.txt
           while read -r id name; do
             [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || { echo "unexpected file: $name"; exit 1; }
-            gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "files/$name"
+            # curl, not gh api: newer gh refuses to write a binary file ("terminal escape sequences")
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
+              -o "files/$name" "https://api.github.com/repos/$REPO/releases/assets/$id"
           done < staged.txt
           (cd files && ls -1) | LC_ALL=C sort > got.txt
           diff expected.txt got.txt || { echo "the draft's files differ from .github/release/assets.txt"; exit 1; }
@@ -68,8 +70,13 @@ jobs:
           pre=()
           case "$TAG" in *-alpha*|*-beta*|*-rc*) pre=(--prerelease) ;; esac
           latest=()
-          if compgen -G 'files/*-linux-x86_64.run' >/dev/null; then
+          if compgen -G 'files/*.run' >/dev/null; then
             test -s files/LINUX-SOURCES.txt
+            package="$(compgen -G 'files/*-linux-x86_64.run')"
+            test -s "${package%-x86_64.run}-ubuntu-sources.tar"
+            if sed -n 3p files/LINUX-SOURCES.txt | grep -q -e '-linux-engine-sources[.]tar'; then
+              test -s "${package%-x86_64.run}-engine-sources.tar"
+            fi
             (cd files && sha256sum --check --strict -- *-linux-x86_64.run.sha256)
             latest=(--latest=false)
           fi

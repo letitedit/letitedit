@@ -12,7 +12,7 @@ release, and it arrives in the next release's commit, with your name in its note
 ## Good first steps
 
 - **Found a bug?** Open a [bug report](../../issues/new?template=bug_report.yml): your letitedit version, Windows
-  version, which AI you used, and what happened.
+  or Linux version, which AI you used, and what happened.
 - **Have an idea or a Look you'd like?** Open a [feature or Look request](../../issues/new?template=look_request.yml).
 - **Want to fix something small?** Open a pull request against `main` with a short note on what it fixes and how you
   checked it.

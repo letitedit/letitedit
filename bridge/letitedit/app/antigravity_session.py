@@ -19,7 +19,7 @@ import threading
 import time
 import urllib.request
 
-from letitedit.app import acp_client, ai_antigravity, ai_clis, claude_session, codex_session, stage_files
+from letitedit.app import acp_client, ai_antigravity, ai_clis, antigravity_budget, claude_session, codex_session, stage_files
 from letitedit.core import paths, host, call_records
 
 VERSION = '1.5.20'
@@ -189,11 +189,13 @@ def decide(call, roots, protected=(), *, private=(), cwd=None, policy=None):
     if name in READ:
         # Enumeration/search can include hidden credential children. Keep these on the trusted
         # media/skill tools; native reads are single stage-artifact files with an explicit path.
-        target = inputs.get('AbsolutePath') or inputs.get('file_path') or inputs.get('path')
+        names = ('AbsolutePath', 'Path', 'file_path', 'path')       # read_file sends Path
+        target = next((inputs[k] for k in names if inputs.get(k)), None)
+        spelled = {n.lower() for n in names} | {'filepath', 'targetfile', 'uri'}    # any spelling agy might read instead
         if name in ('read_file', 'view_file') and isinstance(target, str):
             try:
-                for k in ('AbsolutePath', 'file_path', 'path'):
-                    if k in inputs:
+                for k in inputs:
+                    if k in names or str(k).lower() in spelled:
                         access.path(inputs[k])
                 return True, ''
             except ValueError:
@@ -220,6 +222,9 @@ def decide(call, roots, protected=(), *, private=(), cwd=None, policy=None):
     return False, 'This unattended run permits reads, letitedit tools and stage artifact writes only; shell, delete, git, installs and outside writes are refused.'
 
 
+READING_ONLY = 'This turn is for reading the manuals only: the work comes in a later message.'
+
+
 def session_log(session_id, homes=None, *, folder, **unused):
     path = Path(folder) / NAMESPACE / str(session_id) / 'native.jsonl'
     return path if path.is_file() else None
@@ -238,10 +243,32 @@ def delivered(log, digest, size):
                for t in user_texts(log))
 
 
-def uncertain_delivery(log):
-    """An interrupted prompt without a provider receipt is uncertain, never permission to replay an edit."""
+def taken(log):
+    """The checksums of the messages this session got whole and whose turn then ended without an error."""
+    found, sent, whole = set(), None, False
+    for row in codex_session._rows(log) if log else ():
+        if row.get('type') == 'prompt_sent':
+            sent, whole = row.get('sha256'), False
+        elif row.get('type') == 'delivered':
+            whole = hashlib.sha256(row['text'].encode('utf-8')).hexdigest() == sent
+        elif row.get('type') == 'turn':
+            if whole and not row.get('error') and (row.get('answer') or {}).get('stopReason') in (None, 'end_turn'):
+                found.add(sent)
+            whole = False
+    return found
+
+
+def attempts(log, digest):
+    """How many times this session was sent the message with this checksum."""
+    return sum(r.get('type') == 'prompt_sent' and r.get('sha256') == digest
+               for r in codex_session._rows(log)) if log else 0
+
+
+def uncertain_delivery(log, manuals=()):
+    """An interrupted prompt without a provider receipt is uncertain, never permission to replay an edit. `manuals`:
+    checksums of messages that hold no work (stage_start's `ahead`), which may be sent again."""
     rows = list(codex_session._rows(log)) if log else []
-    sent = [r for r in rows if r.get('type') == 'prompt_sent']
+    sent = [r for r in rows if r.get('type') == 'prompt_sent' and r.get('sha256') not in manuals]
     return any(not delivered(log, r.get('sha256'), r.get('bytes')) for r in sent)
 
 
@@ -284,6 +311,7 @@ class AntigravitySession(codex_session.CodexSession):
         self._text, self._usage, self._echo, self._sent_text = '', None, '', ''
         self._worker = None
         self._fatal = None
+        self.reading_only = False       # a turn that only takes in manuals: every tool call is refused
         self._loading = True
         self._rules = Path(prompt_file).read_text(encoding='utf-8-sig') if prompt_file else ''
         self._rules += ('\n' + stage_files.GUIDANCE + '\nUse letitedit tools for editing. Shell execution is refused. Read installed skills through '
@@ -364,10 +392,10 @@ class AntigravitySession(codex_session.CodexSession):
         codex_session._write_work(self.receipt_dir / 'work.json', self._work)
 
     def _permission(self, params):
-        allow, why = decide(params.get('toolCall') or {}, self.roots,
-                            protected=(self.receipt_dir, self.folder / 'plan_rough', self.folder / 'fine_finish',
-                                       self.folder / 'review_export'), private=(self._private_profile,), cwd=self.cwd,
-                            policy=self.policy)
+        allow, why = (False, READING_ONLY) if self.reading_only else decide(
+            params.get('toolCall') or {}, self.roots,
+            protected=(self.receipt_dir, self.folder / 'plan_rough', self.folder / 'fine_finish',
+                       self.folder / 'review_export'), private=(self._private_profile,), cwd=self.cwd, policy=self.policy)
         if not allow:
             self.denied.append((tool_name(params.get('toolCall') or {}), why))
         want = 'allow_once' if allow else 'reject_once'
@@ -464,6 +492,7 @@ class AntigravitySession(codex_session.CodexSession):
             self._emit({'type': 'user', 'message': {'content': [{'type': 'text', 'text': self._sent_text}]}})
 
     def send(self, text, images=()):
+        antigravity_budget.check_text(text)
         if self._closed or self._fatal or self._worker and self._worker.is_alive():
             return None
         self._sent_text, self._echo, self._text, self._usage = text, '', '', None
@@ -519,7 +548,10 @@ class AntigravitySession(codex_session.CodexSession):
         return claude_session.ClaudeSession.wait_echo(self, seen, timeout_s, **kwargs)
 
     def alive(self):
-        return not self._closed and self.proc.poll() is None
+        return not self._closed and not self.connector.closed.is_set() and self.proc.poll() is None
+
+    def stopped(self):
+        return bool(self._fatal) or not self.alive()
 
     def reconcile(self, job_result):
         with self._state_lock:

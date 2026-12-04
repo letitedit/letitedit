@@ -107,7 +107,6 @@ public:
     void onTouch(std::function<void()> action);
 
 protected:
-    void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
 private:
     std::function<void()> m_onTouch;

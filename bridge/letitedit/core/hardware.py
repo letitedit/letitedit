@@ -8,6 +8,8 @@ r"""What this PC can run locally, and which engine each letitedit feature uses.
     footage_log_engine()        -> {'engine': 'local' | 'llm', 'model': repo or None, 'why': ...}
     vision_model()              -> the local vision model repo the footage log uses (None when the engine is 'llm')
     speech_engine()             -> 'gpu' | 'cpu'
+    music_engine()              -> 'ace-step' when letitedit_music_make runs on this PC (an NVIDIA card with the memory
+                                   it was measured to need, its environment and its models here), else None
     vision_unavailable()        -> None, or the plain fact why the local vision model is not started on this PC
                                    (no NVIDIA card of tier gpu4 or better); model_tools.describe raises
                                    LocalModelUnavailable with it, at once
@@ -67,19 +69,20 @@ _cache = {'at': 0.0, 'data': None, 'key': None}
 
 # ------------------------------------------------------------------ settings
 
-def settings(path=None):
+def settings(path=None, *, create=True):
     """The settings: the file's values over DEFAULTS. The file is written with the defaults when it does not exist;
-    an existing file is never rewritten. A file that is not valid JSON counts as empty (the reply says so)."""
+    an existing file is never rewritten. With create=False the settings are read-only. Invalid JSON uses defaults."""
     p = Path(path or SETTINGS)
     out = json.loads(json.dumps(DEFAULTS))
     note = None
     if not p.exists():
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(DEFAULTS, indent=2) + '\n', encoding='utf-8')
-            note = 'created with the defaults'
-        except OSError as e:
-            note = f'could not be created: {e}'
+        if create:
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps(DEFAULTS, indent=2) + '\n', encoding='utf-8')
+                note = 'created with the defaults'
+            except OSError as e:
+                note = f'could not be created: {e}'
     else:
         try:
             user = json.loads(p.read_text(encoding='utf-8-sig') or '{}')
@@ -255,6 +258,30 @@ def _decide(reading, s):
     return log, speech
 
 
+def _music(reading):
+    """Where music is made on this PC (letitedit_music_make): {'engine': 'ace-step' | None, 'why', 'gpu_need_mb'}.
+    'ace-step' when an NVIDIA card and the RAM are what it was measured to need and its environment and models are here."""
+    import letitedit.sound.model_tools as mt
+    need, total = mt.JOB_CARD_MB[('music', 'generate')], reading.get('gpu_total_mb') or 0
+    out = {'engine': None, 'gpu_need_mb': need}
+    if not reading.get('nvidia') or not total:
+        return {**out, 'why': 'needs an NVIDIA graphics card'}
+    if total < need:
+        return {**out, 'why': f'GPU {total} MB < {need} MB'}
+    if reading.get('ram_gb') and reading['ram_gb'] < mt.MUSIC_RAM_GB:
+        return {**out, 'why': f"RAM {reading['ram_gb']} GB: it uses up to 12 GB while it runs"}
+    here = reading.get('_music_here')
+    if here is None:
+        try:
+            import letitedit.core.first_use as first_use
+            here = first_use.ready(mt.MUSIC_PYTHON, mt.JOB_MODELS[('music', 'generate')])
+        except Exception:  # noqa: BLE001 - no manifest or no recipe: nothing says it is here
+            here = False
+    if not here:
+        return {**out, 'why': 'its files are not on this PC'}
+    return {**out, 'engine': 'ace-step', 'why': f'GPU {total} MB >= {need} MB and its files are on this PC'}
+
+
 def _features(reading, log, speech):
     t = reading['tier']
     gpu = t != 'cpu'
@@ -275,6 +302,9 @@ def _features(reading, log, speech):
         on_gpu = gpu and vram >= need
         f[name] = {'runs': 'local GPU' if on_gpu else 'local CPU (slower)', 'model': model,
                    'gpu_need_mb': need}
+    made = reading['music']
+    f['music made here (music_make)'] = {'runs': 'local GPU' if made['engine'] else 'not on this PC', 'model': 'ACE-Step 1.5',
+                                         'why': made['why'], 'gpu_need_mb': made['gpu_need_mb']}
     return f
 
 
@@ -309,6 +339,7 @@ def check(refresh=False, torch=False, ttl_s=None, gpu8_mb=None, gpu4_mb=None, _r
     log, speech = _decide(r, s)
     r['footage_log'] = log
     r['speech'] = speech
+    r['music'] = _music(r)
     r['features'] = _features(r, log, speech)
     r['settings'] = s
     r['ttl_s'] = ttl
@@ -397,6 +428,10 @@ def better_speech_fits(reading=None):
 
 def speech_engine():
     return check()['speech']['engine']
+
+
+def music_engine():
+    return check()['music']['engine']
 
 
 def text(r):

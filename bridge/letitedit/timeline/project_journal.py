@@ -325,7 +325,14 @@ def note(project, text, who=None):
                 raise ValueError(f'{name} needs valid JSON; correct the note and try again') from e
             if not isinstance(value, dict):
                 raise ValueError(f'{name} needs a JSON object; correct the note and try again')
-            _write_json(target, value)
+            if name == 'log':
+                from letitedit.timeline import speaker_record
+                measured = speaker_record.measure_lines(value, project)     # may take seconds: before the lock
+                with _locked(project):
+                    previous = _read_json(target, {})
+                    _write_json(target, speaker_record.fill(value, project, previous, measured))
+            else:
+                _write_json(target, value)
         else:
             target.write_text(body.strip() + '\n', encoding='utf-8')
     stage = stage_name(text)
@@ -335,6 +342,18 @@ def note(project, text, who=None):
         missing = state[name]['missing']
         if missing:
             raise ValueError(f"The {name} stage is not done yet. Add {', '.join(missing)}, then mark it done.")
+        if name == 'log':
+            # A file written directly by the editor's AI goes through the same enrichment as a journal log.
+            from letitedit.timeline import speaker_record
+            path = speaker_record.log_path(project)
+            measured = speaker_record.measure_lines(_read_json(path, {}), project)
+            with _locked(project):
+                value = _read_json(path, {})
+                if value:
+                    import copy
+                    enriched = speaker_record.fill(copy.deepcopy(value), project, value, measured)
+                    if enriched != value:
+                        _write_json(path, enriched)
         if name == 'fine':
             left = _restarts_left(project)
             if left:

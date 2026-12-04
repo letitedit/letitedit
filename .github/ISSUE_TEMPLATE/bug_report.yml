@@ -19,8 +19,8 @@ body:
   - type: input
     id: windows
     attributes:
-      label: Windows version
-      placeholder: Windows 11 24H2
+      label: Windows version (or your Linux system)
+      placeholder: Windows 11 24H2, or Ubuntu 24.04
     validations:
       required: true
   - type: dropdown

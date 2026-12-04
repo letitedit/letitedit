@@ -51,6 +51,8 @@ unsaved edits. Anything you make yourself (a file from your own ffmpeg or Python
   (`{gain: dB or {keys}}`, `{loudness: {target, window, max_gain, min_gain, max_rate}}`,
   `{limiter: {input_gain, limit_db, release_s}}`, or any engine effect `{filter, params}`).
 - `{op: captions, track, cues | from_speech, chunk, style, animate, fix, fillers}`: caption tracks.
+  `only_speaker` selects one project speaker ID. `style_speaker` names the owner of a chosen style.
+  Animated cues accept `speaker_colours: {S1: {fill, highlight}, ...}`. Timed word graphics carry `speaker_ids`.
 - `{op: split_edit, id, lead | lag, move, fade, track, drop_words}`: a J cut (`lead`: id's sound starts that many
   seconds before its picture) or an L cut (`lag`: the clip before id is heard that long under id's picture). The
   moved sound is the same file on a `J/L cuts` audio track, in sync with its picture; the covered sound is
@@ -124,7 +126,7 @@ step, as with the tool.
 - `{ffmpeg: {inputs: [{clip, in, out}], video, audio, alpha, fit}, len}`: a clip made by an ffmpeg filter chain or
   graph (`[0:v]`..., ending `[v]`/`[a]`). The editor's own ffmpeg has xfade, zoompan and lut3d, but no drawtext, ass
   or subtitles: graphs that use those render with a full ffmpeg, this PC's own (`LETITEDIT_FULL_FFMPEG`, else
-  `~/.local/bin/ffmpeg`) when there is one, else (Windows) letitedit's, downloaded once on first use (about 190 MB, the
+  `~/.local/bin/ffmpeg`) when there is one, else (Windows) letitedit's, downloaded once on first use (185 MB, the
   stabilisation build).
 - `{ass: "<an .ass subtitle script>", len}`: a transparent text layer rendered with libass (styles, \pos, \move,
   \t, \fad, \k karaoke, drawing commands), by that full ffmpeg. Times are from the start of the clip.

@@ -49,6 +49,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools", "release"))
 import make_source_snapshot as snap  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "release", "linux"))
+import engine_sources  # noqa: E402
 
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
@@ -128,6 +130,15 @@ class Release:
         if any(row["name"].endswith(".run") for row in self.assets) and not any(
                 row["name"] == "LINUX-SOURCES.txt" for row in self.assets):
             raise Refused("a Linux release requires the LINUX-SOURCES.txt asset")
+        for row in self.assets:
+            tar = row["name"].replace("-linux-x86_64.run", "-linux-ubuntu-sources.tar")
+            if row["name"].endswith(".run") and tar == row["name"]:
+                raise Refused("%s is not a Linux package name" % tar)
+            if row["name"].endswith(".run") and not any(a["name"] == tar for a in self.assets):
+                raise Refused("a Linux release requires its tar of Ubuntu sources, %s" % tar)
+            engine = tar.replace("-ubuntu-sources.tar", "-engine-sources.tar")
+            if row["name"].endswith(".run") and any(a["name"] == engine for a in self.assets) != engine_sources.attached():
+                raise Refused("engine-sources.tsv and this release differ on attaching the engine sources, %s" % engine)
         self.msys2 = rec["msys2_tar"]
         self.previous_commit = rec.get("previous_commit")
         self.rehearsal = rec.get("rehearsal", False)

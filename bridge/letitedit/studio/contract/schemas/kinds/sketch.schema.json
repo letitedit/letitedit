@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://letitedit.app/studio/1/kinds/sketch.schema.json",
+  "title": "sketch: pictures and rough clips for idea cards",
+  "$defs": {
+    "inputs": {
+      "type": "object",
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      }
+    },
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "size",
+            "type",
+            "source"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "size": {
+              "enum": [
+                "story_9x16",
+                "feed_4x5"
+              ]
+            },
+            "type": {
+              "const": "picture"
+            },
+            "source": {
+              "$ref": "#/$defs/picture_source"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "size",
+            "type",
+            "sources",
+            "target_s"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "size": {
+              "enum": [
+                "story_9x16",
+                "feed_4x5"
+              ]
+            },
+            "type": {
+              "const": "clip"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/range"
+              },
+              "minItems": 1,
+              "maxItems": 30
+            },
+            "target_s": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 90
+            }
+          }
+        }
+      ]
+    },
+    "picture_source": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "../common.schema.json#/$defs/abs_path"
+        },
+        "moment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "$ref": "../common.schema.json#/$defs/seconds"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "moment_id"
+          ]
+        }
+      ]
+    },
+    "range": {
+      "type": "object",
+      "required": [
+        "in",
+        "out"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "../common.schema.json#/$defs/abs_path"
+        },
+        "moment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "in": {
+          "$ref": "../common.schema.json#/$defs/seconds"
+        },
+        "out": {
+          "$ref": "../common.schema.json#/$defs/seconds"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "moment_id"
+          ]
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/answer"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      }
+    },
+    "answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "status",
+            "type",
+            "width",
+            "height",
+            "duration_s",
+            "shots",
+            "has_sound",
+            "image"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "const": "made"
+            },
+            "type": {
+              "const": "picture"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "duration_s": {
+              "$ref": "../common.schema.json#/$defs/seconds"
+            },
+            "shots": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "has_sound": {
+              "type": "boolean"
+            },
+            "image": {
+              "$ref": "../common.schema.json#/$defs/rel_path"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "status",
+            "type",
+            "width",
+            "height",
+            "duration_s",
+            "shots",
+            "has_sound",
+            "video",
+            "poster"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "const": "made"
+            },
+            "type": {
+              "const": "clip"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "duration_s": {
+              "$ref": "../common.schema.json#/$defs/seconds"
+            },
+            "shots": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "has_sound": {
+              "type": "boolean"
+            },
+            "video": {
+              "$ref": "../common.schema.json#/$defs/rel_path"
+            },
+            "poster": {
+              "$ref": "../common.schema.json#/$defs/rel_path"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "status",
+            "reason",
+            "field",
+            "message"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "const": "refused"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

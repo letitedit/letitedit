@@ -3,6 +3,7 @@
  */
 #ifndef STUDIOTEXTPANEL_H
 #define STUDIOTEXTPANEL_H
+#include "letitedit/workspace/panelwheel.h"
 #include "actions.h"
 #include "commands/timelinecommands.h"
 #include "docks/timelinedock.h"
@@ -96,11 +97,11 @@ public:
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         form->setSpacing(10);
-        m_position = new QComboBox(this);
+        m_position = PanelWheel::protect(new QComboBox(this));
         m_position->setObjectName(QStringLiteral("studioTextPosition"));
         m_position->addItems({tr("Center"), tr("Bottom"), tr("Top")});
         form->addRow(tr("Position"), m_position);
-        m_duration = new QDoubleSpinBox(this);
+        m_duration = PanelWheel::protect(new QDoubleSpinBox(this));
         m_duration->setObjectName(QStringLiteral("studioTextDuration"));
         m_duration->setRange(0.5, 60);
         m_duration->setDecimals(1);

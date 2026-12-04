@@ -1,7 +1,8 @@
 r"""Local models and data from the letitedit model manifest: what is on this PC, how big, and downloading one from
 its origin (the URL in its SOURCE.md record) with every file's size and SHA-256 checked.
 
-    status(id)            -> {'id', 'title', 'present', 'size_bytes', 'missing_bytes', 'size_text', 'missing_text', ...}
+    status(id)            -> {'id', 'title', 'present', 'size_bytes', 'missing_bytes', 'size_text', 'missing_text', ...};
+                             'earlier_copy' names files of an earlier letitedit's download that are used as they are
     listing(tier=None)    -> [status for every model] (tier: 'gpu8' | 'gpu4' | 'cpu' keeps the ones that tier runs)
     plan(ids)             -> {'models': [...], 'download_bytes', 'download_text', 'disk_free_bytes'} (adds 'requires')
     fetch(ids, progress=None) -> {'fetched': [...], 'already_present': [...]}; raises FetchError (nothing half-written)
@@ -9,9 +10,11 @@ its origin (the URL in its SOURCE.md record) with every file's size and SHA-256 
                              'auto' (the default), otherwise ('ask' | 'never') raises ModelMissing whose text names
                              the size, origin and how to get it
 
-Files that change upstream (GeoNames' daily dump, BtbN's rolling FFmpeg build) carry check = {'rule': 'rolling',
-size range, format}: a pinned dated URL (exact SHA-256) is tried first where one exists; a rolling URL's file is
-accepted when its hash differs only if it passes that rule (see check_rule), and the record says so.
+A file that changes upstream (GeoNames' daily dump) carries check = {'rule': 'rolling', 'first_url_rolling': true, size
+range, format}: what arrives is accepted when its hash differs only if it passes that rule (see check_rule), and the
+record says so. Every other file, and every fallback_urls address, must match the manifest's size and SHA-256 exactly; one
+that doesn't is deleted (FetchError.plain says so in plain words). check = {'rule': 'earlier'} is only about copies already
+on this PC under a name in accept_existing (an earlier letitedit's download): they count, as they are, when they pass it.
     remove(id)            -> deletes only the files this module downloaded for it (downloaded.json)
 
 Manifest: LETITEDIT_MODEL_MANIFEST, else <models>\manifest.json, else <root>\release\installer\models-manifest.json
@@ -29,13 +32,16 @@ Command line (run with the tool server's Python):
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -51,10 +57,21 @@ MANIFEST = os.environ.get('LETITEDIT_MODEL_MANIFEST')
 SETTINGS = Path(os.environ.get('LETITEDIT_SETTINGS', ROOT / 'settings.json'))
 USER_AGENT = 'letitedit-model-fetch/1'
 CHUNK = 1 << 20
+WRONG_FILE = ("the file that arrived isn't the exact one letitedit expects, so it was deleted and nothing of it was used; "
+              'if trying again gives the same, a newer letitedit may have a new address for it')
+NOT_SAVED = ("it couldn't be saved on this PC: the drive is full, or letitedit isn't allowed to write in its models folder; "
+             'nothing of it was kept')
+UNFINISHED = "it didn't finish; check that this PC is online, then try again"
+STALE_S = 6 * 3600      # a temporary file this old belongs to a download that was stopped
+GONE = 'its download address no longer has the file; a newer letitedit may have a new address for it'
 
 
 class FetchError(RuntimeError):
-    pass
+    """Nothing was kept. plain: why, in words for the person, when it isn't simply that the download didn't finish."""
+
+    def __init__(self, message, plain=None):
+        super().__init__(message)
+        self.plain = plain
 
 
 class ModelMissing(RuntimeError):
@@ -107,19 +124,29 @@ def file_dir(e):
 
 
 def _present(e, f):
-    """The file is on this PC: its size matches the manifest. A file that changes upstream (f['check'] rule
-    'rolling') counts when its size is in the rule's range, under its name or a name in f['accept_existing']."""
+    """The name this file is on this PC under, else None: its size matches the manifest. A file that changes upstream
+    (f['check'] rule 'rolling') counts when its size is in the rule's range, under its name or a name in
+    f['accept_existing']; with rule 'earlier' the range is for the accept_existing names only. f['unpacked']: a glob under
+    extract_to; without a match (never unpacked, or the program is gone) the zip doesn't count."""
     rule = f.get('check') or {}
+    if f.get('unpacked') and not any(p.is_file() for p in (file_dir(e) / f['extract_to']).glob(f['unpacked'])):
+        return None
     for name in [f['path']] + list(f.get('accept_existing') or []):
         p = file_dir(e) / name
         if not p.is_file():
             continue
         size = p.stat().st_size
         if f.get('bytes') is None or size == f['bytes']:
-            return True
-        if rule.get('rule') == 'rolling' and rule.get('bytes_min', 0) <= size <= rule.get('bytes_max', 1 << 62):
-            return True
-    return False
+            return name
+        if _by_rule(f, name) and rule.get('bytes_min', 0) <= size <= rule.get('bytes_max', 1 << 62):
+            return name
+    return None
+
+
+def _by_rule(f, name):
+    """Whether a copy on this PC under this name may differ from the manifest's SHA-256 (its check rule decides)."""
+    rule = (f.get('check') or {}).get('rule')
+    return rule == 'rolling' or (rule == 'earlier' and name != f['path'])
 
 
 def check_rule(path, rule):
@@ -179,12 +206,15 @@ def check_rule(path, rule):
 
 def status(model_id):
     e = entry(model_id) if isinstance(model_id, str) else model_id
-    missing = [f for f in e['files'] if not _present(e, f)]
+    here = [(f, _present(e, f)) for f in e['files']]
+    missing = [f for f, name in here if not name]
     mb = sum(f.get('bytes') or 0 for f in missing)
+    earlier = [name for f, name in here if name and name != f['path']]
     return {'id': e['id'], 'title': e.get('title'), 'features': e.get('features'), 'tiers': e.get('tiers'),
             'licence': e.get('licence'), 'origin': e.get('origin'), 'present': not missing,
             'size_bytes': e.get('size_bytes'), 'size_text': human(e.get('size_bytes') or 0),
-            'missing_bytes': mb, 'missing_text': human(mb), 'folder': str(dest_dir(e)), 'requires': e.get('requires', [])}
+            'missing_bytes': mb, 'missing_text': human(mb), 'folder': str(dest_dir(e)), 'requires': e.get('requires', []),
+            **({'earlier_copy': earlier} if earlier else {})}
 
 
 def listing(tier=None):
@@ -221,37 +251,43 @@ def _sha256(p):
 
 
 def _download_file(f, target, progress=None, label=''):
-    """Download one manifest file. Checked by size + SHA-256; a file marked check.rule 'rolling' (it changes
-    upstream) whose hash no longer matches is accepted only when it passes the rule (size range + format) - and its
-    other URLs (fallback_urls) are tried when the first fails. Returns how it was checked: 'sha256' | 'rule: ...'."""
+    """Download one manifest file. Checked by size + SHA-256; a file whose own address changes upstream (check.rule
+    'rolling' with first_url_rolling) and whose hash no longer matches is accepted only when it passes the rule (size range
+    + format). Other addresses of the same exact file (fallback_urls) are tried when the first fails. Returns how it was
+    checked: 'sha256' | 'rule: ...'."""
     rule = f.get('check') or {}
     urls = [f['url']] + list(f.get('fallback_urls') or [])
     errors = []
     for n, url in enumerate(urls):
         try:
-            # the first URL is exact (pinned) unless the rule says it is itself the rolling one
-            allow = rule.get('rule') == 'rolling' and (n > 0 or rule.get('first_url_rolling'))
+            allow = rule.get('rule') == 'rolling' and rule.get('first_url_rolling') and n == 0
             _download(url, target, f.get('bytes'), f.get('sha256'), progress, label, rule=rule if allow else None)
             if f.get('executable') and os.name != 'nt':
                 os.chmod(target, 0o755)      # a program (Windows runs any .exe; Linux needs the bit)
             return 'sha256' if not target.with_name(target.name + '.rule').exists() else \
                 target.with_name(target.name + '.rule').read_text(encoding='utf-8')
         except FetchError as ex:
-            errors.append(str(ex))
-    raise FetchError(' / '.join(errors))
+            errors.append(ex)
+    raise FetchError(' / '.join(map(str, errors)), next((ex.plain for ex in errors if ex.plain), None))
 
 
 def _download(url, target, nbytes, sha256, progress=None, label='', rule=None):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + '.part')
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _clear_stale(target)
+    except OSError as ex:
+        raise FetchError(f'{label}: {ex}', NOT_SAVED) from ex
+    part = _temporary(target)
     note = target.with_name(target.name + '.rule')
     note.unlink(missing_ok=True)
     rolling = (rule or {}).get('rule') == 'rolling'
     h = hashlib.sha256()
     got = 0
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    whole = None
     try:
         with urllib.request.urlopen(req, timeout=60) as r, open(part, 'wb') as out:
+            whole = (r.headers.get('Content-Length') or None) if getattr(r, 'headers', None) else None
             while True:
                 b = r.read(CHUNK)
                 if not b:
@@ -263,7 +299,9 @@ def _download(url, target, nbytes, sha256, progress=None, label='', rule=None):
                     progress(label, got, nbytes)
     except Exception as ex:  # noqa: BLE001
         part.unlink(missing_ok=True)
-        raise FetchError(f'{label}: download from {url} failed: {type(ex).__name__}: {ex}') from ex
+        gone = getattr(ex, 'code', None) in (404, 410)
+        raise FetchError(f'{label}: download from {url} failed: {type(ex).__name__}: {ex}',
+                         GONE if gone else NOT_SAVED if _not_saved(ex) else None) from ex
     exact = (nbytes is None or got == nbytes) and (not sha256 or h.hexdigest() == sha256)
     if not exact and rolling:
         ok, why = check_rule(part, rule)
@@ -271,17 +309,51 @@ def _download(url, target, nbytes, sha256, progress=None, label='', rule=None):
             part.unlink(missing_ok=True)
             raise FetchError(f'{label}: the file from {url} changed upstream (SHA-256 {h.hexdigest()[:16]}...) and '
                              f'does not pass the check for it ({why}); nothing kept')
-        os.replace(part, target)
+        _place(part, target)
         note.write_text(f'rule: {got} bytes, SHA-256 {h.hexdigest()} (the manifest has {sha256}); '
                         f'{rule.get("why", "changes upstream")}; checked by size range and format', encoding='utf-8')
         return
     if nbytes is not None and got != nbytes:
         part.unlink(missing_ok=True)
-        raise FetchError(f'{label}: {got} bytes received from {url}, the manifest says {nbytes}; nothing kept')
+        raise FetchError(f'{label}: {got} bytes received from {url}, the manifest says {nbytes}; nothing kept',
+                         # fewer than that server said it would send: a connection that dropped
+                         WRONG_FILE if got > nbytes or str(got) == whole else None)
     if sha256 and h.hexdigest() != sha256:
         part.unlink(missing_ok=True)
-        raise FetchError(f'{label}: SHA-256 {h.hexdigest()} does not match the manifest ({sha256}); nothing kept')
-    os.replace(part, target)
+        raise FetchError(f'{label}: the file from {url} is not the one letitedit expects: SHA-256 {h.hexdigest()} does not '
+                         f'match the manifest ({sha256}); it was deleted, nothing kept', WRONG_FILE)
+    _place(part, target)
+
+
+def _temporary(target):
+    """This download's own temporary name beside target: another program may be downloading the same file."""
+    return target.with_name(f'{target.name}.{uuid.uuid4().hex[:8]}.part')
+
+
+def _clear_stale(target):
+    for p in target.parent.glob(target.name + '*.part'):
+        try:
+            if time.time() - p.stat().st_mtime > STALE_S:
+                p.unlink()
+        except OSError:
+            pass
+
+
+def _place(part, target):
+    """The finished, checked temporary file under its name. Windows refuses while another program uses the one there:
+    the same file then counts."""
+    try:
+        os.replace(part, target)
+    except OSError as ex:
+        same = target.is_file() and target.stat().st_size == part.stat().st_size and _sha256(target) == _sha256(part)
+        part.unlink(missing_ok=True)
+        if not same:
+            raise FetchError(f'{target.name}: {ex}', NOT_SAVED) from ex
+
+
+def _not_saved(ex):
+    return (isinstance(ex, OSError) and not isinstance(ex, urllib.error.URLError)
+            and ex.errno in (errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS))
 
 
 def _extract(zpath, into, members):
@@ -291,7 +363,31 @@ def _extract(zpath, into, members):
             out = (into / m.filename).resolve()
             if not str(out).startswith(str(into)):
                 raise FetchError(f'{zpath.name}: member {m.filename!r} would land outside {into}')
-        z.extractall(into)
+        new = []
+        try:
+            for m in z.infolist():      # each file whole or not there: a stopped unpack leaves no half program to run
+                out = into / m.filename
+                if m.is_dir():
+                    out.mkdir(parents=True, exist_ok=True)
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                _clear_stale(out)
+                part, there = _temporary(out), out.exists()
+                try:
+                    with z.open(m) as src, open(part, 'wb') as dst:
+                        shutil.copyfileobj(src, dst)
+                    _place(part, out)
+                finally:
+                    part.unlink(missing_ok=True)
+                if not there:
+                    new.append(out)
+        except BaseException:           # a full disk gets its room back
+            for p in new:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            raise
     for m in members or []:
         p = into / m['path']
         if not p.is_file() or (m.get('sha256') and _sha256(p) != m['sha256']):
@@ -334,14 +430,25 @@ def fetch(ids, progress=None):
         written, extracted, checked = [], [], {}
         for f in missing:
             target = file_dir(e) / f['path']
-            how = _download_file(f, target, progress, f"{i}: {f['path']}")
-            target.with_name(target.name + '.rule').unlink(missing_ok=True)
+            # a zip gets its own name only once it is unpacked: stopped halfway, it counts as missing and is done again
+            got = _temporary(target) if f.get('extract_to') else target
+            _clear_stale(target)
+            try:
+                how = _download_file(f, got, progress, f"{i}: {f['path']}")
+                got.with_name(got.name + '.rule').unlink(missing_ok=True)
+                if f.get('extract_to'):
+                    into = target.parent / f['extract_to'] if f['extract_to'] != '.' else target.parent
+                    try:
+                        _extract(got, into, f.get('members'))
+                    except OSError as ex:
+                        raise FetchError(f"{i}: {f['path']}: couldn't be unpacked: {ex}", NOT_SAVED) from ex
+                    _place(got, target)
+                    extracted.append(str(into) if f['extract_to'] != '.' else None)
+            finally:
+                if got != target:
+                    got.unlink(missing_ok=True)
             checked[f['path']] = how
             written.append(str(target))
-            if f.get('extract_to'):
-                into = target.parent / f['extract_to'] if f['extract_to'] != '.' else target.parent
-                _extract(target, into, f.get('members'))
-                extracted.append(str(into) if f['extract_to'] != '.' else None)
         if e.get('layout') == 'hf-cache':
             ref = dest_dir(e) / 'hub' / ('models--' + e['repo'].replace('/', '--')) / 'refs' / 'main'
             if not ref.exists():
@@ -361,8 +468,9 @@ def fetch(ids, progress=None):
 
 def verify(model_id):
     """Every file of a model hashed against the manifest: {'ok', 'bad': [paths], 'missing': [paths], 'by_rule':
-    {path: reason}}. A file that changes upstream (check.rule 'rolling') whose hash differs passes when it passes
-    its rule (size range + format); it is listed under by_rule."""
+    {path: reason}}. A file that changes upstream (check.rule 'rolling'), or an earlier copy kept under its own name
+    (check.rule 'earlier'), whose hash differs passes when it passes its rule (size range + format); it is listed under
+    by_rule."""
     e = entry(model_id)
     bad, missing, by_rule = [], [], {}
     for f in e['files']:
@@ -372,7 +480,7 @@ def verify(model_id):
             missing.append(f['path'])
         elif f.get('sha256') and _sha256(p) != f['sha256']:
             rule = f.get('check') or {}
-            ok, why = check_rule(p, rule) if rule.get('rule') == 'rolling' else (False, 'hash differs')
+            ok, why = check_rule(p, rule) if _by_rule(f, p.name) else (False, 'hash differs')
             if ok:
                 by_rule[p.name] = 'size range and format (' + rule.get('why', 'changes upstream') + ')'
             else:
@@ -440,8 +548,9 @@ def main(argv):
     if cmd == 'list':
         tier = rest[rest.index('--tier') + 1] if '--tier' in rest else None
         for s in listing(tier):
+            kept = f" (an earlier copy: {', '.join(s['earlier_copy'])})" if s.get('earlier_copy') else ''
             print(f"{s['id']:<28} {s['size_text']:>9}  {'on this PC' if s['present'] else 'not downloaded':<15} "
-                  f"{', '.join(s['features'] or [])}")
+                  f"{', '.join(s['features'] or [])}{kept}")
         return 0
     if cmd == 'status':
         print(json.dumps([status(i) for i in rest], indent=1))

@@ -1,4 +1,4 @@
-# letitedit Studio jobs: the contract (version 1.7, 1 Dec 2026)
+# letitedit Studio jobs: the contract (version 1.8, 2 Dec 2026)
 
 letitedit's front door for making things from a written spec. A caller (letitedit Channel, a script, any program)
 writes a `job.json` into a folder; letitedit does the work on this PC with the person's own AI and writes back where it
@@ -69,8 +69,8 @@ then a job of that kind is refused `kind_not_installed`.
 
 ## 2. Versions
 
-- Every file carries `contract_version`, `"MAJOR.MINOR"`. Studio writes `1.7` and still accepts
-  `1.0` to `1.6` jobs (they simply don't use the later fields).
+- Every file carries `contract_version`, `"MAJOR.MINOR"`. Studio writes `1.8` and still accepts
+  `1.0` to `1.7` jobs (they simply don't use the later fields).
 - **A job's `contract_version` is what it can read.** A job receives a new fixed-list value only from the minor
   that introduced it. This applies to 1.6's font licence ids and 1.7's third AI engine. A caller opts in by
   setting the top-level `contract_version` in `job.json`, including for a `capabilities` job.
@@ -230,13 +230,15 @@ set LETITEDIT_STUDIO_FAKE_HOME=<a folder of the test's own>
   (`{"what": "pc_lock", "s": 2, "ahead": 1}`: a wait before the first stage), and `ai_media` (true: the result holds
   a generated picture, so an `overlay_text` item with `if: ["ai_generated_media"]` applies). Results are made from this
   contract's examples. The fake decides `overlay_text` and returns a still's revise as section 6 describes; on a real
-  letitedit those land with each making kind.
+  letitedit those land with each making kind. A sketch in the fake waits in its one queue, opens no source (so it never
+  answers `source_missing` and the like; it refuses only a range without length) and gives placeholder files.
 - The contract's own test suite runs against either: `"<python>"
   "<install>\bridge\letitedit\studio\contract\tests\contract_tests.py" --target fake` (or `--target real`).
 
 ## 4. Priority and the PC
 
-- **One Studio job runs at a time.** Others wait in the Studio queue, `urgent` before `normal` before `dev`. Within a
+- Ordinary Studio jobs run one at a time. A second worker runs one sketch job beside the ordinary worker.
+  A clip still waits for its PC-lock turn. Queue positions are within the job's own queue. Both queues take `urgent` before `normal` before `dev`. Within a
   lane a job resuming after a stop goes first (it holds finished work), then the oldest. `status.json` `queue.position` is 0 for the running job, 1 for the next, and so on.
 - **The lanes:** `urgent` and `normal`, the names to write, and `dev` for test runs. `channel_urgent` and `channel`
   are accepted as the same as `urgent` and `normal`; `status.json` shows `urgent` or `normal`. The person's own work is above every lane and can't be asked for.
@@ -281,6 +283,7 @@ the shared fields in section 7. Stages are an open list.
 | Kind | What it does | AI | Heavy | Stages |
 |---|---|---|---|---|
 | `capabilities` | what this letitedit can do | no | no | `read` |
+| `sketch` | idea-card pictures and rough clips (1.8) | no | clips only | `entries` |
 | `index` | a library of footage folders | no | yes | `files`, `transcripts`, `moments`, `photos`, `flags`, `write` |
 | `match` | where a finished video's footage came from | no | yes | `fingerprint`, `search`, `write` |
 | `inspect` | what is in a video made elsewhere | local models only | yes | `probe`, `transcript`, `pictures`, `sound`, `write` |
@@ -320,6 +323,47 @@ the person's own, `ai.default`) picks the figure: `match: exact` when one was me
 nearest`, the closest one (same engine, then model, then the nearest effort; measured here before letitedit's
 reference before an estimate), with `match_note` saying what it stands in for. `by_ai` lists every figure of that kind and
 tier measured with an AI. Kinds that run no AI have one figure and no `match`.
+
+The optional CLI argument `capabilities --contract-version 1.8` and a capabilities job's
+`contract_version` select the reader. Only a 1.8 or later reader receives `kinds.sketch`, with
+`available`, `uses_ai: false`, `heavy: true`, `entry_types`, `sizes` and `limits`, `feed_4x5` in
+`still_sizes`, and `sizes` in each of `stills_layouts` (the still sizes that layout is made in). A sketch size
+is independent of the available still sizes. `limits.concurrent_jobs` is 2 for that reader where a sketch job can run
+beside one ordinary job (never two ordinary ones). An unversioned CLI call keeps the previous catalogue.
+Older capabilities jobs retain the 1.7 version in the output, envelope and version receipt.
+
+### sketch (1.8)
+
+Send 1 to 200 ordered entries in `inputs.entries`, each with an `id`, `type` and `size`
+(`story_9x16` or `feed_4x5`). Results are in request order. Older jobs receive `kind_not_installed`.
+
+- A `picture` takes `source` with one of `path` or `moment_id` and optional `at` in seconds (from file start, or from moment start for a moment).
+  The default is 40% through a video or the best frame of a moment. Its upright, centre-cropped
+  sRGB JFIF JPEG is 720x1280 or 720x900. A picture has one shot, zero duration and no sound.
+- A `clip` takes 1 to 30 ordered `sources`, each with one of `path` or `moment_id` and file seconds `in` and `out`.
+  `target_s` is 1 to 90. Each range keeps its start and the same fraction of its length to fit the target.
+  Shorter footage stays shorter. Straight cuts keep source sound and insert silence for a silent shot.
+  The output is a centre crop at 540x960 or 544x680, 30 fps constant, H.264 High, yuv420p BT.709 and
+  AAC, fast start, at most 8,000,000 bytes. The JPEG poster shows its first frame. `has_sound` reports
+  whether any shot had source audio. HLG and PQ use conform's SDR tone mapping.
+- A requested frame or range end up to 0.1 seconds past EOF clamps to the end. A clip's range of a moment must lie inside
+  the moment, with no such allowance. A Windows recall or
+  offline flag gives `source_cloud_only`. Reading and making each picture has 60 seconds, a clip 120,
+  with `source_slow` on timeout. Each clip takes one PC-lock turn in the job's class. Pictures run singly
+  without the lock. Both run below normal priority.
+- Each answer is either `{id, status: made, type, image | video + poster, width, height, duration_s,
+  shots, has_sound}` or `{id, status: refused, reason, field, message}`. Reasons include `source_missing`,
+  `source_unreadable`, `source_cloud_only`, `time_outside_source`, `range_outside_source`,
+  `hdr_not_supported`, `moment_unknown`, `cannot_fit_size`, `render_failed`, `location_not_removed`,
+  `source_slow` and `disk_full`, an open list. Verified files appear in `outputs` with relative paths, bytes and SHA-256.
+- **Starting one promptly:** `submit` (or `run`) starts the sketch worker by itself, with nothing else running. A file
+  dropped in the inbox starts when a running `watch` sees it (within about 2 seconds), else at the next call of any
+  command that reads the inbox (`status`, `capabilities` and the others). After an update, a `watch` or worker started
+  before 1.8 leaves sketch jobs alone, and such a `watch` refuses a sketch dropped in the inbox: start it again first.
+- Sketch jobs share one dedicated worker and can progress beside a Short. A job reaches `done` once all entries have answers, even if all were refused. Each entry emits a
+  `sketch_entry` event with `index` (zero based), `entry` (the answer) and `outputs` (its files). Status `counts` includes
+  `made`, `refused` and `of`. Cancellation keeps finished files. Recovery resumes at the first
+  unfinished entry.
 
 ### index
 Inputs: `folders` (read only), optional `files`, `changed_only` (default true), `since_job`, `steps` (`files`,
@@ -534,7 +578,7 @@ when every item has ended, and `failed` only when the shared pass failed.
 
 ### still
 Inputs: `layout` (from `capabilities.stills_layouts`), `pictures` (files, video frames at a time, or moments), `text`
-(the layout's fields), `look_id`, `brand_kit`, `sizes` (`story_9x16`, `feed_4x5`, `feed_1x1`), `platforms` (whose
+(the layout's fields), `look_id`, `brand_kit`, `sizes` (`story_9x16` and, from 1.8, `feed_4x5`), `platforms` (whose
 covered areas to keep clear and whose size caps apply: `instagram_story`, `facebook_story`, `tiktok_photo`,
 `instagram_feed`, `facebook_feed`), `motion` and `motion_seconds` (3-60), `music`, `sticker_room`, `rules`, `format`
 (png or jpg), `overlay_text` (1.1). Output: `sets` per size (one picture, a carousel in order, or a motion-still MP4) with the
@@ -545,6 +589,24 @@ has only a poster in `proxy`. Its `rules`: a `must` or `never` not met stops del
 that could not be checked is reported `could_not_check` with its reason and the still is delivered, as a Short's is. A `prefer` not met gets one redo inside the job (laid out, drawn and checked again with its reason;
 the redo's AI use is in `cost`), then is reported `applied` or `not_met` with its reason, and the still is delivered;
 a `prefer` that could not be checked is reported as such. A prefer never fails a still.
+From 1.8 `validate` (and so `submit` and the inbox, for a job of any version) answers a still's own input problems, all
+of them at once, before anything runs: `still_text`, `still_pictures`, `still_size` and `still_frame` (section 8). A
+frame's time is checked only when its file opens at once. Text limits: a `photo` or `photo_dump` title is one line of at
+most 48 characters, a quote 180, a fact card 1 to 3 lines of at most 100 each. A 1.8 reader's `stills_layouts` say so.
+
+**Sizes (1.8).** `sizes` names `story_9x16` (1080x1920), `feed_4x5` (1080x1350) or both; every layout makes both, and
+each size gets its own set, in the order asked for, its files named by the size. `feed_4x5` needs a job of contract 1.8
+or later: an older job gets `still_size`, as `feed_1x1` does in any version. A 4:5 page is laid out for its own shape
+from the same pictures and words (a pair side by side or one above the other, a fact card beside its picture), not cut
+out of the 9:16 page, and a 9:16 page is the same with or without it. Faces, words of at least 16 px at phone width,
+covered areas and `sticker_box` hold for each size on its own; when one size can't be made the job fails and says why.
+`text_items` of a still with a 4:5 set say which `size` shows them, and their ids are unique across the sizes.
+- Covered areas in a job for one size: every platform's. In a job for both: a platform's count for the size its profile
+  lists (a Story or TikTok photo: `story_9x16`; a feed: `feed_4x5`), or for both when it lists neither. A platform that
+  shows full screens (TikTok, a Story) shows a 4:5 picture in the middle of its 9:16 screen, and its covered areas are
+  placed so. The feeds publish none: their 4:5 pictures keep the margins only. Size caps of every platform apply to
+  every file.
+- A revise or retext of a still keeps its sizes, whatever contract version it is sent in.
 
 ### revise
 `from_job`: a finished short (a `preview` or a `final`), revise, retext, batch item or (1.1) still.
@@ -637,6 +699,8 @@ returns `provenance` and `proxy`, plus the rest carried from `from_job`. A batch
     ai_made, person_file, in_source_footage), `licence` (`id`, `commercial_use`, `attribution_required`, `attribution_text`,
     `note`, `content_id_registered` no/yes/unknown; see "Licences" below) and `ranges`;
   - `policy_met`: yes, no, could_not_check or no_policy, against the job's `music` policy.
+    A job whose `allowed_sources` doesn't list `ai_made` (or that gives none) asks letitedit's AI for no new music made by
+    a music model; that is asked, not enforced, and `tracks` and `policy_met` say what is in the video.
 - **`rules`**: one entry for every rule in `job.json`, in its order:
   - `status`: `applied`, `not_applicable`, `could_not_check` or `not_met`;
   - `how`: detector, ai_review, by_construction or not_checked;
@@ -768,6 +832,8 @@ A failed or cancelled job's `result.json` has `error`:
 | `job_id_conflict` | after_change | that id was used for a different job.json |
 | `output_dir_refused` | after_change | inside a source folder, the install, or a folder with other files |
 | `source_missing`, `source_unreadable` | after_change | a footage file is gone, on a drive not connected, or damaged |
+| `still_text`, `still_pictures`, `still_size` (1.8) | after_change | a still's words, its number of pictures or a size its layout doesn't make (`validate` gives the field: `inputs.text.<name>` or `inputs.text`, `inputs.pictures`, `inputs.sizes`) |
+| `still_frame` (1.8) | after_change | a still's frame past the end of its moment or file (`inputs.pictures.<n>.at`); the file may have changed |
 | `look_unknown`, `platform_unknown`, `layout_unknown` | after_change | not on this install (see capabilities) |
 | `kind_not_installed` | no | this kind isn't available on this install yet |
 | `from_job_unusable` | after_change | the earlier job isn't finished, isn't of a kind this one continues, or the change needs a new preview |
@@ -805,6 +871,10 @@ kind's output.
   `x` 512,000,000 (was 512 x 1024²). `facebook_story` stays 1,000,000,000. Each profile's note gives its sources.
 
 ## 10. Change log
+
+- **1.8** (2 Dec 2026) adds the opt-in sketch kind, versioned CLI capabilities, and `validate`'s own answers for a
+  still (`still_text`, `still_pictures`, `still_size`, `still_frame`). A still is also made as `feed_4x5`, for a 1.8
+  job; `capabilities` says so (`still_sizes`, `stills_layouts[].sizes`) to a 1.8 reader only. `text_items` get `size`.
 
 - **1.7** (1 Dec 2026) adds `antigravity` to `ai_choice.engine` and `capabilities.ai.available`.
   Sections 2, 5 and 6 describe the opt-in and how earlier callers receive their engine lists.

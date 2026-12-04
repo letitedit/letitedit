@@ -70,8 +70,13 @@ jobs:
           pre=()
           case "$TAG" in *-alpha*|*-beta*|*-rc*) pre=(--prerelease) ;; esac
           latest=()
-          if compgen -G 'files/*-linux-x86_64.run' >/dev/null; then
+          if compgen -G 'files/*.run' >/dev/null; then
             test -s files/LINUX-SOURCES.txt
+            package="$(compgen -G 'files/*-linux-x86_64.run')"
+            test -s "${package%-x86_64.run}-ubuntu-sources.tar"
+            if sed -n 3p files/LINUX-SOURCES.txt | grep -q -e '-linux-engine-sources[.]tar'; then
+              test -s "${package%-x86_64.run}-engine-sources.tar"
+            fi
             (cd files && sha256sum --check --strict -- *-linux-x86_64.run.sha256)
             latest=(--latest=false)
           fi

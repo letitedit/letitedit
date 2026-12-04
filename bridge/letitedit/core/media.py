@@ -14,9 +14,10 @@
 A fuller FFmpeg, for features missing from a particular build:
     own_full_ffmpeg()                   LETITEDIT_FULL_FFMPEG, else ~/.local/bin/ffmpeg, when it exists; else None
     fetched_ffmpeg(feature=None, required=True)
-                                        the build letitedit downloads on first use (manifest 'ffmpeg-vidstab', BtbN's
-                                        GPL build): LETITEDIT_VIDSTAB_FFMPEG, else the one unpacked under <models>. With
-                                        a feature named, a missing one is fetched through first_use. The path may not exist
+                                        the build letitedit downloads on first use (manifest 'ffmpeg-vidstab', one exact
+                                        GPL build): LETITEDIT_VIDSTAB_FFMPEG, else the one unpacked under <models> (the
+                                        pinned build, else an earlier download). With a feature named, a missing one is
+                                        fetched through first_use. The path may not exist
     text_ffmpeg(feature)                on Linux the bundled program if it has the filters (an explicit override wins);
                                         elsewhere own_full_ffmpeg(), else fetched_ffmpeg(). Raises TextFFmpegMissing
     draws_text(*graphs)                 whether filter chains or graphs use drawtext, ass or subtitles
@@ -67,11 +68,13 @@ def _fetched_path():
         return Path(os.environ['LETITEDIT_VIDSTAB_FFMPEG'])
     from letitedit.core import model_fetch
     unpacked = model_fetch.MODELS_HOME / FETCHED_FFMPEG / 'extracted'
-    usual = unpacked / 'ffmpeg-n8.1-latest-win64-gpl-8.1' / 'bin' / host.exe('ffmpeg')
-    if usual.is_file():
-        return usual
-    # a dated BtbN build (model_fetch pins one) unpacks into its own folder name
-    return next(iter(sorted(unpacked.glob('ffmpeg-*/bin/' + host.exe('ffmpeg')))), usual)
+    earlier = unpacked / 'ffmpeg-n8.1-latest-win64-gpl-8.1' / 'bin' / host.exe('ffmpeg')
+    try:        # a build unpacks into a folder with the zip's own name
+        usual = unpacked / Path(model_fetch.entry(FETCHED_FFMPEG)['files'][0]['path']).stem / 'bin' / host.exe('ffmpeg')
+    except (OSError, ValueError, LookupError):      # no manifest
+        usual = earlier
+    return next((p for p in (usual, earlier, *sorted(unpacked.glob('ffmpeg-*/bin/' + host.exe('ffmpeg'))))
+                 if p.is_file()), usual)
 
 
 def fetched_ffmpeg(feature=None, required=True):
@@ -82,6 +85,7 @@ def fetched_ffmpeg(feature=None, required=True):
         # the download is a Windows build; an explicit LETITEDIT_VIDSTAB_FFMPEG is never replaced by one
         if host.WINDOWS and not path.is_file() and not os.environ.get('LETITEDIT_VIDSTAB_FFMPEG'):
             from letitedit.core import first_use
+            first_use.forget(FETCHED_FFMPEG)        # there earlier in this process, gone now: asked again
             if required:
                 first_use.need(models=[FETCHED_FFMPEG], feature=feature)
             else:
@@ -117,7 +121,7 @@ def text_ffmpeg(feature='text layers'):
         path = fetched_ffmpeg(feature)
     except Exception as ex:  # noqa: BLE001 - declined, offline or no room: said in plain words
         from letitedit.core import model_fetch
-        why = ("it didn't finish; check that this PC is online, then try again"
+        why = (ex.plain or model_fetch.UNFINISHED
                if isinstance(ex, model_fetch.FetchError) else str(ex))
         raise TextFFmpegMissing(_no_text(f"The one letitedit downloads on first use isn't available: {why}")) from ex
     if path.is_file():

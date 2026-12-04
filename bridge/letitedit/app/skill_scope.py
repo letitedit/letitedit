@@ -27,7 +27,7 @@ letitedit-fine at both review sub-steps (their fixes retime cuts, joins and hold
 
 SKILLS = {
     'letitedit': {
-        'body_sha1': '6d1006bbf372e6bc4ca64594bb0bb5b2085919eb',
+        'body_sha1': 'bfa8c3dd94e7cba7da920d5131cfe331dd8cc1e3',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Fix the brief': ('log_plan',),
@@ -48,7 +48,7 @@ SKILLS = {
         },
     },
     'letitedit-firstcut': {
-        'body_sha1': '420b9f995349c455a44cb58b9c20bf804ebe035c',
+        'body_sha1': 'e2d5505e8f403a9830ec8bef355fc78f58c06983',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Build it, one stage at a time': ('log_plan', 'rough_cut'),
@@ -58,7 +58,7 @@ SKILLS = {
         },
     },
     'letitedit-log': {
-        'body_sha1': '65ecef80e89213eeee1c1d31aed3741d3591895c',
+        'body_sha1': '284dfcd9892b2e90278ee9e69f0e23f3c13f07f1',
         'assessed': ('log_plan',),
         'sections': {},
     },
@@ -78,7 +78,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-finish': {
-        'body_sha1': '9edc9cf46f45d75c9fe5d60bb5da5e89dec6c6f4',
+        'body_sha1': '7b0e3d38ead1f65cc293436494ac12c2f0d9589c',
         'assessed': ('finishing',),
         'sections': {},
     },
@@ -124,12 +124,12 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-captions': {
-        'body_sha1': '92afd69284b473dbc923312f12f79b2ab32c767d',
+        'body_sha1': '394f0f1de88f0e650738e3a3aa480c1f0bf61b05',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {},
     },
     'letitedit-sound': {
-        'body_sha1': 'fbc70ecc951cdce521de481a87e28404b9fdda39',
+        'body_sha1': 'f666553ba95496e97f064736f2bfaf539d412962',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 9. Loudness by deliverable (the one table)': ('finishing', 'review_rounds', 'final_look'),

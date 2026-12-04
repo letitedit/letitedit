@@ -32,7 +32,7 @@ the clips the tool left alone are listed with its reason. [GEN] [AOTC Porcelain 
 that wobbles, about 2 px or more of `shake_px` in the clip's `letitedit_fix` shake result. Not: tripod or already-steady
 talking heads, a pan or a deliberate handheld feel, shots where something big moves in the frame. Do: read
 references/steady-and-speed.md first (the reading, the engine and `smoothing`, the crop, the after-value, revert). The
-first use downloads the vid.stab engine (184 MB): ask the person first on a new PC. [OURS]
+first use downloads the vid.stab engine (185 MB): ask the person first on a new PC. [OURS]
 
 **FINISH-1b Speed changes: pitch, sound and slow motion.** When: a time-lapse stretch, a punchline beat, a quick montage
 cut. Not: speech the viewer must follow, a change with no job. The clip's own sound changes pitch with `speed` and keeps

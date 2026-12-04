@@ -50,8 +50,8 @@ New video request; read that revision, not a guessed shipped-catalog path. These
 - `Music:` is one of:
   - `library` (the song library);
   - `own` (the supplied local song file, included in the export);
-  - `made` (music made for this video: you choose the engine that suits it, such as a score written for the cut with
-    `letitedit_music_write`, music made on this PC with `letitedit_music_make`, or a quiet bed; the person doesn't
+  - `made` (music made for this video: you choose what suits it, such as a score written for the cut with
+    `letitedit_music_write` or a quiet bed; `letitedit_music_make` only as letitedit-sound 2c says; the person doesn't
     choose);
   - `trending` (no music in the export: the person adds a sound in the phone or video app when posting; with a `Music
     file:` song name or file, cut to it via `letitedit_song`, otherwise leave the cut ready for an added sound);

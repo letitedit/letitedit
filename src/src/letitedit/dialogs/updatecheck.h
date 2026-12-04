@@ -18,14 +18,10 @@
 #ifndef UPDATECHECK_H
 #define UPDATECHECK_H
 
-// T368: the update check. At most once a day it reads one small public file naming the newest build
-// ({"format": "letitedit-latest/1", "build": "20261201.1", "version": "...", "url": "https://letitedit.app/...",
-// "notes": "..."}); if it is newer than this build, a quiet note in the status bar and the Help menu link to the
-// download page. Nothing is downloaded or installed by letitedit. Help > Check for updates automatically turns it off.
-// The setting and the last check are in <appdata>/update-check.json.
-//
-// The file's address: LETITEDIT_UPDATE_URL when set ("off": none), else the built-in address, used only by the main
-// profile. The built-in address is empty until its hosting is approved: until then nothing is checked.
+// At most once a day the main profile reads https://letitedit.app/latest.json. Windows reads the
+// top-level release and Linux reads its "linux" object, comparing against its own installed package.
+// A newer release adds a quiet status note and a Help menu entry. Preferences and the last check
+// live in <appdata>/update-check.json. Test windows can name a stand-in with LETITEDIT_UPDATE_URL.
 
 #include <QString>
 

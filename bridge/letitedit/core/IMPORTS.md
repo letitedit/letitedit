@@ -28,7 +28,10 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.core.media`
 - `letitedit.core.memory_room`
 - `letitedit.core.model_fetch`
+- `letitedit.core.os_sandbox` (Linux CPU worker launcher and capability probe)
+- `letitedit.core.windows_job` (per-job Windows code worker limits)
 - `letitedit.core.paths`
+- `letitedit.core.voice_pitch`
 - `letitedit.core.pipe_input`
 - `letitedit.core.quiet_subprocess`
 - `letitedit.core.render_lock`

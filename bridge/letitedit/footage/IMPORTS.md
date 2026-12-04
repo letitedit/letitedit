@@ -34,6 +34,7 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.footage.reference`
 - `letitedit.footage.shot_log`
 - `letitedit.footage.shots`
+- `letitedit.footage.speaker_lines`
 - `letitedit.footage.speech`
 - `letitedit.footage.speech_language`
 - `letitedit.footage.takes`

@@ -10,13 +10,13 @@
   "models\\dbs-tiger\\SOURCE.md",
   "models\\deepfilternet\\SOURCE.md",
   "models\\dots-tts-soar\\SOURCE.md",
-  "models\\ffmpeg-vidstab\\SOURCE.md",
   "models\\geo\\SOURCE.md",
   "models\\hf\\SOURCE.md",
   "models\\panns\\SOURCE.md",
   "models\\realesrgan\\SOURCE.md",
   "models\\scunet\\SOURCE.md",
   "models\\torch\\SOURCE.md",
+  "release\\installer\\records\\ffmpeg-vidstab-SOURCE.md",
   "release\\installer\\records\\review-speech-SOURCE.md",
   "release\\installer\\records\\whisper-large-v3-turbo-SOURCE.md",
   "vfx\\BIREFNET-LITE-SOURCE.md",
@@ -876,25 +876,25 @@
    "env": null,
    "dest": "models/ffmpeg-vidstab",
    "layout": "single",
-   "record": "models\\ffmpeg-vidstab\\SOURCE.md",
-   "licence": "FFmpeg built with GPL parts -> GPL-3.0 (extracted\\...\\LICENSE.txt; https://ffmpeg.org/legal.html); libvidstab GPL-2.0+ (https://github.com/georgmartius/vid.stab). Build scripts MIT (https://github.com/BtbN/FFmpeg-Builds). Used as a separate program (run, not linked); commercial use of the program is allowed under the GPL.",
-   "origin": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip",
+   "record": "release\\installer\\records\\ffmpeg-vidstab-SOURCE.md",
+   "licence": "GPL-3.0-or-later as built (FFmpeg with --enable-gpl --enable-version3, no --enable-nonfree; LICENSE.txt is in the zip); build scripts MIT (https://github.com/FFmpeg-Builds/FFmpeg-Builds). Used as a separate program (run, not linked).",
+   "origin": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n8.1.3-27-g8dca1586f4-win64-gpl-8.1.zip",
    "files": [
     {
-     "path": "ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip",
-     "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-19-13-06/ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip",
-     "bytes": 193047496,
-     "sha256": "5dc774c80fca5b63803ce052cbb1c7fc82aaccf3908b32e34f8842b367573c37",
-     "hash_source": "GitHub release asset digest (autobuild-2026-10-19-13-06)",
+     "path": "ffmpeg-n8.1.3-27-g8dca1586f4-win64-gpl-8.1.zip",
+     "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n8.1.3-27-g8dca1586f4-win64-gpl-8.1.zip",
+     "bytes": 194182300,
+     "sha256": "401dffcf14c301082e1fc03b0bc876b92ea676bfc521fc56e80a1537d137034f",
+     "hash_source": "GitHub release asset digest (autobuild-2026-10-31-12-59), checked on the downloaded file",
      "extract_to": "extracted",
+     "fallback_urls": [],
+     "unpacked": "ffmpeg-*/bin/ffmpeg.exe",
      "accept_existing": [
+      "ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip",
       "ffmpeg-n8.1-latest-win64-gpl-8.1.zip"
      ],
-     "fallback_urls": [
-      "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip"
-     ],
      "check": {
-      "rule": "rolling",
+      "rule": "earlier",
       "bytes_min": 157286400,
       "bytes_max": 272629760,
       "format": "zip",
@@ -902,12 +902,12 @@
        "*/bin/ffmpeg.exe",
        "*/bin/ffprobe.exe"
       ],
-      "why": "BtbN rebuilds 'latest' daily and removes dated builds after some weeks"
+      "why": "an earlier download"
      }
     }
    ],
-   "size_bytes": 193047496,
-   "size_text": "184.1 MB"
+   "size_bytes": 194182300,
+   "size_text": "185.2 MB"
   },
   {
    "id": "geonames",

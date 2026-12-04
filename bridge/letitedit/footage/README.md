@@ -24,6 +24,8 @@ What's in the footage: words, shots, faces, facts, search, takes and openings.
 - `word_reheard`: A word the transcript stretched over seconds has often swallowed other words: a restart ("without the LLM, without risking" came back as 'without' 4.9 s and 'risking' 2.2 s), so the words and times there are wrong.
 - `fetch_link`: Fetch a video from a link, for "Match a video I like" and Learn only: the reference video a Look is learned from.
 - `playback_copies`: Local playback-copy preparation for the editor's automatic Shotcut proxies.
+- `speaker_confidence`: Independent pitch and spectral evidence for an ECAPA speaker assignment.  (no old name: imported as `letitedit.footage.speaker_confidence`)
+- `speaker_lines`: Who says one spoken range: its own sound against the file's confident speaker turns.  (no old name: imported as `letitedit.footage.speaker_lines`)
 - `takes_groups`: The groups of takes built, and the shapes of the result.  (no old name: imported as `letitedit.footage.takes_groups`)
 - `takes_match`: Matching passages said again, the script or phrase mode, and a take compared with the reference.  (no old name: imported as `letitedit.footage.takes_match`)
 - `takes_measure`: The measurements of each take (sound, picture, speech).  (no old name: imported as `letitedit.footage.takes_measure`)

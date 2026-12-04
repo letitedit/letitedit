@@ -8,7 +8,9 @@ rounds_done(mem)                 how many full critic rounds this video has had.
 start_revision(project, of)      a revision's rounds start again; the earlier ones are kept in 'earlier', the items stay.
 for_critic(mem)                  the short list the next reviewer reads, or ''.
 update(mem, findings, review, full_round, video)   brings the list up to date; returns the findings to judge, with the items
-                                 still open that this review didn't repeat.
+                                 still open that this review didn't repeat. A saved report read again (already_read)
+                                 never reopens or closes a note: only a fresh finding, a look or a cut put back to one
+                                 read before the note was closed does.
 looks, seen_cuts, cut_unseen, can_look_cut, record_look   past the round limit, a cut no reviewer saw gets a look of its
                                  own: LOOKS_PER_CUT per changed cut, LOOK_LIMIT in all for one edit.
 gone_quotes, without_gone_quotes, rewrite   a note quoting words the cut no longer has is rewritten or says so.
@@ -19,6 +21,7 @@ same_moment, fold_same           two open notes naming the same moment (within a
 hand_over, unattended, edit_after_handover   after the last review says hand over, an edit in an unattended run gets its
                                  look or is refused.
 """
+import hashlib
 import json
 import re
 import time
@@ -645,18 +648,77 @@ def look_answers(mem, look, only=None):
             if only is None or i['id'] in only}
 
 
+def report_key(review):
+    """One critic report, whatever file it is read from."""
+    return hashlib.sha256(json.dumps(review, sort_keys=True, default=str).encode('utf-8')).hexdigest()[:16]
+
+
+def already_read(mem, review):
+    """True when this memory has taken in this very report (reports_read, or the last round's kept copy for a memory
+    that kept no list): reading it again is no reviewer looking again."""
+    if not review:
+        return False
+    key = report_key(review)
+    if key in (mem.get('reports_read') or []):
+        return True
+    try:
+        return key == report_key(json.loads(Path(mem.get('last_review') or '').read_text(encoding='utf-8-sig')))
+    except (OSError, ValueError):
+        return False
+
+
+def _put_back(mem, item_id, project_hash, export):
+    """True when this very cut (its project state or its export) was last read before the look or the round that closed
+    this note: the edit was put back to it, and the fix went with it."""
+    closed = [str(e.get('when') or '') for e in looks(mem) if (e.get('answers') or {}).get(item_id) == 'fixed']
+    closed += [str(r.get('when') or '') for r in mem.get('rounds') or [] if item_id in (r.get('closed') or [])]
+    read = [str(e.get('when') or '') for e in [*(mem.get('rounds') or []), *looks(mem)] if not e.get('failed') and
+            ((project_hash and e.get('project_hash') == project_hash) or (export and e.get('export_sha256') == export))]
+    return bool(closed and read) and max(read) < max(closed)
+
+
+def _closed(mem, item, looked, project_hash=None, export=None):
+    """A note closed by this call's look, or before this call and not _put_back since; a joined note goes by the one it
+    joined."""
+    items, seen = {i['id']: i for i in mem['items']}, set()
+    while item.get('status') == 'merged' and item.get('merged_into') in items and item['id'] not in seen:
+        seen.add(item['id'])
+        item = items[item['merged_into']]
+    return looked.get(item['id']) == 'fixed' or (item.get('status') == 'fixed' and
+                                                 not _put_back(mem, item['id'], project_hash, export))
+
+
 def update(mem, findings, review=None, full_round=False, video=None, looked=None, project_hash=None, round_facts=None):
     """Matches this review's findings against the list and returns what to judge now: this review's findings, plus any item the
     reviewer says is still open, plus everything waiting on the person. Also fills mem['_fixed_now'] for the plain report.
     looked: a targeted look's answers {id: status}; they come after the review, so they win over it. round_facts: what
-    a full round also records (review_order.round_facts: the export's hash, the brief's, the cut), for the next call."""
+    a full round also records (review_order.round_facts: the export's hash, the brief's, the cut), for the next call.
+    A report already_read is a replay: it closes no note, and reopens one only when the cut was _put_back, whether or not
+    the report names it. A look's finding about a changed cut (LOOK_CHANGE) is always fresh, and its words and severity
+    outlast a replay."""
+    looked = looked or {}
+    replay = not full_round and already_read(mem, review)
     said = {str(p.get('id')): str(p.get('status') or '').lower() for p in (review or {}).get('previously') or [] if isinstance(p, dict)}
-    said.update(looked or {})
+    if replay:
+        said = {}           # its answers were about an earlier cut, and were taken in when it was read
+    said.update(looked)
+    export = (round_facts or {}).get('export_sha256')
     out, matched = [], set()
+    reread = set()                  # the closed notes a replay named
     for f in findings:
-        item = next((i for i in mem['items'] if i['id'] not in matched and _same(i, f)), None)
-        if item is not None and f.get('source') == 'critic' and (looked or {}).get(item['id']) == 'fixed':
-            continue        # the last review's words about something the look has since seen fixed: the loop below closes it
+        fresh_look = str(f.get('what') or '').startswith(LOOK_CHANGE)
+        old = replay and f.get('source') == 'critic' and not fresh_look
+        free = [i for i in mem['items'] if i['id'] not in matched and i['id'] not in reread]
+        # a replayed finding is its own note's words: those first, or it could land on a note that only reads like it
+        item = next((i for i in free if old and i['source'] == 'critic' and i['what'] == f['what']), None)
+        if item is None and old and any(i.get('status') in ('open', 'person') and _same(i, f) and
+                                        str(i['what']).startswith(LOOK_CHANGE) for i in mem['items']):
+            continue        # a look raised it again since, in newer words: those stand (the loop below carries them)
+        item = item or next((i for i in free if _same(i, f)), None)
+        if item is not None and f.get('source') == 'critic' and not fresh_look and \
+                (looked.get(item['id']) == 'fixed' or (replay and _closed(mem, item, looked, project_hash, export))):
+            reread.add(item['id'])
+            continue        # an earlier report's words about something a look has since seen fixed: it stays closed
         if item is None:
             item = {'id': f"r{len(mem['items']) + 1}", 'source': f['source'], 'round_found': rounds_done(mem) + (1 if full_round else 0)}
             mem['items'].append(item)
@@ -671,6 +733,10 @@ def update(mem, findings, review=None, full_round=False, video=None, looked=None
             item.pop('joined_from', None)   # this review's own words for it (fold_same joins any twin again below)
         if full_round:
             item.pop('now', None)       # a reviewer read this cut whole: its own words are the note now
+        if not old:
+            item.pop('look_severity', None)     # rated afresh
+        elif item.get('look_severity'):
+            f['severity'] = max(f['severity'], item['look_severity'], key=lambda s: SEVERITY_RANK.get(s, 0))
         item.update(what=f['what'], at=f.get('at', ''), at_s=f.get('at_s'), severity=f['severity'], fix=f.get('fix', ''),
                     owner=f['owner'], status='person' if f['owner'] == 'person' or was_person else 'open')
         if item.get('now'):
@@ -696,10 +762,18 @@ def update(mem, findings, review=None, full_round=False, video=None, looked=None
         elif item['status'] == 'person':
             item['status'] = 'fixed'
             fixed_now.append(item)
+        elif replay and item['status'] == 'fixed' and item['source'] == 'critic' and \
+                _put_back(mem, item['id'], project_hash, export):
+            # a note the replayed report doesn't hold, its fix gone with the edit
+            item['status'] = 'person' if item.get('owner') == 'person' else 'open'
+            out.append(_carried(item))
     mem['_fixed_now'] = fixed_now
+    if review and report_key(review) not in mem.setdefault('reports_read', []):
+        mem['reports_read'].append(report_key(review))
     if full_round:
         mem['rounds'].append({'round': rounds_done(mem) + 1, 'when': time.strftime('%Y-%m-%dT%H:%M:%S'), 'video': str(video or ''),
                               'engine': (review or {}).get('engine'), 'verdict': (review or {}).get('verdict'),
+                              'closed': [i['id'] for i in fixed_now if i['source'] == 'critic'],
                               **({'project_hash': project_hash} if project_hash else {}), **(round_facts or {})})
     return fold_same(mem, out)
 

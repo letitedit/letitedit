@@ -3,7 +3,7 @@ letitedit
 
 What this is
 - The editor "letitedit" (app\), a version of the free, open-source Shotcut video editor.
-- letitedit's tools (bridge\): Claude Code or Codex use them to look at your footage, build and change letitedit
+- letitedit's tools (bridge\): your own AI (Claude Code, Codex or Antigravity) uses them to look at your footage, build and change letitedit
   projects, and export videos. The guide the AI reads is GUIDE_V2.md.
 - 316 free fonts (fonts\library), platform profiles for YouTube, Shorts, TikTok, Instagram and Facebook
   (platforms\), and the Codex plugin (codex\).
@@ -35,7 +35,8 @@ Licences
 - letitedit (the editor, its AI tools and skills) is Copyright (C) 2026 letitedit, free software under the GNU
   GPL version 3 or later (LICENSE.txt,
   and the editor's own copy app\COPYING.txt); the editor uses Qt and MLT under the GNU
-  LGPL (licences\LGPL-3.0.txt, licences\LGPL-2.1.txt). Every part, its licence and where its source is:
-  THIRD-PARTY-NOTICES.md. Fonts: each font folder holds its licence (OFL, Apache or UFL).
+  LGPL (licences\LGPL-3.0.txt, licences\LGPL-2.1.txt) and some libraries under the GNU GPL version 2 or later
+  (licences\GPL-2.0.txt). Every part, its licence and where its source is: THIRD-PARTY-NOTICES.md. The offer of
+  the source: WRITTEN-OFFER.txt. Fonts: each font folder holds its licence (OFL, Apache or UFL).
 - GeoNames place names (if you download them) need the credit "Contains data from GeoNames (www.geonames.org),
   licensed under CC BY 4.0." wherever a place name shows in a video.

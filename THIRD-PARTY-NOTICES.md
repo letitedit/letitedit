@@ -61,15 +61,50 @@ GPL source for the editor: release\source\README.md.
 | Microsoft WebView2 SDK loader | 1.0.4314.35 | BSD-3-Clause, with bundled third-party notices | Microsoft Corporation and contributors | Microsoft's NuGet package Microsoft.Web.WebView2 1.0.4314.35; src\third_party\webview2\LICENSE.txt and NOTICE.txt | app\WebView2Loader.dll; licence and notice at licences\WebView2Loader-* |
 | x264 | 0.165.3222 b35605a | GPL-2.0-or-later | x264 project | https://code.videolan.org/videolan/x264 | app\libx264-165.dll |
 | x265 | 4.3+1 | GPL-2.0-or-later | MulticoreWare, Inc. | https://bitbucket.org/multicoreware/x265_git | app\libx265-217.dll |
-| frei0r, movit, rubberband (GPL-2.0+), fftw (GPL-2.0+), sox (LGPL/GPL), vid.stab (GPL-2.0+), ladspa-swh (GPL-2.0+), bigsh0t (GPL), glaxnimate 0.5.4 (GPL-3.0) | per shotcut-src-26.9.27.txz | as listed | respective authors | shotcut-src-26.9.27.txz | app\, app\lib |
-| libvpx, aom 3.13.1, dav1d, SVT-AV1, opus, vorbis, theora, webp (BSD); OpenCV 4.x + contrib 4.12.0 (Apache-2.0); vmaf 3.0.0 (BSD-2-Clause-Patent); OpenBLAS (BSD-3); SDL2 (zlib); ICU (ICU); zimg (WTFPL); cairo (LGPL-2.1/MPL-1.1); glib2 (LGPL-2.1+); freetype (FTL/GPL-2); harfbuzz (MIT); libxml2 (MIT); gcc runtime (GPL-3 with GCC exception) and ~50 more | see app-binaries-manifest.tsv / msys2-sources.tsv | as listed there | respective authors | MSYS2 sources / shotcut-src | app\ |
+| frei0r, movit (GPL-2.0+), ladspa-swh (GPL-2.0+; commit 0bde1056), bigsh0t (GPL-2.0+; commit 710e7345), glaxnimate 0.5.4 (GPL-3.0) | per shotcut-src-26.9.27.txz; ladspa-swh and bigsh0t with the patches in release\source\shotcut-patches | as listed | respective authors | shotcut-src-26.9.27.txz | app\, app\lib |
+| fftw 3.3.11 (GPL-2.0+), vid.stab 1.1.2 (GPL-2.0+) | MSYS2 packages | as listed | respective authors | MSYS2 sources (msys2-sources.tsv) | app\libfftw3*.dll, app\libvidstab.dll |
+| libvpx, aom 3.13.1, dav1d, SVT-AV1, opus, vorbis, theora, webp (BSD); OpenCV 4.x + contrib 4.12.0 (Apache-2.0); vmaf 3.0.0 (BSD-2-Clause-Patent); OpenBLAS (BSD-3); SDL2 (zlib); ICU (ICU); zimg (WTFPL); cairo (LGPL-2.1/MPL-1.1); glib2 (LGPL-2.1+); freetype (FTL/GPL-2); libxml2 (MIT); gcc runtime (GPL-3 with GCC exception) and ~50 more | see app-binaries-manifest.tsv / msys2-sources.tsv | as listed there | respective authors | MSYS2 sources / shotcut-src | app\ |
 | whisper.cpp / ggml | 1.8.3 | MIT | the ggml authors | https://github.com/ggerganov/whisper.cpp | app\libwhisper.dll, ggml*.dll, whisper-cli.exe |
-| Mesa llvmpipe (opengl32sw.dll) | per Shotcut 26.9.27 | MIT | Mesa contributors | https://mesa3d.org | app\opengl32sw.dll |
+| Mesa llvmpipe (opengl32sw.dll), with LLVM and zlib inside | Mesa 19.2.7, LLVM 9.0.0, zlib 1.2.11 (Shotcut 26.9.27's prebuilt file, 2019) | MIT (Mesa; Berkeley SoftFloat shader code BSD-3-Clause); Apache-2.0 WITH LLVM-exception and the older University of Illinois/NCSA licence (LLVM); zlib | Brian Paul and the Mesa contributors; The Regents of the University of California; the LLVM Project; Jean-loup Gailly and Mark Adler | https://mesa3d.org, https://llvm.org, https://zlib.net ; notices: licences\windows-libraries-NOTICES.txt | app\opengl32sw.dll |
 | Lottie elements (graphics, text, transitions) | Shotcut 26.9.27 | Lottie Simple License | LottieFiles | app\share\shotcut\elements\Lottie Simple License.txt | app\share\shotcut\elements |
 | Noto animated emoji (elements\emojis, 1,196 .tgs) | Shotcut 26.9.27 | CC BY 4.0 per Google's Noto Emoji Animation site (the folder's "SIL Open Font License.txt" is the font's licence) | Google LLC | https://googlefonts.github.io/noto-emoji-animation/ ; assets\licences\noto-emoji-animation-CC-BY-4.0.txt | app\share\shotcut\elements\emojis |
 | Elements sounds (letitedit's CC0 set, 57 FLAC) | 2026-10-29 (src 2eaf6df6) | CC0 1.0 / public domain | Kenney.nl, Freesound contributors, Wikimedia Commons contributors, letitedit (synthesised) | app\share\shotcut\elements\sounds\CC0 sounds - credits.txt | app\share\shotcut\elements\sounds |
 | Kokoro voice previews | Shotcut 26.9.27 | Apache-2.0 | hexgrad | https://huggingface.co/hexgrad/Kokoro-82M | app\share\shotcut\voices |
 | gopro2gpx | per Shotcut 26.9.27 | GPL-3.0 | Dan Dennedy et al. | https://github.com/ddennedy/gopro2gpx | app\gopro2gpx.exe |
+
+### Windows libraries from MSYS2 that came with Shotcut's build
+Each one's exact source is the MSYS2 archive of the version named, attached to the Windows release
+(`release\source\msys2-sources.tsv`). Notices: `licences\windows-libraries-NOTICES.txt`; texts: `licences\GPL-2.0.txt`,
+`LGPL-2.1.txt`, `LGPL-3.0.txt`, and `app\COPYING.txt` (GPL-3).
+
+| Library | Version (MSYS2) | Licence | Copyright | File in app\ |
+|---|---|---|---|---|
+| libmad | 0.15.1b-5 | GPL-2.0-or-later | Underbit Technologies, Inc. | libmad-0.dll |
+| libid3tag | 0.16.4-1 | GPL-2.0-or-later | Underbit Technologies, Inc. | libid3tag-0.dll |
+| libao | 1.2.2-3 | GPL-2.0-or-later | Aaron Holtzman, Stan Seibert, Jack Moffitt, Xiph.Org and others | libao-4.dll |
+| SoX | 14.4.2.r3239.f3094754-1 | library files LGPL-2.1-or-later; GPL as built (it uses libmad and other GPL libraries) | Chris Bagwell and the SoX contributors | libsox-3.dll |
+| Rubber Band | 3.3.0-1 | GPL-2.0-or-later | Particular Programs Ltd. | librubberband-2.dll |
+| Qt Image Formats | 6.11.2-1 | LGPL-3.0-only, or GPL-2.0-only, or GPL-3.0-only (parts BSD-3-Clause) | The Qt Company Ltd. and contributors | lib\qt6\imageformats\qicns.dll, qjp2.dll, qmng.dll, qtga.dll, qtiff.dll, qwbmp.dll, qwebp.dll |
+| mpg123 | 1.33.7-1 | LGPL-2.1 | Michael Hipp, the mpg123 project | libmpg123-0.dll |
+| libsndfile | 1.2.2-1 | LGPL-2.1-or-later (with a GSM 06.10 coder and an Apache-2.0 ALAC coder inside) | Erik de Castro Lopo and others | libsndfile-1.dll |
+| TwoLAME | 0.4.0-3 | LGPL-2.1-or-later | Michael Cheng, The TwoLAME Project | libtwolame-0.dll |
+| libltdl (libtool) | 2.6.2-1 | LGPL-2.0-or-later with the Libtool exception | Free Software Foundation, Inc. | libltdl-7.dll |
+| FLAC | 1.5.0-2 | BSD-3-Clause (Xiph.Org's, the library) | Josh Coalson, Xiph.Org Foundation | libFLAC.dll |
+| HarfBuzz | 14.5.0-1 | MIT (Old MIT) | Google, Red Hat, Behdad Esfahbod and others | libharfbuzz-0.dll |
+| libepoxy | 1.5.10-7 | MIT | Intel Corporation, The Khronos Group Inc. | libepoxy-0.dll |
+| libpng | 1.6.58-1 | libpng-2.0 | The PNG Reference Library Authors, Cosmin Truta and others | libpng16-16.dll |
+| PCRE2 | 10.48-3 | BSD-3-Clause with the PCRE2 exception; sljit BSD-2-Clause | University of Cambridge, Philip Hazel, Zoltan Herczeg | libpcre2-8-0.dll, libpcre2-16-0.dll |
+| JasPer | 4.2.9-3 | JasPer-2.0 | Michael David Adams, Image Power, Inc., The University of British Columbia | libjasper.dll |
+| libmng | 2.0.3-7 | libmng licence (zlib style) | Gerard Juyn | libmng-2.dll |
+| lilv | 0.26.4-1 | ISC | David Robillard | liblilv-0.dll |
+| serd | 0.32.8-1 | ISC | David Robillard | libserd-0.dll |
+| sord | 0.16.22-1 | ISC | David Robillard | libsord-0.dll |
+| sratom | 0.6.22-1 | ISC | David Robillard | libsratom-0.dll |
+| zix | 0.8.0-1 | ISC | David Robillard | libzix-0.dll |
+| opusfile | 0.12-4 | BSD-3-Clause | Xiph.Org Foundation and contributors | libopusfile-0.dll |
+| vo-amrwbenc | 0.1.3-2 | Apache-2.0 | VisualOn, Inc. | libvo-amrwbenc-0.dll |
+| WavPack | 5.9.0-1 | BSD-3-Clause | David Bryant | libwavpack-1.dll |
+| Eigen (compiled in) | 5.0.1-1 | MPL-2.0 (parts BSD-3-Clause and Minpack) | the Eigen authors | inside lib\mlt\libmltmovit.dll and libopencv_core4150.dll |
 
 `app\LICENSE` (Apache-2.0 text) is shipped by upstream Shotcut 26.9.27 without naming its component; `app\COPYING.txt` is GPL-3.0.
 
@@ -113,7 +148,7 @@ permissive dependencies. No AGPL package.
 | SCUNet (scunet_color_real_psnr) | KAIR release v1.0 | Apache-2.0 (SCUNet), MIT (KAIR) | Kai Zhang et al. | https://github.com/cszn/SCUNet | models\scunet |
 | Real-ESRGAN x2plus, general-x4v3 | v0.2.1, v0.2.5.0 | BSD-3-Clause | Xintao Wang | https://github.com/xinntao/Real-ESRGAN | models\realesrgan |
 | DeepFilterNet (deep-filter exe) | 0.5.6 | MIT OR Apache-2.0 | Hendrik Schroeter | https://github.com/Rikorose/DeepFilterNet | models\deepfilternet |
-| FFmpeg 8.1 GPL build with vid.stab (BtbN) | n8.1 "latest" zip, sha256 d1ff977a... | GPL-3.0 (vid.stab GPL-2.0+; build scripts MIT) | the FFmpeg developers; Georg Martius; BtbN | https://github.com/BtbN/FFmpeg-Builds | models\ffmpeg-vidstab |
+| FFmpeg 8.1 GPL build with vid.stab, libass and drawtext (FFmpeg-Builds; Windows, text layers and shake fix, a separate program run by command line; 185 MB on first use) | n8.1.3-27-g8dca1586f4, `autobuild-2026-10-31-12-59`, zip SHA-256 `401dffcf14c301082e1fc03b0bc876b92ea676bfc521fc56e80a1537d137034f` | GPL-3.0-or-later as built (`--enable-gpl --enable-version3`; LICENSE.txt in the zip); build scripts MIT | the FFmpeg developers, the authors of the libraries compiled in (among them x264, x265, vid.stab, libass, FreeType, HarfBuzz, OpenSSL, libdvdread/libdvdnav with libdvdcss) and FFmpeg-Builds (BtbN) | https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-10-31-12-59 ; https://github.com/FFmpeg/FFmpeg/tree/8dca1586f4 ; the libraries by `scripts.d` at https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/5031c6f1082414e53688d39e521849905071070d | models\ffmpeg-vidstab (`release/installer/records/ffmpeg-vidstab-SOURCE.md`) |
 | ACE-Step 1.5 (music) + code ca1e85fe | 19671f40 | MIT (embedded Qwen3-Embedding-0.6B Apache-2.0) | ACE Studio / StepFun | https://huggingface.co/ACE-Step/Ace-Step1.5 | models\ace-step-1.5, ace-step-1.5-code |
 | dots.tts-soar | 2f9b3e18 | Apache-2.0 | dots studio | https://huggingface.co/dots-studio/dots.tts-soar | models\dots-tts-soar |
 | Qwen3-TTS 12Hz 1.7B Base | fd4b2543 | Apache-2.0 | Alibaba Cloud (Qwen) | https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base | models\qwen3-tts-1.7b-base |
@@ -135,14 +170,14 @@ permissive dependencies. No AGPL package.
 |---|---|---|---|---|
 | Blender | 4.5.14 (vfx), 5.2 (letitedit_3d) | GPL-3.0-or-later | https://download.blender.org/source/ | vfx\blender; Blender 5.2 install |
 | HyperFrames CLI (motion clips, `letitedit_motion`) | 0.8.214 (npm `hyperframes`) | Apache-2.0, Copyright 2026 HeyGen, Inc. (licence text: motion\LICENSE-hyperframes.txt; the package ships no NOTICE file) | https://github.com/heygen-com/hyperframes | motion\engine (shipped since 30 Oct 2026) |
-| HyperFrames' npm dependencies (76 packages, pinned by motion\engine\package-lock.json) | as locked | 54 MIT, 8 Apache-2.0, 6 ISC, 2 BSD-3-Clause, 1 0BSD, 1 CC0-1.0, sharp's libvips binaries Apache-2.0 AND LGPL-3.0-or-later (dynamic library, unmodified; LGPL text in licences\) | npm registry | motion\engine\node_modules (shipped without type definitions, source maps and readmes; each package's own licence file kept) |
+| HyperFrames' npm dependencies (71 packages with HyperFrames itself, pinned by motion\engine\package-lock.json; the optional `sharp` and its libvips, 5 more, are not shipped) | as locked | 54 MIT, 7 Apache-2.0, 6 ISC, 2 BSD-3-Clause, 1 0BSD, 1 CC0-1.0 | npm registry | motion\engine\node_modules (shipped without type definitions, source maps and readmes; each package's own licence file kept) |
 | anidoodle's music engine (music written as a score, `letitedit_music_write`) | commit 6ae8827, most of its music folder, bundled and changed by letitedit on 4 Nov 2026 (the changed files say so; a new command line, and no sound pack, recorded rooms, sound effects, drawing code or Remotion) | Apache-2.0, Copyright 2026 Alex Greenshpun; based on anidoodle by Alex Greenshpun (licence and notice: written-music\LICENSE-anidoodle.txt, written-music\NOTICE-anidoodle.txt; the notice's sound pack and Van Gogh picture aren't in letitedit). Nothing is owed per video | https://github.com/alexgreensh/anidoodle | written-music\written-music.mjs (shipped), source in written-music\engine |
 | anidoodle's drawing code (optional drawing kits for code scenes, `M.look.<name>`) | commit 9c20e77 (v0.10.1): `core.ts`, `gallery.ts`, `scrapbookKit.ts` copied whole with a header added, and marks taken from `flatVector.ts`, `paperCraft.ts`, `scrapbook.ts` and `koiDrawKit.ts`; for the pencil, ink and board kits also `colouredPencilKit.ts`, `charcoalErasureKit.ts`, `blueprintKit.ts` and `drafting.ts` copied whole (two small changes, named in their headers), and marks taken from `pocketWatch.ts`, `ranunculusDraw.ts`, `wren.ts`, `wrenDraw.ts`, `stipple.ts`, `mellan.ts`, `scratchboard.ts` and `moonPhases.ts`; for the paper, cartoon and pixel hands also `pixelArtKit.ts`, `toyBrickKit.ts`, `isometricKit.ts`, `embroideryKit.ts` and `rubberHoseKit.ts` copied whole, and marks taken from `fox.ts`, `balloon.ts`, `storybook.ts`, `koi.ts`, `lowPoly.ts`, `isometric.ts`, `toyBrick.ts` and `rubberHose.ts`; for the paint and print hands also `paintedOilKit.ts`, `brokenColourKit.ts`, `dreamGlazeKit.ts`, `sumiEKit.ts`, `folkTaleKit.ts`, `riso.ts`, `halftoneKit.ts` and `woodcutKit.ts` copied whole, and marks taken from `paintedOil.ts`, `brokenColour.ts`, `midCentury.ts`, `sumiE.ts`, `lighthouseDraw.ts`, `halftone.ts` and `woodcut.ts`, changed by letitedit on 4 Nov 2026 (the headers in `motion\runtime\looks-src` say how); its pictures, film runner, `three`, Remotion and sound pack are left out | Apache-2.0 | Copyright 2026 Alex Greenshpun | `motion\runtime\looks\`, with `LICENSE-anidoodle.txt` and `NOTICE-anidoodle.txt`; source `motion\runtime\looks-src\` |
 | Node.js (runs the HyperFrames CLI and the music writer) | 22.15.1 (the build PC's official Windows release, signed by the OpenJS Foundation) | MIT, Copyright Node.js contributors; bundled libraries under their own licences (V8 BSD-3-Clause, libuv MIT, OpenSSL Apache-2.0, ICU Unicode-3.0, zlib, llhttp, c-ares, nghttp2, brotli, undici and others; motion\node\LICENSE.txt names them; full texts in the release's LICENSE file, https://github.com/nodejs/node/blob/v22.15.1/LICENSE) | https://nodejs.org/ | motion\node\node.exe (shipped) |
 | chrome-headless-shell (renders motion clips on the build PC) | 152.0.7977.30 | BSD-3-Clause (Chromium) with bundled third-party licences (its own LICENSE/ABOUT files) | https://googlechromelabs.github.io/chrome-for-testing/ | motion\chrome (this PC only; not shipped) |
 | Microsoft Edge / Google Chrome (draw motion clips in an install) | the person's own, 140 or newer | their own licences; not shipped, not modified: the engine starts the installed browser headless with a temporary profile | already on the PC | the browser's own folder |
-| uv (installs the whisper tool env) | user install | MIT OR Apache-2.0 | https://github.com/astral-sh/uv | user PATH |
-| Microsoft Visual C++ v14 Redistributable (x64) (the C++ runtime the tools' packages need; setup runs it only on a PC whose Windows lacks the runtime, with one admin prompt) | 14.52.37029 (vc_redist.x64.exe, as signed by Microsoft, from https://aka.ms/vc14/vc_redist.x64.exe) | Microsoft Software License Terms for the Visual C++ Redistributable; the redistributable is listed as distributable code in the Visual Studio licence (shown by its own installer; not modified) | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist | setupc_redist.x64.exe (shipped) |
+| uv (sets up letitedit's Python) | 0.12.5 | MIT OR Apache-2.0 | https://github.com/astral-sh/uv | setup\uv\uv.exe (shipped, with both licence texts) |
+| Microsoft Visual C++ v14 Redistributable (x64) (the C++ runtime the tools' packages need; setup runs it only on a PC whose Windows lacks the runtime, with one admin prompt) | 14.52.37029 (vc_redist.x64.exe, as signed by Microsoft, from https://aka.ms/vc14/vc_redist.x64.exe) | Microsoft Software License Terms for the Visual C++ Redistributable; the redistributable is listed as distributable code in the Visual Studio licence (shown by its own installer; not modified) | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist | setup\vc_redist.x64.exe (shipped) |
 
 ## 6. Fonts (fonts\library)
 316 Google Fonts families: 305 SIL OFL-1.1, 10 Apache-2.0, 1 Ubuntu Font Licence 1.0; each family folder holds its

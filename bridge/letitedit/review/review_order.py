@@ -14,8 +14,9 @@ code_failures(checks, findings) the measured problems that hold the critic back:
                                and (with review_craft_checks on too, T361) a shot under 0.3 s between two cuts.
 decide(...)                    what the critic does on this call: 'run', 'held' (a code check failed: no critic, no round
                                used), 'reuse' (the last review stands: the video is unchanged, or only mechanical fixes
-                               followed a review that found no real defect) or 'as_asked' (critic='again', the round
-                               limit, or no critic asked: the bundle's own rules).
+                               followed a review that found no real defect, and no change came after the look at
+                               them) or 'as_asked' (critic='again', the round limit, or no critic asked: the bundle's
+                               own rules).
 same_cut(...)                  plain words when this call's cut is identical to the last full round's (the same project
                                state, or the same export of the same cut, against the same brief), else None.
 unchanged(...)                 the one piece of the order that is always on, whatever the switch: a critic round is
@@ -255,7 +256,7 @@ def code_failures(checks, findings):
     for f in findings:
         if f.get('severity') not in HOLDING or f.get('owner') == 'person':
             continue
-        if f.get('check') in ('captions_present', 'covered_areas', 'cut_words', 'sliver_shot'):
+        if f.get('check') in ('captions_present', 'caption_words', 'covered_areas', 'cut_words', 'sliver_shot'):
             out.append({'check': f['check'], 'what': f['what'], 'at': f.get('at_s')})
         elif f.get('source') == 'freshness':
             out.append({'check': 'freshness', 'what': f['what'], 'at': None})
@@ -337,6 +338,11 @@ def decide(critic, memory, round_limit, failures, video_hash, brief, timeline, p
     real = [i for i in items if is_real(i)]
     changed = project_hash is None or last.get('project_hash') != project_hash
     cut = cut_signature(timeline)
+    looked = any(e.get('instead_of_round') and not e.get('failed') and
+                 str(e.get('when') or '') >= str(last.get('when') or '') for e in review_memory.looks(memory))
+    if looked and changed and project_hash not in review_memory.seen_cuts(memory):
+        return {**base, 'critic': 'run',
+                'why': f"the project changed again after the look at review round {done}'s notes"}
     if real and changed:
         return {**base, 'critic': 'run',
                 'why': f'review round {done} found {len(real)} picture, story or sound problem(s) and the project changed'}

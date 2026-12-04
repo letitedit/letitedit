@@ -29,6 +29,7 @@
   "allOf": [
     {"if": {"properties": {"kind": {"const": "capabilities"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/capabilities.schema.json#/$defs/inputs"}}}},
     {"if": {"properties": {"kind": {"const": "index"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/index.schema.json#/$defs/inputs"}}}},
+    {"if": {"properties": {"kind": {"const": "sketch"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/sketch.schema.json#/$defs/inputs"}}}},
     {"if": {"properties": {"kind": {"const": "match"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/match.schema.json#/$defs/inputs"}}}},
     {"if": {"properties": {"kind": {"const": "inspect"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/inspect.schema.json#/$defs/inputs"}}}},
     {"if": {"properties": {"kind": {"const": "short"}}}, "then": {"properties": {"inputs": {"$ref": "kinds/short.schema.json#/$defs/inputs"}}}},

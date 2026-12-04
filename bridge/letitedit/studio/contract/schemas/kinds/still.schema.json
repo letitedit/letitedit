@@ -88,7 +88,7 @@
           "minItems": 1,
           "items": {
             "type": "string",
-            "description": "A still size id from capabilities.still_sizes: story_9x16, feed_4x5, feed_1x1."
+            "description": "A still size id from capabilities.still_sizes, one set of pictures for each: story_9x16, or (contract 1.8) feed_4x5. feed_1x1 is not made."
           }
         },
         "platforms": {
@@ -96,7 +96,7 @@
           "items": {
             "$ref": "../common.schema.json#/$defs/platform_target"
           },
-          "description": "Whose covered areas to keep clear and whose size caps apply (e.g. instagram_story, facebook_story, tiktok_photo, instagram_feed)."
+          "description": "Whose covered areas to keep clear and whose size caps apply (e.g. instagram_story, facebook_story, tiktok_photo, instagram_feed). In a job for two sizes a platform's covered areas count for the size its profile lists, or for both when it lists neither."
         },
         "motion": {
           "type": "boolean",

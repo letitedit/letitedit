@@ -34,6 +34,7 @@ import os
 import re
 import shutil
 import subprocess
+from letitedit.core import windows_job
 import time
 from pathlib import Path
 
@@ -295,6 +296,9 @@ def engine_env():
     env = clean_env()
     env.update({'HYPERFRAMES_NO_TELEMETRY': '1', 'DO_NOT_TRACK': '1', 'HYPERFRAMES_NO_UPDATE_CHECK': '1',
                 'HYPERFRAMES_NO_AUTO_INSTALL': '1', 'HYPERFRAMES_SKIP_SKILLS': '1',
+                # nothing is fetched from npm while drawing; letitedit ships without sharp (libvips), which only the
+                # snapshot's extra contact sheet would load (the sheet is skipped, the stills are written as always)
+                'HYPERFRAMES_NO_OPTIONAL_INSTALL': '1',
                 'HYPERFRAMES_NO_PREVIEW_DISCOVERY': '1', 'HYPERFRAMES_BROWSER_PATH': browser_exe(),
                 'HYPERFRAMES_FFMPEG_PATH': str(host.app_program('ffmpeg', APP)), 'HYPERFRAMES_FFPROBE_PATH': str(host.app_program('ffprobe', APP)),
                 'HYPERFRAMES_EXTRACT_CACHE_DIR': str(CACHE / 'extract'), 'NO_COLOR': '1',
@@ -416,11 +420,21 @@ def _kill_tree(proc):
 def _engine(args, cwd, timeout=RENDER_TIMEOUT, script=None):
     if args[:1] != ['telemetry'] and script is None:
         _telemetry_off(cwd)
-    job = _kill_on_close_job()
     import letitedit.core.render_lock as render_lock
+    command = [node_exe(), str(script or ENGINE), *args]
+    if args[:1] != ['telemetry'] and windows_job.enabled():
+        def check_cancel():
+            if cancel_check is not None and cancel_check():
+                raise render_lock.Cancelled('Cancelled')
+
+        result = windows_job.run('motion', command, cwd=str(cwd), env=engine_env(), strict=True,
+                                 timeout=timeout, on_poll=check_cancel)
+        return _engine_output(args, result.returncode, windows_job.text(result.stdout, 'utf-8', 'replace'),
+                              windows_job.text(result.stderr, 'utf-8', 'replace'))
+    job = _kill_on_close_job()
     # tied at birth to this process (it never runs untied), then also put in this render's own job, which is closed
     # when the render ends so nothing it started is left behind
-    proc = render_lock.popen_tied([node_exe(), str(script or ENGINE), *args], cwd=str(cwd), env=engine_env(),
+    proc = render_lock.popen_tied(command, cwd=str(cwd), env=engine_env(),
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
                                   encoding='utf-8', errors='replace', creationflags=NO_WINDOW)
     if job:
@@ -458,8 +472,11 @@ def _engine(args, cwd, timeout=RENDER_TIMEOUT, script=None):
                 ctypes.WinDLL('kernel32').CloseHandle(ctypes.c_void_p(job))
             except Exception:  # noqa: BLE001
                 pass
-    stdout, stderr = out.get('o', ''), out.get('e', '')
-    if proc.returncode != 0:
+    return _engine_output(args, proc.returncode, out.get('o', ''), out.get('e', ''))
+
+
+def _engine_output(args, returncode, stdout, stderr):
+    if returncode != 0:
         tail = '\n'.join((stdout + '\n' + stderr).strip().splitlines()[-25:])
         raise RuntimeError(f'motion render failed ({" ".join(args[:2])}):\n{tail}')
     return stdout
@@ -1056,7 +1073,7 @@ def _draw_canvas(s, width, height, fps, work, out, title, comment):
         _engine([str(file)], work, timeout=RENDER_TIMEOUT, script=CANVAS_RENDER)
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         import letitedit.core.render_lock as render_lock
-        if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout)):
+        if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout, windows_job.WorkerLimit)):
             raise
         Path(out).unlink(missing_ok=True)
         return None
@@ -1218,7 +1235,7 @@ def render_recipe(r, width, height, fps, out_dir):
         res = render(r['spec'], width, height, fps, out_dir=out_dir, fmt='mov')
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         import letitedit.core.render_lock as render_lock
-        if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout)):    # the job was stopped, not the engine
+        if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout, windows_job.WorkerLimit)):
             raise
         return render_fallback(r['spec'], width, height, fps, out_dir, f'the engine stopped: {_reason(e)}')
     notes = [f"fonts not found (a fallback was used): {res['missing_fonts']}"] if res.get('missing_fonts') else []

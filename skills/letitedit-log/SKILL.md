@@ -159,6 +159,13 @@ When: every beat. Not: never fill it with an almost-right clip; no select overla
 Check: an overlap test against the log's spans. [ITE FOJhAl9IyPg 08:07] [GEN]
 
 ## Output and checks
+For multiple voices, measure the source with `letitedit_speakers`. Give each spoken line its source start
+(`t`) and `end`. The log writer measures each line's own sound into `segments[].lines[].speaker`: `sure`, why not in
+`measurement.reasons`, and `parts` for the sentences of a line. Quote the words as said, with their sentence ends. For a correction,
+put the ID and what you checked on that line, for example
+`"speaker":{"id":"S2","by":"checked","from":12.1,"to":13.8,"evidence":{"frames":[12.4,13.2],"observation":"Her mouth moves while the listener stays still."}}`.
+Split the line at a speaker change. Use these IDs for camera choices, split-screen emphasis and captions.
+
 `log.json`:
 `{"files": [{"file", "recorded", "summary", "talk_share", "unused"}], "driver_note",
 "segments": [{"file", "start", "end", "role", "quality", "summary", "lines": [{"t", "text", "why", "delivery"}],

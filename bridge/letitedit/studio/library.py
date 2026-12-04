@@ -111,6 +111,17 @@ def write_ledger(home, fid, ledger):
     files.write_json(ledger_dir(home) / f'{fid}.json', ledger)
 
 
+def moments(home):
+    """{moment_id: (ledger, moment)} of every indexed file, in one reading of the ledgers: look several moments up here
+    rather than reading a whole library for each."""
+    out = {}
+    for path in sorted(ledger_dir(home).glob('f_*.json')):
+        ledger = files.read_json(path) or {}
+        for moment in ledger.get('moments') or []:
+            out.setdefault(moment.get('moment_id'), (ledger, moment))
+    return out
+
+
 def _mint(fid, a, b, taken):
     n = 0
     while True:

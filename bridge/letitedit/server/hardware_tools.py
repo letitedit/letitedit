@@ -43,7 +43,8 @@ def register(mcp, Image):
         model Qwen/Qwen3.5-4B on gpu8, Qwen/Qwen3.5-2B on gpu4 when its weights are on this PC, otherwise 'llm' =
         written by the agent with letitedit_log_frames / letitedit_log_write), speech to text (GPU whisper large-v3-turbo
         when the GPU has >= whisper_gpu_mb MB, default 6000, else CPU faster-whisper medium.en), stems, sound labels
-        and voice (GPU or CPU, with the GPU MB each needs). Engines come from C:\\LetItEdit\\settings.json (created
+        and voice (GPU or CPU, with the GPU MB each needs), music made here (letitedit_music_make: 'local GPU' when an
+        NVIDIA card has the GPU MB it needs and its files are on this PC, else why not). Engines come from C:\\LetItEdit\\settings.json (created
         with the defaults on first use, never rewritten): footage_log_engine 'auto'|'local'|'llm', vision_model
         'auto' or a repo id, vision_models {tier: repo}, speech_engine 'auto'|'gpu'|'cpu', whisper_gpu_mb,
         tier_gpu8_mb, tier_gpu4_mb, hardware_ttl_s (a reading is reused this many seconds, default 300; refresh=True

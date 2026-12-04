@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/export/shortsmaker.h"
 
 #include "letitedit/chat/aichatpanel.h"
@@ -110,12 +111,12 @@ void showShortsDialog(MainWindow *window)
     intro->setWordWrap(true);
     column->addWidget(intro);
     auto *form = new QFormLayout;
-    auto *count = new QSpinBox;
+    auto *count = PanelWheel::protect(new QSpinBox);
     count->setObjectName(QStringLiteral("shortsCount"));
     count->setRange(1, 5);
     count->setValue(qBound(1, int(seconds / 120.0) + 1, 3));
     form->addRow(QObject::tr("How many"), count);
-    auto *length = new QComboBox;
+    auto *length = PanelWheel::protect(new QComboBox);
     length->setObjectName(QStringLiteral("shortsLength"));
     length->addItem(QObject::tr("About 30 seconds"), 30);
     length->addItem(QObject::tr("About 45 seconds"), 45);

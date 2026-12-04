@@ -239,11 +239,15 @@ def read(project, start_s=None, end_s=None, tracks=None):
             t['items'] = [{'omitted': len(t['items'])}]
         script['tracks'].append(t)
     script['length'] = clock(total / fps)
+    from letitedit.timeline import speaker_record
+    feeds = speaker_record.read_feed(_get(doc.main, speaker_record.FEED_PROP))
     caps = []
     for f in doc.main.findall('filter'):
         p = _props(f)
         if p.get('mlt_service') == 'subtitle_feed':
-            cues = [{'start': clock(a), 'end': clock(b), 'text': text} for a, b, text in tm.parse_srt(p.get('text', ''))]
+            meta = feeds.get(p.get('feed', 'Subtitles'))
+            cues = [{'start': clock(a), 'end': clock(b), 'text': text, **speaker_record.cue_metadata(meta,a,b,text)}
+                    for a, b, text in tm.parse_srt(p.get('text', ''))]
             cap = {'track': p.get('feed', 'Subtitles'), 'cues': cues}
             main_b, shadow_b = _caption_burns(doc, cap['track'])
             if main_b is not None:

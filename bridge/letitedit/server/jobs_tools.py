@@ -178,7 +178,9 @@ def status_report(limit=10, root=None, model_sizes=True):
         exports = [{'error': f'render_queue: {e}'}]
     active_exports = [e for e in exports if e.get('state') in ('rendering', 'waiting', 'joining', 'audio', 'checking',
                                                                'queued')]
-    return {'worker': J.worker_info(root), 'running': running, 'queued': queued, 'recent': recent,
+    from letitedit.core import os_sandbox
+    details = {'os_sandbox': os_sandbox.probe()} if os_sandbox.enabled() else {}
+    return {**details, 'worker': J.worker_info(root), 'running': running, 'queued': queued, 'recent': recent,
             'exports_active': active_exports, 'exports_recent': [e for e in exports if e not in active_exports][:limit],
             'render_lock': render_lock.info(), 'gpu_lock': _gpu_lock(), 'gpu_sharing': _gpu_sharing(), 'gpu': _gpu(),
             'disk': _disk(),
@@ -203,6 +205,8 @@ def status_text(rep):
     w = rep['worker']
     lines = [f"Job worker: {'running, pid ' + str(w.get('pid')) if w.get('running') else 'not running'}"
              f"{' (on ' + w['current'] + ')' if w.get('current') else ''}; jobs folder {rep['jobs_folder']}"]
+    if info := rep.get('os_sandbox'):
+        lines.append(f"OS sandbox: {info['backend']} (kernel {info['kernel']}). {info['reason']}")
     lines.append(f"Running jobs: {len(rep['running'])}")
     lines += ['  ' + _job_line(j) for j in rep['running']]
     lines.append(f"Queued / to resume: {len(rep['queued'])}")

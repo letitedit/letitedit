@@ -42,6 +42,9 @@
               "why_not": {"type": "string"},
               "tiers": {"type": "array", "items": {"type": "string"}},
               "options": {"type": "object", "description": "Option name -> its allowed values or a short description."},
+              "entry_types": {"type": "array", "items": {"enum": ["picture", "clip"]}},
+              "sizes": {"type": "array", "items": {"type": "string"}},
+              "limits": {"type": "object"},
               "uses_ai": {"type": "boolean"},
               "heavy": {"type": "boolean", "description": "Takes the PC lock for renders or models."}
             }
@@ -91,8 +94,8 @@
             }
           }
         },
-        "still_sizes": {"type": "array", "items": {"type": "object", "required": ["id", "width", "height"], "properties": {"id": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}}}},
-        "stills_layouts": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "fields": {"type": "object"}, "photos": {"type": "string", "description": "e.g. '0', '1', '2', '1-10'"}, "motion": {"type": "boolean"}}}},
+        "still_sizes": {"type": "array", "description": "feed_4x5 is listed for a 1.8 reader only.", "items": {"type": "object", "required": ["id", "width", "height"], "properties": {"id": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}}}},
+        "stills_layouts": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "fields": {"type": "object"}, "photos": {"type": "string", "description": "e.g. '0', '1', '2', '1-10'"}, "motion": {"type": "boolean"}, "sizes": {"type": "array", "items": {"type": "string"}, "description": "1.8: the still_sizes this layout is made in. Absent (an older reader's reply): story_9x16."}}}},
         "caption_styles": {"type": "array", "items": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}}}},
         "rule_kinds": {"type": "array", "items": {"type": "string"}, "description": "1.5: the rule kinds this install takes in a job's rules (must, never, prefer). Absent (an install before 1.5): must and never only."},
         "rule_checks": {"type": "array", "items": {"type": "object", "required": ["id", "status"], "properties": {"id": {"type": "string"}, "status": {"type": "string", "enum": ["detector", "ai_review_only"]}, "note": {"type": "string"}}}, "description": "Rule check hints letitedit understands, and whether a detector backs them yet."},
@@ -100,7 +103,7 @@
         "limits": {
           "type": "object",
           "properties": {
-            "concurrent_jobs": {"type": "integer", "description": "Studio jobs run one at a time."},
+            "concurrent_jobs": {"type": "integer", "description": "How many Studio jobs can run at once. Ordinary jobs run one at a time; a 1.8 reader's 2 counts one sketch job beside them."},
             "max_short_seconds": {"type": "number"},
             "max_batch_ideas": {"type": "integer"},
             "max_still_motion_seconds": {"type": "number"},

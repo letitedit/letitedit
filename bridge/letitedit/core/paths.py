@@ -37,6 +37,20 @@ def install_root():
     return os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _ROOT_TEXT)
 
 
+_KEYS = {}
+
+
+def media_content_key(path):
+    st = os.stat(path)
+    memo = (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
+    if memo not in _KEYS:
+        h = hashlib.sha1()
+        with open(path, 'rb') as fh:
+            h.update(fh.read(2 * 1024 * 1024))
+        _KEYS[memo] = f'{st.st_size}-{h.hexdigest()[:16]}'
+    return _KEYS[memo]
+
+
 def stage_grant_name(path, suffix):
     return hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest() + suffix
 

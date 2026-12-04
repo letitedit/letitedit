@@ -15,7 +15,8 @@ so a missed spot fails the fast suite. `{holder}` stands for the name.
 | `README.md` | `letitedit is Copyright (C) 2026 {holder}, free software` | The tools repo's Licence section |
 | `release/installer/files/README-LETITEDIT.txt` | `is Copyright (C) 2026 {holder}, free software` | The README the installer ships |
 | `THIRD-PARTY-NOTICES.md` | `Meltytech, LLC and contributors; changes: {holder}` | The Shotcut row of the notices (shipped) |
-| `release/source/WRITTEN-OFFER.txt` | `are offered, {holder} (teamletitedit@gmail.com) will give` | The written offer for the source |
+| `release/source/WRITTEN-OFFER.txt` | `are offered, {holder} (teamletitedit@gmail.com) will give` | The written offer for the source, installed on Windows |
+| `release/source/WRITTEN-OFFER-linux.txt` | `are offered, {holder} (teamletitedit@gmail.com) will give` | The Linux package's written offer |
 | `C:/letitedit-site/public/privacy.html` | `<p>{holder}, an independent project.` | The site's privacy page, section 7 (repo `letitedit-site`; checked only where that checkout exists). The home page's "letitedit is an independent project" names the product: reword it by hand if wanted |
 
 ## Not the holder (nothing to change for it)

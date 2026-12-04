@@ -17,7 +17,7 @@ and a GitHub Release with the installer. The development repositories are separa
 
 `release/source/make_public_repo.py --repo letitedit/letitedit` makes the repository's next state on the build PC (a
 bare git repo with the new commit and tag, by `letitedit <teamletitedit@gmail.com>` in UTC), with the written offer's
-link filled in, plus `staging.tsv` and `release.json`, the Release's files and where they are here. It takes
+link set to this release, plus `staging.tsv` and `release.json`, the Release's files and where they are here. It takes
 `--shotcut-source <shotcut-src-<version>.txz>`, Shotcut's own source archive from Shotcut's GitHub release (kept in
 the git-ignored `release/source/upstream/shotcut-<version>/`), and refuses it unless its SHA-256 is the one
 `release/source/upstream/sha256sums-<version>.txt` records; it is one of the Release's files.
@@ -27,13 +27,13 @@ table and its "Automate it" lines, and `letitedit.md`'s "later work" lines, to w
 example Linux and windowless Codex editing once they ship. Then run `tests/t414/check_render.py`'s checks
 (placeholders, the `#whats-bundled` anchor, the leak list).
 
-**Before the next Windows release, rebuild the Windows engine framework with patch 0007.** The release sources now list `mlt-patches/0007-mlt-cache-item-close.patch` for `libmlt-7.dll` (`release/source/make-fork-source.sh`, `make_release_sources.py`), but the `app/libmlt-7.dll` shipped up to 20261126.6 was built without it. After rebuilding with `engine-patches/mlt-cache-held-item/build_libmlt.sh` and passing `engine-patches/check_engine.py`, record the new DLL's SHA-256 in `engine-patches/modules/SHA256SUMS.txt` and its verified patches in `release/source/framework-patches.json`. Use that DLL in both `app/` and `engine-patches/modules/` (the installer takes it from the latter). Run `python release/source/make_binary_manifest.py --require-patch 0007`. Source-bundle preparation checks the installer DLL against its patch record and manifest row before creating output.
+**Before the next Windows release, put the engine framework built with patch 0007 in place.** The release sources list `mlt-patches/0007-mlt-cache-item-close.patch` for `libmlt-7.dll` (`release/source/make-fork-source.sh`, `make_release_sources.py`); the `app/libmlt-7.dll` shipped up to 20261126.6 was built without it. It was rebuilt on 3 Dec 2026 (SHA-256 `7322e551...`, with 0004, 0005 and 0007; `tests/t471/REPORT.md`) with `engine-patches/mlt-cache-held-item/build_libmlt.sh`, passed `engine-patches/check_engine.py`, and is recorded in `engine-patches/modules/SHA256SUMS.txt` and `release/source/framework-patches.json`; a later rebuild has another SHA-256 and needs the same. Use that DLL in both `app/` and `engine-patches/modules/` (the installer takes it from the latter; `engine-patches/deploy.ps1` copies it to `app/`). Then run `python release/source/make_binary_manifest.py --installer release/installer --out release/source/app-binaries-manifest.tsv --require-patch 0007` on the checkout the installer is built from, after staging, and commit the list. Source-bundle preparation checks the installer DLL against its patch record and manifest row, and the whole list against what the installer ships, before creating output. A file it doesn't know is `unknown` and stops it: record its origin in `known-binaries.tsv`, and for a new MSYS2 package run `msys2_sources.py fetch`.
 
 ## A Linux-only release following Windows
 
 Use the editor and tools commits from the Linux package build. The source step defaults to Windows.
 Select Linux explicitly, then give the repository builder the finished package with its original
-`.run.sha256` and `LINUX-SOURCES.txt` beside it. Generate the inventory in the Linux build image as described in
+`.run.sha256`, `LINUX-SOURCES.txt`, `letitedit-<version>-linux-ubuntu-sources.tar` and (unless `release/linux/engine-sources.tsv` says `Attached: no`) `letitedit-<version>-linux-engine-sources.tar` beside it. Generate the inventory in the Linux build image as described in
 `release/linux/README.md`. Supply the preceding prepared public folder for its Windows download information
 and public commit. A tagless rehearsal uses these commands:
 
@@ -43,7 +43,7 @@ and public commit. A tagless rehearsal uses these commands:
 
 The builder checks the packaged file list and contents using the public installer privacy rules, verifies the
 package digest, embedded system/version and the inventory's list of shared libraries. It stages the .run,
-its .sha256, `LINUX-SOURCES.txt`, MLT source and upstream Shotcut source. The workflow requires the inventory,
+its .sha256, `LINUX-SOURCES.txt`, the tars of Ubuntu's source packages and of the engine's sources (`release/linux/README.md`), MLT source and upstream Shotcut source. The workflow requires the inventory and those tars,
 checks the .sha256 again, includes every asset in SHA256SUMS.txt and passes `--latest=false`
 for Linux. The README keeps the previous Windows tag and installer. Linux-only releases omit MSYS2 archives.
 
@@ -109,3 +109,10 @@ publishes the Release with `SHA256SUMS.txt` (marked pre-release for a beta tag),
 
 The site's Download button points at the Release's installer by its tag (`/releases/download/<tag>/<file>`);
 `/releases/latest/` would skip a pre-release. The site goes live with its own deploy, after the Release is public.
+
+For each published Linux beta, update the site repository's `release/linux.json` with the verified
+package build, version, tag, asset filename, size and SHA-256. Check the generated `/latest.json`
+before the site deploy. Its top-level release fields describe Windows. The separate `linux` object
+carries the Linux package's `build` (YYYYMMDD.N), `version` and `url` (`https://letitedit.app/#get`).
+An optional `notes` string in that object tells Linux users what changed in one line. A Linux-only
+release updates that object and preserves the current Windows release fields.

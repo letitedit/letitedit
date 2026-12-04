@@ -30,6 +30,8 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QComboBox>
+#include <QAbstractItemView>
+#include <QScrollBar>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QTabWidget>
@@ -255,6 +257,15 @@ QJsonObject qaWidgetState(QWidget *w, const QString &name, const QString &action
         out.insert("text", c->currentText());
         out.insert("data", QJsonValue::fromVariant(c->currentData()));
         out.insert("count", c->count());
+        if (QApplication::activePopupWidget() && c->view()->isVisible()) {
+            auto *viewport = c->view()->viewport();
+            const QPoint center = viewport->mapToGlobal(viewport->rect().center());
+            auto *scroll = c->view()->verticalScrollBar();
+            out.insert("popup", QJsonObject{{"x", center.x()}, {"y", center.y()},
+                {"scroll", scroll->value()}, {"maximum", scroll->maximum()}});
+        }
+    } else if (auto *slider = qobject_cast<QAbstractSlider *>(w)) {
+        out.insert("value", slider->value());
     } else if (auto *list = qobject_cast<QListWidget *>(w)) {
         out.insert("count", list->count());
         out.insert("current", list->currentRow());
@@ -298,6 +309,13 @@ QJsonObject qaWidgetState(QWidget *w, const QString &name, const QString &action
         out.insert("count", tree->topLevelItemCount());
     }
     // any widget's own picture (a card's preview, T176), as it is drawn now
+    if (auto *view = qobject_cast<QAbstractItemView *>(w); view && view->model()) {
+        const auto row = view->visualRect(view->model()->index(0, 0, view->rootIndex()));
+        if (!row.isEmpty()) {
+            const auto at = view->viewport()->mapToGlobal(row.center());
+            out.insert("first_row", QJsonObject{{"x", at.x()}, {"y", at.y()}});
+        }
+    }
     if (action == QLatin1String("grab") && !value.toString().isEmpty() && !qobject_cast<QMenu *>(w)) {
         w->grab().save(value.toString());
         out.insert("width", w->width());

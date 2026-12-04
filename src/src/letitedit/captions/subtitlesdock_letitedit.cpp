@@ -4,6 +4,7 @@
  * (letitedit's additions to subtitlesdock.cpp, moved out of Shotcut's file; the
  * declarations stay in its header.)
  */
+#include "letitedit/workspace/panelwheel.h"
 #include "docks/subtitlesdock.h"
 #include <QKeyEvent>
 #include <QUndoStack>
@@ -297,7 +298,8 @@ void SubtitlesDock::installStudioPresentation()
     row->addWidget(more);
     column->addLayout(row);
     column->addWidget(m_addToTimelineLabel);
-    column->addWidget(m_trackCombo);
+    column->addWidget(PanelWheel::protect(m_trackCombo));
+    m_treeView->setObjectName(QStringLiteral("studioCaptionLines"));
     column->addWidget(m_treeView, 1);
     m_treeView->setMinimumHeight(90);
     m_treeView->setColumnHidden(2, true);
@@ -483,8 +485,8 @@ bool SubtitlesDock::editCaption(int trackIndex, int itemIndex)
     text->setMinimumSize(420, 90);
     layout->addWidget(text);
     auto times = new QGridLayout;
-    auto start = new TimeSpinBox;
-    auto end = new TimeSpinBox;
+    auto start = PanelWheel::protect(new TimeSpinBox);
+    auto end = PanelWheel::protect(new TimeSpinBox);
     start->setRange(0, std::numeric_limits<int>::max());
     end->setRange(0, std::numeric_limits<int>::max());
     start->setValue(toFrames(item.start));
@@ -734,6 +736,7 @@ void SubtitlesDock::translateCaptions()
     auto language = new QComboBox(&dialog);
     language->setObjectName(QStringLiteral("translateLanguage"));
     language->setEditable(true);
+    PanelWheel::protect(language);
     for (const auto &l : languages)
         language->addItem(l.first, l.second);
     language->setCurrentIndex(qMax(0, language->findText(leSettings().value("captions/translateTo").toString())));

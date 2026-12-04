@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/panels/stickerspanel.h"
 
 #include "letitedit/workspace/focusworkspace.h"
@@ -201,7 +202,7 @@ StickersPanel::StickersPanel(MainWindow *window)
     m_search->setAccessibleName(tr("Search elements"));
     m_search->setClearButtonEnabled(true);
     row->addWidget(m_search, 1);
-    m_kind = new QComboBox(body);
+    m_kind = PanelWheel::protect(new QComboBox(body));
     m_kind->setObjectName(QStringLiteral("stickersKind"));
     for (const auto &k : kKinds)
         m_kind->addItem(tr(k.label), QString::fromLatin1(k.kinds) + QLatin1Char('|')

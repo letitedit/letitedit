@@ -18,6 +18,7 @@
 // New video, step 4: Look (Let the AI pick, the Style's Looks, Match a video I like, Adjust).
 // (Split out of firstcut.cpp; the class is declared in newvideodialog.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "newvideodialog.h"
 
 #include <QImageReader>
@@ -289,7 +290,7 @@ void NewVideoDialog::buildCustomLookPage(QWidget *w)
     intro->setWordWrap(true);
     sliders->addWidget(intro);
     auto presetRow = new QHBoxLayout;
-    m_presetList = new QComboBox(customBody);
+    m_presetList = PanelWheel::protect(new QComboBox(customBody));
     m_presetList->setObjectName(QStringLiteral("newVideoPresets"));
     m_presetList->setMinimumWidth(170);
     presetRow->addWidget(m_presetList, 1);

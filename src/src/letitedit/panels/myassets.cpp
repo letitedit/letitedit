@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/panels/myassets.h"
 
 #include "letitedit/chat/aichatpanel.h"
@@ -229,7 +230,7 @@ public:
         detail->addWidget(m_note);
         auto row = new QHBoxLayout;
         row->addWidget(new QLabel(tr("This is a"), m_detail));
-        m_kind = new QComboBox(m_detail);
+        m_kind = PanelWheel::protect(new QComboBox(m_detail));
         m_kind->setObjectName(QStringLiteral("myAssetsKind"));
         m_kind->setToolTip(tr("letitedit works out what each one is. Change it here if it got it wrong."));
         row->addWidget(m_kind);

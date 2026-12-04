@@ -52,6 +52,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
@@ -65,6 +66,7 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QQuickWindow>
 #include <QSlider>
 #include <QToolBar>
 #include <QToolButton>
@@ -1179,6 +1181,22 @@ void TimelineDock::setupActions()
     });
     Actions.add("timelineAppendAction", action);
 
+    // A selection with a clip on a locked track is refused as a whole. The view also contains editable
+    // QML track names.
+    auto canEditSelection = [this]() {
+        auto *item = m_quickView.quickWindow()->activeFocusItem();
+        if (!isMultitrackValid() || QApplication::activeModalWidget()
+            || (m_quickView.hasFocus() && item && item->flags().testFlag(QQuickItem::ItemAcceptsInputMethod)))
+            return false;
+        for (const auto &clip : selection()) {
+            if (isTrackLocked(clip.y())) {
+                emit warnTrackLocked(clip.y());
+                return false;
+            }
+        }
+        return true;
+    };
+
     action = new QAction(tr("Ripple Delete"), this);
     QList<QKeySequence> deleteShortcuts;
     deleteShortcuts << QKeySequence(Qt::Key_X);
@@ -1187,26 +1205,8 @@ void TimelineDock::setupActions()
     action->setShortcuts(deleteShortcuts);
     icon = QIcon::fromTheme("list-remove", QIcon(":/icons/oxygen/32x32/actions/list-remove.png"));
     action->setIcon(icon);
-    connect(action, &QAction::triggered, this, [&]() {
-        if (!isMultitrackValid())
-            return;
-        show();
-        raise();
-        removeSelection();
-    });
-    Actions.add("timelineDeleteAction", action);
-
-    action = new QAction(tr("Lift"), this);
-    action->setShortcut(QKeySequence(Qt::Key_Z));
-    QList<QKeySequence> liftShortcuts;
-    liftShortcuts << QKeySequence(Qt::Key_Z);
-    liftShortcuts << QKeySequence(Qt::Key_Backspace);
-    liftShortcuts << QKeySequence(Qt::Key_Delete);
-    action->setShortcuts(liftShortcuts);
-    icon = QIcon::fromTheme("lift", QIcon(":/icons/oxygen/32x32/actions/lift.png"));
-    action->setIcon(icon);
-    connect(action, &QAction::triggered, this, [&]() {
-        if (!isMultitrackValid())
+    connect(action, &QAction::triggered, this, [this, canEditSelection]() {
+        if (!canEditSelection())
             return;
         // letitedit: with no clip selected but captions selected (in a subtitle lane or on the
         // player), Delete removes those captions from their subtitle track.
@@ -1228,7 +1228,31 @@ void TimelineDock::setupActions()
         }
         show();
         raise();
-        liftSelection();
+        removeSelection();
+    });
+    Actions.add("timelineDeleteAction", action);
+
+    // letitedit: Delete and Backspace do what the Delete button does, for a selection only and only while the
+    // keyboard is in this panel (its buttons take the keyboard when clicked): other panels own their Delete key.
+    auto *deleteKeys = new QAction(tr("Delete Selection"), this);
+    deleteKeys->setShortcuts({QKeySequence(Qt::Key_Delete), QKeySequence(Qt::Key_Backspace)});
+    deleteKeys->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(deleteKeys);
+    connect(deleteKeys, &QAction::triggered, this, [this, action]() {
+        if (!selection().isEmpty() || !m_subtitlesSelectionModel.selectedItems().isEmpty())
+            action->trigger();
+    });
+    Actions.add("timelineDeleteSelectionAction", deleteKeys);
+
+    action = new QAction(tr("Lift"), this);
+    action->setShortcut(QKeySequence(Qt::Key_Z));
+    action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(action);
+    icon = QIcon::fromTheme("lift", QIcon(":/icons/oxygen/32x32/actions/lift.png"));
+    action->setIcon(icon);
+    connect(action, &QAction::triggered, this, [this, canEditSelection]() {
+        if (canEditSelection() && !selection().isEmpty())
+            liftSelection();
     });
     Actions.add("timelineLiftAction", action);
 

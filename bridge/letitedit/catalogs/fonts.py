@@ -59,12 +59,17 @@ def catalog():
 
 # ---------------------------------------------------------------- index of every usable font file
 
-def _faces(path):
+def _faces(path, data=None):
     """(family, style, weight, italic, axes) for each face in a font file, read from its name/OS2/fvar tables."""
     from fontTools.ttLib import TTCollection, TTFont
     out = []
     try:
-        fonts = TTCollection(str(path), lazy=True).fonts if str(path).lower().endswith('.ttc') else [TTFont(str(path), lazy=True)]
+        if data is None:
+            source = str(path)
+        else:
+            from io import BytesIO
+            source = BytesIO(data)
+        fonts = TTCollection(source, lazy=True).fonts if str(path).lower().endswith('.ttc') else [TTFont(source, lazy=True)]
     except Exception:  # noqa: BLE001 - unreadable font files are skipped
         return out
     for i, f in enumerate(fonts):
@@ -148,6 +153,21 @@ def index(refresh=False):
     _save_json({'stamp': stamp, 'families': fams}, INDEX)
     _MEMO['index'] = fams
     return fams
+
+
+def bundled_faces(data, guest_name):
+    """Metadata for the copy of a bundled font delivered to a graphic worker."""
+    return [{**face, 'path': guest_name, 'axis_tags': list(face['axes'])} for face in _faces(guest_name, data)]
+
+
+def staged_face_index(faces):
+    """Use only the faces and variation axes of the supplied font files in this worker."""
+    families = {}
+    for face in faces:
+        _TAGS[(face['path'], face['index'])] = face['axis_tags']
+        row = families.setdefault(face['family'].lower(), {'family': face['family'], 'source': 'library', 'faces': []})
+        row['faces'].append(face)
+    _MEMO['index'] = families
 
 
 def family(name):

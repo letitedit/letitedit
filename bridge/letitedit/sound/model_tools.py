@@ -63,6 +63,7 @@ if str(HERE) not in sys.path:
 ENVS = Path(os.environ.get('LETITEDIT_ENVS', os.path.join(_SAI_ROOT, 'envs')))
 MODELS_PYTHON = Path(os.environ.get('LETITEDIT_MODELS_PYTHON', host.venv_python(ENVS / 'models')))
 VOICE_PYTHON = Path(os.environ.get('LETITEDIT_VOICE_PYTHON', host.venv_python(ENVS / 'voice')))
+MUSIC_PYTHON = Path(os.environ.get('LETITEDIT_MUSIC_PYTHON', host.venv_python(ENVS / 'music_acestep')))
 MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
 CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'models'
 IDLE_S = float(os.environ.get('LETITEDIT_MODEL_IDLE', '600'))
@@ -447,6 +448,28 @@ def _detach_all():
 NEED_MB = {('models', 'separate'): 1200, ('models', 'clap'): 1600, ('voice', 'speak'): 4000, ('vision', 'describe'): 4600}
 NEED_MB.update({('voice-' + n, 'speak'): e['need_mb'] for n, e in VOICE_ENGINES.items() if n != 'chatterbox'})
 WARM_NEED_MB = 700          # ... and when they are
+JOB_SIZE = {}               # {(worker, op): f(worker, args) -> (MB to make free, args)}: a job that can run in more than
+#                             one way, sized when its turn comes (music_gen.py); the others need NEED_MB / WARM_NEED_MB
+
+# Music (ACE-Step 1.5): the ways music_gen_worker.py can hold the models, from the fastest to the one that needs the
+# least graphics memory. need_mb: free on the card before a run that loads them; warm_mb: before another run; None:
+# not measured, so that way isn't chosen. These are the only places the measured numbers are written down. Measured on an
+# 8 GB RTX 2070 SUPER: torch's reserved peak plus the 0.15 GB the process holds besides; 'parts' under caps of 5, 4, 3.5
+# and 3.2 GB too (it fails at 3.0, and a 240 s track at 4.0). The card's own sizing is _way in music_gen.py.
+MUSIC_WAYS = {
+    'card': {'need_mb': 7600, 'warm_mb': WARM_NEED_MB, 'commit_gb': 13},    # peak 7.3 GB (30 s, RTX 2070 SUPER)
+    'models': {'need_mb': 6300, 'warm_mb': 1500, 'commit_gb': 15},  # 6.15 GB at 240 s (6.1 at 30-90 s): the music model stays
+    'parts': {'need_mb': 4000, 'warm_mb': 4000, 'commit_gb': 19},   # 3.2 GB at 30 s, 3.4 at 90, 4.0 at 180: nothing stays
+}
+# commit_gb: what its process has committed at the most (the PC's memory, not the card's); asked for before it loads
+MUSIC_OFFLOAD_CARD_MB = 8500    # a card with at most this in total (8 GB) keeps only what a step needs: never 'card'
+MUSIC_CARD_MB = 5900            # the smallest card, in total, music is made on: a 6 GB one (it reports 6144 or a little less).
+#                                 Proven under a memory cap on an 8 GB card. Windows holds 0.5-0.8 GB, so 'parts' has
+#                                 5.1 GB or more there; a 4 GB card would have 3.3, less than a 90 s track takes
+MUSIC_RAM_GB = 23                # RAM in total under which letitedit doesn't choose it (24 GB reports a little less): its process
+#                                 has up to 11.8 GB resident ('parts'; 'models' 9.2) and 19 GB committed, and Windows, the
+#                                 editor, a browser and an AI have 8-9 GB more. It was never run on a 16 GB PC
+JOB_CARD_MB = {('music', 'generate'): MUSIC_CARD_MB}    # jobs that aren't started on a smaller card
 WHISPER_MB = 5600           # speech.py's GPU transcriber (large-v3-turbo, ~5.4 GB measured) when it is not running yet
 
 
@@ -846,15 +869,20 @@ GPU_ONLY_INSTEAD = {        # what needs no graphics card, for a job whose model
 
 
 def _gpu_only_refusal(name, op, models):
-    """The plain fact when this PC has no graphics card that runs the local models (hardware.vision_unavailable) and
-    one of the job's models is listed for graphics-card PCs only (the models manifest's tiers); else None. On the
-    processor such a model runs in full precision: a long run that can fill the memory, after a download of GBs."""
+    """The plain fact when one of the job's models is listed for graphics-card PCs only (the models manifest's tiers) and
+    this PC has no card that runs the local models (hardware.vision_unavailable), or one smaller than the job needs
+    (JOB_CARD_MB); else None. On the processor such a model runs in full precision: a long run that can fill the
+    memory, after a download of GBs."""
     if not models:
         return None
     try:
         import letitedit.core.hardware as hardware
+        total, small = None, False
         if hardware.vision_unavailable() is None:
-            return None
+            total = hardware.check().get('gpu_total_mb')
+            small = bool(total) and total < JOB_CARD_MB.get((name, op), 0)
+            if not small:
+                return None
         import letitedit.core.model_fetch as model_fetch
         tiers = {e.get('id'): e.get('tiers') or [] for e in model_fetch.manifest().get('models', [])}
     except Exception:  # noqa: BLE001 - no reading or no manifest: as before
@@ -862,6 +890,10 @@ def _gpu_only_refusal(name, op, models):
     gpu_only = [m for m in models if tiers.get(m) and 'cpu' not in tiers[m]]
     if not gpu_only:
         return None
+    if small:
+        return (f"{name} {op}: its model ({', '.join(gpu_only)}) needs a graphics card with at least {JOB_CARD_MB[(name, op)]} MB "
+                f"of its own memory, and this PC's has {int(total)} MB, so it was not started (nothing was downloaded). "
+                + GPU_ONLY_INSTEAD.get((name, op), '')).strip()
     return (f"{name} {op}: its model ({', '.join(gpu_only)}) is made for an NVIDIA graphics card, and this PC has none "
             'that runs it. On the processor it would run for a long time and could fill the memory, so it was not '
             'started (nothing was downloaded). ' + GPU_ONLY_INSTEAD.get((name, op), '')).strip()
@@ -896,7 +928,10 @@ def _job(name, op, timeout=3600, **args):
             with w.lock:        # from sizing the job to its end, so the sharing thread can't release it in between
                 if name == 'vision':
                     _vision_device_check(w)
-                need = WARM_NEED_MB if (w.alive() and w.on_gpu) else NEED_MB.get((name, op), 1500)
+                if (name, op) in JOB_SIZE:
+                    need, args = JOB_SIZE[(name, op)](w, args)
+                else:
+                    need = WARM_NEED_MB if (w.alive() and w.on_gpu) else NEED_MB.get((name, op), 1500)
                 room = _room(need, keep=w, what=f'{name} {op}')
                 try:
                     reply = w._call_locked(op, timeout=timeout, **args)

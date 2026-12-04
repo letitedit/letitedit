@@ -1,7 +1,8 @@
 ; letitedit installer (Inno Setup 6.7). Built by build.ps1; nothing here is uploaded or published.
 ; Per-user install (no admin rights), into any folder: the editor and the tools find their files from where they are
 ; installed (LETITEDIT_ROOT / the exe's folder). /SANDBOX=1 = test install: no Add/Remove Programs entry and no
-; Start menu entries or file associations (used for the sandbox tests; everything else is the same).
+; Start menu entries or file associations (used for the sandbox tests; everything else is the same). It leaves
+; setup\sandbox-install.txt, so the uninstaller knows it and never touches the real {localappdata} folders.
 
 #ifndef Src
   #define Src "C:\LetItEdit"
@@ -63,14 +64,21 @@ Name: "mltassociation"; Description: "Open .mlt projects with letitedit"; Check:
 [Dirs]
 Name: "{app}\models"
 
+[InstallDelete]
+; parts an earlier version installed that this one leaves out: an update over it keeps no library the notices don't name
+Type: files; Name: "{app}\app\libjack64.dll"
+Type: filesandordirs; Name: "{app}\motion\engine\node_modules\sharp"
+Type: filesandordirs; Name: "{app}\motion\engine\node_modules\@img"
+Type: filesandordirs; Name: "{app}\motion\engine\node_modules\@emnapi"
+
 [Files]
 Source: "{#Src}\Open letitedit.vbs"; DestDir: "{app}"; Flags: ignoreversion; Components: main
 Source: "{#Src}\assets\letitedit.ico"; DestDir: "{app}\assets"; Flags: ignoreversion; Components: main
 Source: "{#Src}\tools\register-mlt-association.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion; Components: main
 ; editor: the newest build only, with its licence texts and notices. app\share\shotcut\elements\sounds holds letitedit's
 ; own CC0 sound effects; the engine's GDC sounds (their EULA forbids AI use) were deleted on 2026-10-29.
-; (not open-in-ai-assist.vbs: the retired managed episodes' launcher)
-Source: "{#Src}\app\*"; DestDir: "{app}\app"; Excludes: "letitedit*.exe,shotcut.exe,shotcut-official.exe,*.bak,ai-assist-executable.txt,open-in-ai-assist.vbs,\lib\mlt\libmltqt6.dll,\lib\mlt\libmltplus.dll,\lib\mlt\libmltresample.dll,\libmlt-7.dll"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
+; (not open-in-ai-assist.vbs: the retired managed episodes' launcher; not libjack64.dll: nothing loads it)
+Source: "{#Src}\app\*"; DestDir: "{app}\app"; Excludes: "letitedit*.exe,shotcut.exe,shotcut-official.exe,*.bak,ai-assist-executable.txt,open-in-ai-assist.vbs,\libjack64.dll,\lib\mlt\libmltqt6.dll,\lib\mlt\libmltplus.dll,\lib\mlt\libmltresample.dll,\libmlt-7.dll"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
 Source: "{#Src}\app\{#Exe}"; DestDir: "{app}\app"; Flags: ignoreversion; Components: main
 ; the engine's text and captions modules with letitedit's patches (bold and other weights, the font library, a caption
 ; that runs to the video's end): engine-patches\modules, built by build_modules.sh, checked by build.ps1
@@ -80,6 +88,8 @@ Source: "{#Src}\engine-patches\modules\libmltplus.dll"; DestDir: "{app}\app\lib\
 Source: "{#Src}\engine-patches\modules\libmltresample.dll"; DestDir: "{app}\app\lib\mlt"; Flags: ignoreversion; Components: main
 Source: "{#Src}\engine-patches\modules\libmlt-7.dll"; DestDir: "{app}\app"; Flags: ignoreversion; Components: main
 Source: "files\licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion; Components: main
+Source: "files\licences-windows\*"; DestDir: "{app}\licences"; Flags: ignoreversion; Components: main
+Source: "{#Src}\release\source\WRITTEN-OFFER.txt"; DestDir: "{app}"; Flags: ignoreversion; Components: main
 ; letitedit's own licence (GPL-3.0, the full text; the editor's copy is app\COPYING.txt)
 Source: "{#Src}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion; Components: main
 Source: "{#Src}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion; Components: main
@@ -150,7 +160,8 @@ Source: "{#Src}\written-music\README.md"; DestDir: "{app}\written-music"; Flags:
 Source: "{#Src}\written-music\LICENSE-anidoodle.txt"; DestDir: "{app}\written-music"; Flags: ignoreversion; Components: main
 Source: "{#Src}\written-music\NOTICE-anidoodle.txt"; DestDir: "{app}\written-music"; Flags: ignoreversion; Components: main
 ; motion clips (letitedit_motion; the styles' place tags and count-ups): our blocks and runtime, the HyperFrames engine
-; (its npm packages as package-lock.json pins them, without type definitions, source maps and readmes) and a portable
+; (its npm packages as package-lock.json pins them, without type definitions, source maps and readmes, and without
+; the optional sharp and its libvips, which no letitedit drawing loads: bridge\letitedit\pictures\motion.py engine_env) and a portable
 ; Node to run it (staged by build.ps1). No browser: the engine draws with the PC's own Microsoft Edge or Google Chrome
 ; (bridge\motion.py installed_browsers); without one, motion items are drawn as their nearest graphic instead.
 Source: "{#Src}\motion\README.md"; DestDir: "{app}\motion"; Flags: ignoreversion; Components: main
@@ -161,7 +172,7 @@ Source: "{#Src}\motion\runtime\looks\*"; DestDir: "{app}\motion\runtime\looks"; 
 Source: "{#Src}\motion\runtime\shaders\*"; DestDir: "{app}\motion\runtime\shaders"; Flags: ignoreversion; Components: main
 Source: "{#Src}\motion\engine\package.json"; DestDir: "{app}\motion\engine"; Flags: ignoreversion; Components: main
 Source: "{#Src}\motion\engine\package-lock.json"; DestDir: "{app}\motion\engine"; Flags: ignoreversion; Components: main
-Source: "{#Src}\motion\engine\node_modules\*"; DestDir: "{app}\motion\engine\node_modules"; Excludes: "*.d.ts,*.d.mts,*.d.cts,*.map,*.tsbuildinfo,README.md,CHANGELOG.md,HISTORY.md,*.test.mjs,*.test.js,*.test.cjs,*.test.ts"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
+Source: "{#Src}\motion\engine\node_modules\*"; DestDir: "{app}\motion\engine\node_modules"; Excludes: "\sharp\*,\@img\*,\@emnapi\*,*.d.ts,*.d.mts,*.d.cts,*.map,*.tsbuildinfo,README.md,CHANGELOG.md,HISTORY.md,*.test.mjs,*.test.js,*.test.cjs,*.test.ts"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
 Source: "out\stage\node\node.exe"; DestDir: "{app}\motion\node"; Flags: ignoreversion; Components: main
 Source: "{#Src}\motion\LICENSE-node.txt"; DestDir: "{app}\motion\node"; DestName: "LICENSE.txt"; Flags: ignoreversion; Components: main
 Source: "{#Src}\platforms\*"; DestDir: "{app}\platforms"; Flags: ignoreversion; Components: main
@@ -237,6 +248,8 @@ Type: filesandordirs; Name: "{app}\vfx\letitedit_filter_ui\__pycache__"
 Type: filesandordirs; Name: "{app}\skills\__pycache__"
 Type: filesandordirs; Name: "{app}\skills\letitedit-gate\scripts\__pycache__"
 Type: filesandordirs; Name: "{app}\skills\letitedit-review\scripts\__pycache__"
+Type: files; Name: "{app}\setup\sandbox-install.txt"
+Type: files; Name: "{app}\setup\setup-problem.json"
 Type: files; Name: "{app}\setup\install-env.log"
 Type: files; Name: "{app}\setup\warm-up.log"
 Type: files; Name: "{app}\setup\relocated.json"
@@ -269,7 +282,12 @@ var
   EnvOk: Boolean;
   CleanupWorking: Boolean;
   PreserveWork: Boolean;
+  SandboxInstall: Boolean;
   StuckStep: String;
+  RealLocalDir: String;
+  { the working folders set aside while this uninstall runs: [2 * place + folder] (WorkFolder) }
+  WorkKept: array[0..5] of String;
+  WorkGuard: array[0..5] of Longint;
 
 function IsSandbox: Boolean;
 begin
@@ -281,13 +299,68 @@ begin
   Result := EnvOk;
 end;
 
+{ Written at install time by a sandbox install, taken away by a normal one over it, read when the uninstaller starts. }
+function SandboxMarker: String;
+begin
+  Result := ExpandConstant('{app}\setup\sandbox-install.txt');
+end;
+
+function FolderKey(const Dir: String): String;
+begin
+  Result := Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(Dir)));
+end;
+
+{ The same folder, also when one is written with short (8.3) names. }
+function SameFolder(const A, B: String): Boolean;
+begin
+  Result := (FolderKey(A) = FolderKey(B)) or (FolderKey(GetShortName(A)) = FolderKey(GetShortName(B)));
+end;
+
+function RegisteredNormal(const Dir: String): Boolean;
+var
+  Installed: String;
+begin
+  Result := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{F34B43B4-618E-46BD-9D43-6BE33675D356}_is1',
+    'Inno Setup: App Path', Installed) and SameFolder(Installed, Dir);
+end;
+
+{ A copied or stale marker must not change an unrelated installation's uninstall mode. This is a binding, not a secret. }
+function SandboxSignature: String;
+begin
+  Result := 'letitedit sandbox 1: ' + GetSHA256OfString(FolderKey(ExpandConstant('{app}')));
+end;
+
+function ValidSandboxMarker: Boolean;
+var
+  Text: AnsiString;
+begin
+  Result := LoadStringFromFile(SandboxMarker, Text) and (Text = SandboxSignature);
+end;
+
+{ A marker alone can be copied or forged. Keep the installer's receipt outside the copied install tree. }
+function SandboxReceiptKey: String;
+begin
+  Result := 'Software\letitedit\SandboxInstalls\' + GetSHA256OfString(FolderKey(ExpandConstant('{app}')));
+end;
+
+function RegisteredSandbox: Boolean;
+var
+  Installed: String;
+begin
+  Result := RegQueryStringValue(HKCU, SandboxReceiptKey, 'path', Installed) and
+    (FolderKey(Installed) = FolderKey(ExpandConstant('{app}')));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Dir: String;
 begin
   Result := '';
   Dir := ExpandConstant('{app}');
-  if Pos('''', Dir) > 0 then
+  if IsSandbox and (RegisteredNormal(Dir) or
+     (FileExists(Dir + '\unins000.exe') and not RegisteredSandbox)) then
+    Result := 'This folder holds a normal install of letitedit. A sandbox install goes into a folder of its own. Nothing was changed.'
+  else if Pos('''', Dir) > 0 then
     Result := 'Please choose a folder without a quote mark ('') in its name.'
   else if DirExists(Dir + '\bridge') and not FileExists(Dir + '\setup\letitedit-install.json') then
     Result := 'This folder already holds a copy of letitedit that this installer did not make ' +
@@ -366,6 +439,18 @@ begin
   if CurStep = ssPostInstall then
   begin
     App := ExpandConstant('{app}');
+    if IsSandbox then
+    begin
+      if not RegWriteStringValue(HKCU, SandboxReceiptKey, 'path', FolderKey(App)) or
+         not SaveStringToFile(SandboxMarker, SandboxSignature, False) then
+        RaiseException('Could not record this sandbox install. Repair setup before uninstalling it.');
+    end
+    else
+    begin
+      if FileExists(SandboxMarker) and not DeleteFile(SandboxMarker) then
+        RaiseException('Close the program using the sandbox marker, then run setup again.');
+      RegDeleteKeyIncludingSubkeys(HKCU, SandboxReceiptKey);
+    end;
     Ok := True;
     StuckStep := '';
     RunStep('Setting up letitedit''s Python tools (needs the internet; a few minutes)...', 'env',
@@ -418,18 +503,124 @@ begin
   end;
 end;
 
+function SessionInfo(Server: Longint; Session, Kind: DWORD; var Buffer: Longint; var Bytes: DWORD): BOOL;
+  external 'WTSQuerySessionInformationW@wtsapi32.dll stdcall';
+procedure SessionFree(Buffer: Longint); external 'WTSFreeMemory@wtsapi32.dll stdcall';
+procedure SessionCopy(Dest: String; Source: Longint; Bytes: DWORD); external 'RtlMoveMemory@kernel32.dll stdcall';
+function AccountName(Kind: Integer; Name: String; var Size: DWORD): BOOL; external 'GetUserNameExW@secur32.dll stdcall';
+
+{ Session identity stays the desktop user's when Run as switches the process account. No environment variables. }
+function SessionPart(Kind: DWORD): String;
+var
+  Buffer: Longint;
+  Bytes: DWORD;
+begin
+  Result := '';
+  if not SessionInfo(0, $FFFFFFFF, Kind, Buffer, Bytes) then
+    Exit;
+  if (Buffer <> 0) and (Bytes >= 2) and (Bytes <= 65536) then
+  begin
+    SetLength(Result, Bytes div 2);
+    SessionCopy(Result, Buffer, Bytes);
+    Result := Copy(Result, 1, Pos(#0, Result + #0) - 1);
+  end;
+  SessionFree(Buffer);
+end;
+
+function DesktopAccountMatches: Boolean;
+var
+  User, Domain, Account: String;
+  Size: DWORD;
+begin
+  Result := False;
+  User := SessionPart(5);       { WTSUserName }
+  Domain := SessionPart(7);     { WTSDomainName }
+  if (User = '') or (Domain = '') then
+    Exit;
+  Size := 1024;
+  SetLength(Account, Size);
+  if AccountName(2, Account, Size) then       { NameSamCompatible: DOMAIN\user }
+    Result := Lowercase(Copy(Account, 1, Size)) = Lowercase(Domain + '\' + User);
+end;
+
+function OpenToken(Process: Longint; Access: DWORD; var Token: Longint): BOOL; external 'OpenProcessToken@advapi32.dll stdcall';
+function TokenProfile(Token: Longint; Dir: String; var Size: DWORD): BOOL; external 'GetUserProfileDirectoryW@userenv.dll stdcall';
+
+{ The signed-in account's own AppData\Local, whatever this process's variables say. (The localappdata constant follows USERPROFILE,
+  which the sandbox tests point into the sandbox.) }
+function RealLocal: String;
+var
+  Token: Longint;
+  Size: DWORD;
+  Profile: String;
+begin
+  Result := '';
+  if not OpenToken(-1, 8, Token) then           { this process, TOKEN_QUERY }
+    Exit;
+  Size := 1024;
+  SetLength(Profile, Size);
+  if TokenProfile(Token, Profile, Size) then
+  begin
+    Profile := Copy(Profile, 1, Pos(#0, Profile + #0) - 1);
+    if Profile = '' then
+    begin
+      StepClose(Token);
+      Exit;
+    end;
+    if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', 'Local AppData', Result) then
+      Result := '';
+    StringChangeEx(Result, '%USERPROFILE%', Profile, True);
+    if (Result = '') or (Pos('%', Result) > 0) then
+      Result := AddBackslash(Profile) + 'AppData\Local';
+  end;
+  StepClose(Token);
+end;
+
 function InitializeUninstall: Boolean;
 begin
-  Result := True;
+  Result := not IsAdminLoggedOn or DesktopAccountMatches;
+  if not Result then
+  begin
+    Log('Nothing was removed: the elevated process account differs from the desktop account, or Windows could not identify the desktop account.');
+    if not UninstallSilent then
+      MsgBox('Close this uninstaller, then run it normally, without Run as administrator, from the account that installed letitedit. Your working files have not been changed.', mbInformation, MB_OK);
+    Exit;
+  end;
+  SandboxInstall := FileExists(SandboxMarker) or RegisteredSandbox;
+  RealLocalDir := RealLocal;
   CleanupWorking := False;
+  Result := RealLocalDir <> '';
+  if not Result then
+  begin
+    Log('Nothing was removed: Windows could not identify the account folder. Try again from the installing account.');
+    if not UninstallSilent then
+      MsgBox('letitedit was not removed: Windows could not say which account this is. Sign in with the account that installed letitedit and try again. Nothing was changed.', mbInformation, MB_OK);
+    Exit;
+  end;
+  { The sandbox tests pass /SANDBOX=1 here too. An install without the marker isn't theirs: leave it whole. }
+  Result := (SandboxInstall = IsSandbox) and
+    (not SandboxInstall or (ValidSandboxMarker and RegisteredSandbox and not RegisteredNormal(ExpandConstant('{app}'))));
+  if not Result then
+  begin
+    Log('Nothing was removed: sandbox marker and /SANDBOX=1 disagree. Use the matching uninstall command or repair the install.');
+    if not UninstallSilent then
+      MsgBox('letitedit was not removed: this copy''s setup notes don''t match how it was installed. Run the letitedit installer again on this folder, then uninstall. Nothing was changed.', mbInformation, MB_OK);
+    Exit;
+  end;
   if not UninstallSilent then
     CleanupWorking := MsgBox('Also remove your letitedit settings, Studio jobs (including saved videos, subtitles ' +
       'and projects), and New video runs?' + #13#10#13#10 + 'Choose No to keep these files. Caches and downloaded ' +
       'models are removed either way. Projects, videos, music and Looks stored elsewhere stay in place.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES
   else
-    CleanupWorking := Pos('/WORKINGFILES=1', Uppercase(GetCmdTail)) > 0;
-  Log('Uninstall command line: ' + GetCmdTail + '; working files: ' + IntToStr(Ord(CleanupWorking)));
+    CleanupWorking := ExpandConstant('{param:WORKINGFILES|0}') = '1';
+  if SandboxInstall and CleanupWorking and ((GetEnv('LOCALAPPDATA') = '') or SameFolder(GetEnv('LOCALAPPDATA'), RealLocalDir)) then
+  begin
+    CleanupWorking := False;
+    Log('A sandbox install without a LOCALAPPDATA of its own: the working files there are the real ones and stay');
+  end;
+  Log('Uninstall command line: ' + GetCmdTail + '; working files: ' + IntToStr(Ord(CleanupWorking)) +
+      '; sandbox install: ' + IntToStr(Ord(SandboxInstall)) + '; real local folder: ' + RealLocalDir);
 end;
 
 function CleanupFlag(Param: String): String;
@@ -440,35 +631,112 @@ begin
     Result := '';
 end;
 
-function WorkFolder(const Name: String): String;
+{ Where the working folders can be: under LOCALAPPDATA (where letitedit's tools put them), under localappdata as this
+  process sees it, and under the account's own, where older versions' uninstall rules look. The same place on an
+  ordinary PC, named once. A sandbox install never names the account's own. '' = none. }
+function LocalFolder(Place: Integer): String;
 var
-  Local: String;
+  Earlier: Integer;
 begin
-  Local := GetEnv('LOCALAPPDATA');
-  if Local = '' then
-    Local := ExpandConstant('{localappdata}');
-  Result := Local + '\letitedit\' + Name;
+  if Place = 0 then
+    Result := GetEnv('LOCALAPPDATA')
+  else if Place = 1 then
+    Result := ExpandConstant('{localappdata}')
+  else
+    Result := RealLocalDir;
+  if (Result <> '') and SandboxInstall and SameFolder(Result, RealLocalDir) then
+    Result := '';
+  for Earlier := 0 to Place - 1 do
+    if (Result <> '') and SameFolder(Result, LocalFolder(Earlier)) then
+      Result := '';
 end;
 
-{ Inno keeps previous versions' uninstall log entries. Move the working folders to safe names while a legacy
-  delete rule can still run. A stopped uninstaller leaves recoverable data beside the original path. }
-procedure ProtectWorkFolder(const Name: String);
+function WorkFolder(Index: Integer): String;
+begin
+  Result := LocalFolder(Index div 2);
+  if Result = '' then
+    Exit;
+  if Index mod 2 = 0 then
+    Result := AddBackslash(Result) + 'letitedit\studio'
+  else
+    Result := AddBackslash(Result) + 'letitedit\new-video-runs';
+end;
+
+{ Inno keeps previous versions' uninstall log entries, and one of them deletes the working folders. Each is renamed
+  while those can still run, and a file nobody else can open or delete holds its place, so a Studio job sent meanwhile
+  can't make a new folder there for the old rule to delete. Windows removes that file when this program ends, however
+  it exits; a file left after a power loss is kept beside the recovered work on retry. A folder that a running job or
+  Studio's worker has open can't be renamed: the uninstall stops, before anything is removed. A stopped uninstaller
+  leaves recoverable data beside the original path. }
+function HoldFile(Name: String; Access, Share: DWORD; Security: Longint; Disposition, Flags: DWORD; Template: Longint): Longint;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+const
+  HOLD_WRITE_DELETE = $40010000;       { GENERIC_WRITE or DELETE }
+  HOLD_CREATE_NEW = 1;
+  HOLD_DELETE_ON_CLOSE = $04000000;
+
+procedure ProtectWorkFolder(Index: Integer);
+var
+  Original, Kept, Recovered: String;
+  N: Integer;
+begin
+  Original := WorkFolder(Index);
+  if Original = '' then
+    Exit;
+  { After an unclean shutdown, a delete-on-close placeholder can remain. Keep any file at that path
+    beside the recoverable directory rather than deleting an unverified file or blocking every retry. }
+  if FileExists(Original) and DirExists(Original + '.kept-on-uninstall') then
+  begin
+    Recovered := Original + '.recovered-placeholder';
+    N := 1;
+    while FileExists(Recovered) or DirExists(Recovered) do
+    begin
+      N := N + 1;
+      Recovered := Original + '.recovered-placeholder-' + IntToStr(N);
+    end;
+    if not RenameFile(Original, Recovered) then
+      RaiseException('letitedit was not removed: close the program using ' + Original + ' and try again.');
+    Log('Kept a file left at the working-folder path in ' + Recovered);
+  end;
+  Kept := Original + '.kept-on-uninstall';
+  N := 1;
+  while DirExists(Kept) do
+  begin
+    N := N + 1;
+    Kept := Original + '.kept-on-uninstall-' + IntToStr(N);
+  end;
+  if DirExists(Original) then
+  begin
+    if not RenameFile(Original, Kept) then
+      RaiseException('letitedit was not removed: could not protect ' + Original + '. Close letitedit and let Studio jobs finish, then try again.');
+    WorkKept[Index] := Kept;
+    Log('Set aside ' + Original);
+  end;
+  { An absent folder needs the same guard: a job must not create work for a legacy delete rule to remove. }
+  if not ForceDirectories(ExtractFileDir(Original)) then
+    RaiseException('letitedit was not removed: could not protect the working folder ' + Original);
+  WorkGuard[Index] := HoldFile(Original, HOLD_WRITE_DELETE, 0, 0, HOLD_CREATE_NEW, HOLD_DELETE_ON_CLOSE, 0);
+  if WorkGuard[Index] = -1 then
+    RaiseException('letitedit was not removed: a program is using your working files in ' + Original + '. Close ' +
+      'letitedit, let its Studio jobs finish (Studio closes about five minutes after its last one), then uninstall again.');
+end;
+
+procedure RestoreWorkFolder(Index: Integer);
 var
   Original, Kept: String;
 begin
-  Original := WorkFolder(Name);
-  Kept := Original + '.kept-on-uninstall';
-  if DirExists(Original) and not RenameFile(Original, Kept) then
-    RaiseException('Could not protect your working files in ' + Original + '. Close letitedit and try again.');
-end;
-
-procedure RestoreWorkFolder(const Name: String);
-var
-  Original, Kept: String;
-begin
-  Original := WorkFolder(Name);
-  Kept := Original + '.kept-on-uninstall';
-  if DirExists(Kept) and not RenameFile(Kept, Original) then
+  Original := WorkFolder(Index);
+  if Original = '' then
+    Exit;
+  if (WorkGuard[Index] <> 0) and (WorkGuard[Index] <> -1) then
+    StepClose(WorkGuard[Index]);
+  WorkGuard[Index] := 0;
+  Kept := WorkKept[Index];
+  WorkKept[Index] := '';
+  if Kept = '' then            { one an earlier uninstall was stopped with }
+    Kept := Original + '.kept-on-uninstall';
+  if DirExists(Kept) and (DirExists(Original) or not RenameFile(Kept, Original)) then
   begin
     Log('Your working files were kept in ' + Kept);
     if not UninstallSilent then
@@ -477,12 +745,14 @@ begin
 end;
 
 procedure RestoreWorkFolders;
+var
+  Index: Integer;
 begin
   if PreserveWork then
   begin
     PreserveWork := False;
-    RestoreWorkFolder('studio');
-    RestoreWorkFolder('new-video-runs');
+    for Index := 0 to 5 do
+      RestoreWorkFolder(Index);
   end;
 end;
 
@@ -527,25 +797,29 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   App, Py, Params: String;
-  Code, Outcome: Integer;
+  Code, Outcome, Index: Integer;
 begin
   if CurUninstallStep = usPostUninstall then
     RestoreWorkFolders;
+  if (CurUninstallStep = usPostUninstall) and SandboxInstall then
+    RegDeleteKeyIncludingSubkeys(HKCU, SandboxReceiptKey);
   if CurUninstallStep = usUninstall then
   begin
     if CleanupWorking then
     begin
-      { Full removal also works if the Python environment is missing. }
-      DelTree(WorkFolder('studio'), True, True, True);
-      DelTree(WorkFolder('new-video-runs'), True, True, True);
+      { Full removal also works if Python is missing, across all known places. Sandbox discovery excludes the real account. }
+      for Index := 0 to 5 do
+        if WorkFolder(Index) <> '' then
+          DelTree(WorkFolder(Index), True, True, True);
     end
     else
     begin
       PreserveWork := True;
-      ProtectWorkFolder('studio');
-      ProtectWorkFolder('new-video-runs');
+      for Index := 0 to 5 do
+        ProtectWorkFolder(Index);
     end;
-    RemoveAssociation(ExpandConstant('{app}'));
+    if not SandboxInstall then
+      RemoveAssociation(ExpandConstant('{app}'));
     { before any file is deleted: take the Claude Code / Codex entries back out, delete downloaded models and,
       when asked, the working files (letitedit_setup.py cleanup) }
     App := ExpandConstant('{app}');

@@ -146,11 +146,26 @@ def _model(mid, feature):
           'result': 'downloaded', 'seconds': round(time.monotonic() - t0, 1)})
 
 
+def forget(model):
+    """Look for this model again at its next use."""
+    _ok.discard(('model', model))
+
+
 def need(env=None, models=(), feature=''):
     with _lock:
         _env(env, feature)
         for m in models or ():
             _model(m, feature)
+
+
+def ready(python, models=()):
+    """True when need_for_python would fetch nothing: the environment is complete and every model, with what it needs,
+    is on this PC. Downloads nothing, and never waits for a download: need() holds _lock while one runs, and the hardware
+    reading asks this."""
+    import letitedit.core.env_build as eb
+    import letitedit.core.model_fetch as mf
+    env = env_of(python)
+    return (eb.is_ready(env) if env else os.path.exists(python)) and all(s['present'] for s in mf.plan(models)['models'])
 
 
 def env_of(python):
@@ -181,4 +196,11 @@ def optional(models=(), env=None, feature=''):
         return True
     except Exception as ex:  # noqa: BLE001 - the feature has a fallback
         _say(f'{feature}: not fetched ({ex}); using the fallback')
+        import letitedit.core.model_fetch as mf
+        # a download that began (or had no room) is said, not only fallen back from; one the settings refuse is not
+        why = (ex.plain or mf.UNFINISHED) if isinstance(ex, mf.FetchError) else str(ex) if isinstance(ex, OSError) else None
+        if why:
+            why = why.rstrip('.')
+            name = feature or 'A part of letitedit'
+            say_in_reply(f'{name[:1].upper()}{name[1:]}: {why}. What works without it was used instead')
         return False

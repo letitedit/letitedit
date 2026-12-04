@@ -1357,7 +1357,7 @@ def targeted_look(gate, memory, video, project, kind, out, duration, portrait, p
             matched['now'] = (review_memory.LOOK_CHANGE + words if str(matched.get('what') or '')
                               .startswith(review_memory.LOOK_CHANGE) else review_memory.rewrite(matched, words, shown))
             if SEVERITIES.index(matched.get('severity') or 'minor') > SEVERITIES.index('major'):
-                matched['severity'] = 'major'
+                matched['severity'] = matched['look_severity'] = 'major'    # kept when the report is read again
         else:
             raised = _finding('critic', 'major', review_memory.LOOK_CHANGE + words,
                               evidence="a reviewer's look at the changed cut", fix=DEFAULT_LOOK_FIX)
@@ -1697,7 +1697,7 @@ def _timeline_said(project, suppressed=None):
         import letitedit.timeline.timeline_speech as timeline_speech
         missing = []
         return timeline_speech.timeline_words(es.read(project), cached_only=True, missing=missing,
-                                              suppressed=suppressed), not missing
+                                              suppressed=suppressed, source_times=True), not missing
     except Exception:  # noqa: BLE001 - no words: hearing is judged from the review's own transcript alone
         return None, False
 
@@ -1853,6 +1853,36 @@ def _record_used_assets(project, out, cover):
             cover('my assets', 'done', 'in the video: ' + ', '.join(f"{u['id']} ({u['kind']})" for u in used))
     except Exception as exc:  # noqa: BLE001 - a review without this line is still a review
         cover('my assets', 'failed', f'{type(exc).__name__}: {exc}'[:300])
+
+
+def _check_drawn_captions(timeline, cues, said, plan_path, brief, deaf, findings, cover):
+    """The drawn caption words against what is said and the lines the plan quotes."""
+    from letitedit.review import caption_transcript
+    from letitedit.timeline import timeline_model, timeline_speech
+    try:
+        captions, unread = caption_transcript.read_captions(timeline)
+        plan = json.loads(plan_path.read_text(encoding='utf-8-sig')) if plan_path else {}
+        look = timeline_model.props(timeline.main).get('letitedit_ai:look') if timeline else None
+        found, coverage = caption_transcript.compare_words(captions, cues, said, plan=plan, brief=brief, deaf=deaf,
+                                                           look_fixes=timeline_speech.style_fixes(look))
+    except Exception as exc:  # noqa: BLE001 - an unusual project never stops the rest of the review
+        cover('drawn caption words', 'failed', f'{type(exc).__name__}: {exc}'[:300])
+        return
+    findings.extend(found)
+    if unread:
+        coverage.update(state='not done', detail=f"{coverage['detail']}; {unread} caption item(s) could not be read")
+    cover('drawn caption words', **coverage)
+    try:
+        from letitedit.review import caption_speakers
+        from letitedit.timeline import edit_script, speaker_record
+        project = getattr(timeline, 'path', None)
+        record = speaker_record.load(project)
+        projected = timeline_speech.TimelineSpeakers(edit_script.read(project), record) if record.by_file else None
+        found, coverage = caption_speakers.compare(captions, projected, deaf)
+        findings.extend(found)
+        cover('drawn caption speakers', **coverage)
+    except Exception as exc:  # an unreadable log can only affect speaker coverage
+        cover('drawn caption speakers', 'failed', f'{type(exc).__name__}: {exc}'[:300])
 
 
 def _check_story(project, brief, out, kind, stage_progress, cues, duration, brief_data, findings, cover, said=None,
@@ -2541,6 +2571,8 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
 
     plan_path, story_result = _check_story(project, brief, out, kind, stage_progress, cues, duration, brief_data, findings,
                                            cover, said, deaf)
+    if project:
+        _check_drawn_captions(timeline, cues, said, plan_path, brief_data, deaf, findings, cover)
 
     # the editorial review
     review = reviewer = None

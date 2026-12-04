@@ -1,7 +1,8 @@
 """Headless Studio still: layout (AI judgment), draw (code), check (geometry + AI), export (privacy).
 
 Only proven layouts are advertised. work/still/draw.json retains the source pixels, text and layout for a redraw;
-no code supplied by an AI is executed. Story size only for now; unsupported options are refused explicitly.
+no code supplied by an AI is executed. Two sizes, story_9x16 and (contract 1.8) feed_4x5, one set each; unsupported
+options are refused explicitly. The 9:16 page is drawn here, the 4:5 page in still_feed.py.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 import letitedit.core.render_lock as render_lock
+import letitedit.studio.contract_schemas as contract
 import letitedit.studio.files as files
 import letitedit.studio.library as library
 import letitedit.studio.licences as licences
@@ -24,7 +26,9 @@ import letitedit.studio.overlays as overlays
 import letitedit.studio.state as state
 import letitedit.studio.still_ai as ai
 import letitedit.studio.still_draw as drawing
+import letitedit.studio.still_feed as feed
 import letitedit.studio.still_media as pixels
+import letitedit.studio.still_rules as still_rules
 
 ENABLED = ['photo', 'photo_dump', 'before_after', 'this_or_that', 'quote', 'fact_card']
 # Each above passed a real CLI job and phone-size inspection (T284); map is deliberately absent.
@@ -89,13 +93,16 @@ def text_fields(inp):
     return text
 
 
-def validate_inputs(inp):
+def validate_inputs(inp, version=None):
+    """version: the still job's contract version, which decides the sizes it may ask for; absent (a revise, which keeps
+    the still's own size) every size that is made."""
     name = inp.get('layout')
     trying = 'still' in os.environ.get('LETITEDIT_STUDIO_TRY_KINDS', '').split(',')
     if name not in drawing.LAYOUTS or name not in ENABLED and not trying:
         raise state.StudioError('layout_unknown', f'The layout {name} is not available.', retry='after_change')
-    if any(s not in drawing.SIZE for s in inp['sizes']):
-        raise state.StudioError('invalid_job', 'Stills currently support story_9x16 only.', retry='after_change')
+    wrong = still_rules.size_problems(inp, version or contract.CONTRACT_VERSION)
+    if wrong:
+        raise state.StudioError('still_size', wrong[0]['message'], retry='after_change')
     if inp.get('motion') or inp.get('music') and inp['music'].get('mode') not in (None, 'none'):
         raise state.StudioError('invalid_job', 'These layouts make static pictures without music.', retry='after_change')
     count = len(inp.get('pictures') or [])
@@ -137,6 +144,50 @@ def resolve(picture):
     return path, [at or 0], None
 
 
+FRAME_CHECK_S, FRAME_FILE_S = 5.0, 3.0      # validate's budget for opening files, in all and for one
+
+
+def frame_problems(inp, home):
+    """A frame asked for past the end of its moment or its video. Only what can be read at once is judged: a file
+    Windows would have to fetch, or one that doesn't open in a few seconds, is left to the job."""
+    import letitedit.studio.delivery as delivery
+    from letitedit.studio import sketch_worker
+    out, until, indexed = [], time.monotonic() + FRAME_CHECK_S, None
+    for n, picture in enumerate(inp.get('pictures') or []):
+        at, mid, path = picture.get('at'), picture.get('moment_id'), picture.get('path')
+        problem = {'field': f'inputs.pictures.{n}.at', 'code': 'still_frame'}
+        if at is None:
+            continue
+        if mid:
+            indexed = library.moments(home) if indexed is None else indexed
+            moment = indexed.get(mid, (None, None))[1]
+            if moment and at > moment['out'] - moment['in']:
+                out.append({**problem, 'message': 'The requested frame is outside its moment.'})
+        elif path and Path(path).suffix.lower() not in pixels.PHOTOS and time.monotonic() < until:
+            try:
+                sketch_worker.check_file(Path(path), 'path')
+            except state.StudioError:
+                continue
+            length = (delivery.probe(path, timeout=min(FRAME_FILE_S, max(0.1, until - time.monotonic())))
+                      or {}).get('duration_s')
+            if length and at > length:
+                out.append({**problem, 'message': f'The requested frame is past the end of its file ({length:g} s).'})
+    return out
+
+
+def input_problems(inp, home, version=None):
+    """validate's answer for a still of an offered layout: every problem, each with its own code."""
+    out = still_rules.text_problems(inp) + still_rules.picture_problems(inp) + still_rules.size_problems(inp, version)
+    if inp.get('motion') or inp.get('music') and inp['music'].get('mode') not in (None, 'none'):
+        out.append({'field': 'inputs.motion' if inp.get('motion') else 'inputs.music', 'code': 'invalid_job',
+                    'message': 'These layouts make static pictures without music.'})
+    for k in ('logo', 'intro', 'end_card'):
+        if (inp.get('brand_kit') or {}).get(k):
+            out.append({'field': f'inputs.brand_kit.{k}', 'code': 'invalid_job', 'message': 'A static Story currently '
+                        f'supports brand fonts, colours and handle; {k} needs another layout.'})
+    return out + frame_problems(inp, home)
+
+
 def look_recipe(look_id):
     """The named Look's recipe text, or None when no Look is named: Auto ("Let the AI pick") names none, as in a Short."""
     import letitedit.looks.looks as looks
@@ -151,7 +202,7 @@ def look_recipe(look_id):
 def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase='layout'):
     """guidance: the unmet prefers' reasons, for check's one redo (phase 'layout_redo')."""
     inp, folder = job['inputs'], work(job_dir)
-    text = validate_inputs(inp)
+    text = validate_inputs(inp, (job.get('contract_version') or '1.0') if job.get('kind') == 'still' else None)
     data = {'layout': inp['layout'], 'text': text, 'notes': [], 'candidates': [], 'since': time.time(),
             'ai_choice': ai.choice(job)[0]}
     # Source images are decoded once. The AI sees bounded, metadata-free previews rather than originals.
@@ -189,6 +240,7 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
               'Choose only the font and background colour; the renderer uses fixed white text on dark, '
               'high-contrast panels. Describe only those choices in look_note, not extra effects or colour grades. '
               'No made-up location, factual claims or quotations. Describe images without naming a place.\n' +
+              crop_note(sizes_of(inp)) +
               (('A first draft of this still missed these preferences of the caller; choose the frames, placement, '
                 'font and background so that it meets them, without breaking any must or never rule: ' + guidance +
                 '\n') if guidance else '') +
@@ -224,6 +276,28 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
     save(job_dir, data)
 
 
+def sizes_of(inp):
+    """The sizes this still is made in, in the order asked for, each once."""
+    return list(dict.fromkeys(inp.get('sizes') or ['story_9x16']))
+
+
+def crop_note(sizes):
+    """What the AI is told beyond a 9:16 still's own prompt, which is unchanged."""
+    if sizes == ['story_9x16']:
+        return ''
+    return ('The same boxes are used for every size asked for: ' + ', '.join(
+        f'{s} ({drawing.SIZE[s][0]} x {drawing.SIZE[s][1]})' for s in sizes) + '.\n')
+
+
+def page_note(data):
+    """Which pictures belong to which size, for the check of a still that isn't 9:16 alone."""
+    sizes = [p.get('size', 'story_9x16') for p in data['pages']]
+    if set(sizes) == {'story_9x16'}:
+        return ''
+    return ('The pictures are one set per size, in this order: ' + ', '.join(
+        f'{s} ({sizes.count(s)})' for s in dict.fromkeys(sizes)) + '. Check every set.\n')
+
+
 def _item(id_, text):
     return {'id': id_, 'kind': 'on_screen', 'start': 0, 'end': 0, 'text': text, 'editable': 'remake'}
 
@@ -236,15 +310,17 @@ def _labels(job):
                     'why': 'Own photos or video frames with code-drawn text; no generated media.'} for p in targets}}
 
 
-def render_page(data, page, inp, overlay_items):
+def render_page(data, page, inp, overlay_items, size='story_9x16'):
     """Draw one page and return its text records and measured boxes, before privacy/export."""
+    if size == 'feed_4x5':
+        return feed.render(data, page, inp, overlay_items)
     w, h = drawing.SIZE['story_9x16']
     background = data.get('background') or '#101820'
     if not isinstance(background, str) or len(background) != 7 or not background.startswith('#') or any(
             c not in '0123456789abcdefABCDEF' for c in background[1:]):
         background = '#101820'
     canvas = Image.new('RGB', (w, h), background)
-    zone = drawing.clear_zone(inp.get('platforms') or [], w, h)
+    zone = drawing.clear_zone(feed.platforms_for('story_9x16', inp), w, h)
     kind, text = data['layout'], data['text']
     pictures = data['pictures']
     faces, placed, measurements, occupied = [], [], [], []
@@ -308,18 +384,23 @@ def draw(ctx, job_dir, job, attempt, check=lambda: None):
                                     'platform.', retry='after_change')
     pages = len(data['pictures']) if data['layout'] == 'photo_dump' else 1
     data['pages'] = []
-    for n in range(pages):
+    sizes = sizes_of(inp)
+    for size, n in [(size, n) for size in sizes for n in range(pages)]:
         check()
+        name = f'{n + 1}' if size == 'story_9x16' else f'{size}-{n + 1}'
         waited = time.monotonic()
         with drawing_lock(f'Studio still {job["job_id"]} page {n + 1}', check):
             data['lock_waited_s'] = data.get('lock_waited_s', 0) + time.monotonic() - waited
-            canvas, text, measured, faces, sticker = render_page(data, n, inp, overlay_items)
-            target = folder / f'page-{n + 1}.png'
+            canvas, text, measured, faces, sticker = render_page(data, n, inp, overlay_items, size)
+            if sizes != ['story_9x16']:
+                for item in text:
+                    item['size'] = size
+            target = folder / f'page-{name}.png'
             canvas.save(target)
             canvas.thumbnail((360, 640))
-            phone = folder / f'phone-{n + 1}.png'
+            phone = folder / f'phone-{name}.png'
             canvas.save(phone)
-            data['pages'].append({'path': str(target), 'phone': str(phone), 'text_items': text,
+            data['pages'].append({'size': size, 'path': str(target), 'phone': str(phone), 'text_items': text,
                                   'measurements': measured, 'faces': faces, 'sticker': sticker})
     # Stable redraw inputs alongside the job; not a new public contract field.
     files.write_json(folder / 'draw.json', {'schema': 'letitedit-still-draw/1', 'inputs': inp, 'data': data,
@@ -369,7 +450,7 @@ def _judge(job, data, folder, rules, check, phase='check'):
               'earlier prefer, with status not_applicable and gave_way_to naming those ids. Do not claim a blur '
               'was applied if it was not. If a demanded edit is absent, say not_met. No invented facts. '
               'The text must match the supplied words. Do not include gave_way_to unless a prefer actually '
-              'conflicted.\n' + json.dumps({'text': data['text'], 'layout': data['layout'], 'rules': rules,
+              'conflicted.\n' + page_note(data) + json.dumps({'text': data['text'], 'layout': data['layout'], 'rules': rules,
                   'platforms': job['inputs'].get('platforms') or [], 'source_descriptions': [
                       p['judgment'].get('alt') for p in data['pictures']]}, ensure_ascii=False))
     judged = ai.ask({**job, 'ai': data['ai_choice']}, folder, phase, prompt,
@@ -415,6 +496,7 @@ def check(ctx, job_dir, job, attempt, check=lambda: None):
                            'Text geometry checked against all requested platform profiles; profiles may be unconfirmed.',
                            'Faces and subject crop checked by the selected AI; no face detector used.',
                            'Colour converted to sRGB before drawing. White text on opaque dark panels.'] +
+                       feed.covered_notes(job['inputs']) +
                        ([data['look_note']] if data.get('look_note') else []) +
                        ([f'Redone once for the preference(s) {", ".join(data["prefer_redo"]["rules"])}.']
                         if data.get('prefer_redo') else []) + list(judged.get('notes') or [])}
@@ -441,13 +523,18 @@ def cost(folder):
 
 def export(ctx, job_dir, job, attempt, check=lambda: None):
     folder, data, inp = work(job_dir), read(job_dir), job['inputs']
-    made, text = [], []
+    made, text, sets = [], [], {}
     target_dir = Path(job_dir) / 'files'
     target_dir.mkdir(exist_ok=True)
     image_format = inp.get('format') or 'png'
-    for n, page in enumerate(data['pages']):
+    for page in data['pages']:
         check()
-        rel = f'files/story_9x16-{n + 1:02d}.{image_format}'
+        size = page.get('size', 'story_9x16')
+        entry = sets.setdefault(size, {'size': size, 'files': [], 'alt_text': data['alt_text']})
+        rel = f'files/{size}-{len(entry["files"]) + 1:02d}.{image_format}'
+        if not entry['files'] and page.get('sticker'):
+            entry['sticker_box'] = dict(zip(('x', 'y', 'w', 'h'), page['sticker']))
+        entry['files'].append(rel)
         target = Path(job_dir) / rel
         with drawing_lock(f'Studio still export {job["job_id"]}', check) as waited:
             data['lock_waited_s'] = data.get('lock_waited_s', 0) + waited
@@ -469,7 +556,8 @@ def export(ctx, job_dir, job, attempt, check=lambda: None):
             target.unlink()
             raise state.StudioError('render_failed', 'The picture exceeds a platform image cap. Request jpg.',
                                     retry='after_change')
-        made.append(files.output_entry(job_dir, rel, 'image', size='story_9x16', width=1080, height=1920,
+        made.append(files.output_entry(job_dir, rel, 'image', size=size, width=drawing.SIZE[size][0],
+                                       height=drawing.SIZE[size][1],
                                        location_metadata='none'))
         text += page['text_items']
     poster_rel = 'proxy/poster.jpg'
@@ -480,8 +568,9 @@ def export(ctx, job_dir, job, attempt, check=lambda: None):
         with Image.open(data['pages'][0]['path']) as image:
             image.thumbnail((720, 1280))
             image.save(poster, quality=92)
+            poster_w, poster_h = image.size
         privacy.ensure_clean(poster)
-    made.append(files.output_entry(job_dir, poster_rel, 'poster', width=720, height=1280, location_metadata='none'))
+    made.append(files.output_entry(job_dir, poster_rel, 'poster', width=poster_w, height=poster_h, location_metadata='none'))
     sources = []
     for p in data['pictures']:
         source = {'path': p['path'], 'file_id': library.file_id(p['path']), 'in': p['at'], 'out': p['at'],
@@ -496,16 +585,13 @@ def export(ctx, job_dir, job, attempt, check=lambda: None):
                'licence': licences.of_font(font_path, job.get('contract_version'))},
               {'kind': 'graphic', 'what': 'Text panels and layout', 'source': 'letitedit', 'ai_generated': False,
                'licence': licences.block('made-by-letitedit')}]
-    output = {'sets': [{'size': 'story_9x16', 'files': [f['path'] for f in made if f['role'] == 'image'],
-                        'alt_text': data['alt_text']}], 'checks': data['checks']}
-    if data['pages'][0].get('sticker'):
-        output['sets'][0]['sticker_box'] = dict(zip(('x', 'y', 'w', 'h'), data['pages'][0]['sticker']))
+    output = {'sets': list(sets.values()), 'checks': data['checks']}
     if data.get('post_text'):
         output['post_text'] = data['post_text']
     shared = {'provenance': {'sources': sources, 'assets': assets}, 'ai_labels': _labels(job),
               'music': {'tracks': [], 'policy_met': 'met' if inp.get('music') else 'no_policy'},
               'rules': data['rules'], 'text_items': text,
-              'proxy': {'poster': poster_rel, 'width': 720, 'height': 1280}}
+              'proxy': {'poster': poster_rel, 'width': poster_w, 'height': poster_h}}
     measured_cost = cost(folder)
     measured_cost['waited_s'] = round(data.get('lock_waited_s', 0), 3)
     return {'__result__': True, 'output': output, 'outputs': made, 'extra': shared, 'cost': measured_cost,

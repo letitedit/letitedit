@@ -345,16 +345,17 @@ def _ffprobe(path):
         raise RuntimeError(f'ffprobe gave no readable answer: {e}') from e
 
 
-def _decode_problems(path):
+def _decode_problems(path, threads=None):
     """The first picture (or, for sound only, a moment of the sound) must decode: a file that only looks like a video
     is not delivered."""
     ff = media.ffmpeg()
     if not ff.is_file():
         return [f'could not be decoded to check it (ffmpeg is missing: {ff})']
     flags = (NO_WINDOW | BELOW_NORMAL) if os.name == 'nt' else 0
+    cap = ['-threads', str(threads), '-filter_threads', str(threads)] if threads else []
     for what in (['-map', '0:v:0', '-frames:v', '1'], ['-map', '0:a:0', '-t', '0.2']):
         try:
-            run = subprocess.run([str(ff), '-v', 'error', '-nostdin', '-i', str(path), *what, '-f', 'null', '-'],
+            run = subprocess.run([str(ff), '-v', 'error', '-nostdin', *cap, '-i', str(path), *what, *cap, '-f', 'null', '-'],
                                  capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
                                  creationflags=flags)
         except (OSError, subprocess.SubprocessError) as e:
@@ -461,7 +462,7 @@ def _stream_problems(path):
     return problems
 
 
-def verify_clean(path):
+def verify_clean(path, *, threads=None):
     """The problems that stop path being delivered as location_metadata "none" (empty: clean). Fails closed."""
     path = Path(path)
     suffix = path.suffix.lower()
@@ -478,7 +479,7 @@ def verify_clean(path):
                 problems += _tag_problems(_ffprobe(path))
             except RuntimeError as e:
                 problems.append(f'could not be checked: {e}')
-            return problems or _stream_problems(path) or _decode_problems(path)
+            return problems or _stream_problems(path) or _decode_problems(path, **({'threads': threads} if threads else {}))
     except OSError as e:
         return [f'could not be read: {e}']
     return [f'letitedit cannot check a {suffix or "file without an extension"} file for location']

@@ -2162,8 +2162,10 @@ void EncodeDock::on_encodeButton_clicked()
 
     MLT.pause();
 
-    QString directory = Settings.encodePath();
-    auto projectBaseName = QFileInfo(MAIN.fileName()).completeBaseName();
+    const QFileInfo project(MAIN.fileName());
+    QString directory = m_chooseExportLocation && !MAIN.fileName().isEmpty()
+        ? project.absolutePath() : Settings.encodePath();
+    auto projectBaseName = project.completeBaseName();
     QString caption = seekable ? tr("Export Video/Audio") : tr("Capture File");
     if (ui->fromCombo->currentData().toString() == "batch") {
         caption = tr("Export Files");

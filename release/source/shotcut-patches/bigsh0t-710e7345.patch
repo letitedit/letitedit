@@ -1,0 +1,38 @@
+The difference between shotcut-src-26.9.27.txz's src/bigsh0t (release 2.7, commit ec8c0c6eb2192c33d15918202c7b0575ed2c67a3)
+and the commit Shotcut's Windows build compiled, 710e734512b8975722f0c41f793f28c51a3d2b88, "Fix compile errors on msys2
+gcc 14.2": the two C++ headers that commit changes. Source: https://bitbucket.org/leo_sutic/bigsh0t (GPL-2.0-or-later).
+The other differences are not compiled: src/main/shotcut (panel files), format_qml.py and .gitignore.
+Apply in src/bigsh0t with: git apply bigsh0t-710e7345.patch
+
+diff --git a/src/main/cpp/EMoR.hpp b/src/main/cpp/EMoR.hpp
+index 6a8195a..0ad124a 100644
+--- a/src/main/cpp/EMoR.hpp
++++ b/src/main/cpp/EMoR.hpp
+@@ -2,6 +2,7 @@
+ #ifndef EMOR_HPP
+ #define EMOR_HPP
+ 
++#include <cstdint>
+ #include <vector>
+ #include "LUT.hpp"
+ 
+@@ -24,4 +25,4 @@ class EMoR : public LUT {
+     std::vector<int32_t> lookupInt;
+ };
+ 
+-#endif EMOR_HPP
+\ No newline at end of file
++#endif
+\ No newline at end of file
+diff --git a/src/main/cpp/LUT.hpp b/src/main/cpp/LUT.hpp
+index a0cdf45..d0574e6 100644
+--- a/src/main/cpp/LUT.hpp
++++ b/src/main/cpp/LUT.hpp
+@@ -8,4 +8,4 @@ class LUT {
+     virtual int32_t sampleInt(int32_t pos) const = 0;
+ };
+ 
+-#endif EMOR_HPP
+\ No newline at end of file
++#endif
+\ No newline at end of file

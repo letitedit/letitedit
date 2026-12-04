@@ -61,6 +61,7 @@
     },
     {"if": {"properties": {"kind": {"const": "capabilities"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/capabilities.schema.json#/$defs/output"}}}},
     {"if": {"properties": {"kind": {"const": "index"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/index.schema.json#/$defs/output"}}}},
+    {"if": {"properties": {"kind": {"const": "sketch"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/sketch.schema.json#/$defs/output"}}}},
     {"if": {"properties": {"kind": {"const": "match"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/match.schema.json#/$defs/output"}}}},
     {"if": {"properties": {"kind": {"const": "inspect"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/inspect.schema.json#/$defs/output"}}}},
     {"if": {"properties": {"kind": {"const": "short"}, "state": {"const": "done"}}, "required": ["kind", "state"]}, "then": {"properties": {"output": {"$ref": "kinds/short.schema.json#/$defs/output"}}}},

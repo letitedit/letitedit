@@ -42,6 +42,7 @@ HERE = _paths.BRIDGE
 sys.path.insert(0, str(HERE))
 
 import letitedit.app.acp_client as acp_client  # noqa: E402
+from letitedit.app import antigravity_budget  # noqa: E402
 import letitedit.app.ai_clis as ai_clis  # noqa: E402
 import letitedit.server.long_calls as long_calls  # noqa: E402
 
@@ -79,6 +80,13 @@ def rules_text(ai, settings):
     if ai_clis.tool_call_limit_s(ai):
         parts.append("Some letitedit calls take longer than your tool limit. A result that says 'still working' is not a failure: "
                      f'call {long_calls.WAIT_TOOL} with its call_id, as often as needed.')
+    if ai == 'antigravity':
+        parts.append("This app gives Antigravity a fixed set of letitedit's tools. When the person asks for something that isn't "
+                     "in it (dubbing, 3D, maps, generated pictures, stem separation and the like), call "
+                     "letitedit_guide('<tool>'): it says what to do instead. Tell the person in one plain sentence what you "
+                     'did instead, or how they can do it (in the app by hand, or with Claude or Codex in the chat). Never '
+                     'leave it out without saying so. A reply that says its output was truncated is not complete: follow '
+                     '"The next part", ask for less at a time, or open the whole file it names.')
     return '\n\n'.join(parts)
 
 
@@ -88,6 +96,8 @@ def tool_server(ai, settings):
     server = settings.get('mcp_server') or str(HERE / 'letitedit_mcp.py')
     env = {'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', 'LETITEDIT_ACTOR': ai}
     env.update({k: os.environ[k] for k in PASS_ON if os.environ.get(k)})
+    if ai == 'antigravity':
+        env.update(antigravity_budget.environment('chat'))
     limit = ai_clis.tool_call_limit_s(ai)
     if limit:
         env[long_calls.LIMIT_VAR] = str(limit)
@@ -408,6 +418,13 @@ class Chat:
                 blocks.append({'type': 'text', 'text': block.get('text', '')})
         if self.first_prompt_extra and blocks:
             blocks[0]['text'] = self.first_prompt_extra + '\n\n' + blocks[0]['text']
+        if self.ai == 'antigravity':
+            try:
+                antigravity_budget.check_text(*(block['text'] for block in blocks))
+            except antigravity_budget.PromptTooLarge as error:
+                self.result(str(error), failed=True)
+                return True
+        if self.first_prompt_extra and blocks:
             self.first_prompt_extra = ''
         self.turn_text, self.message_text = '', ''
         self.cancelled_at = None
@@ -577,6 +594,8 @@ def run_once(args):
         if picked['note']:
             _say(picked['note'])
         for number, prompt in enumerate(prompts):
+            if ai == 'antigravity':
+                antigravity_budget.check_text(prompt)
             blocks = [{'type': 'text', 'text': prompt}] + ([acp_client.image_block(p) for p in extras.get('images') or []] if number == 0 else [])
             before = len(connector.stderr)
             state['text'] = []
@@ -592,7 +611,7 @@ def run_once(args):
                 done['message'] = limit or failure.get('words')
                 _say(done['message'])
                 break
-    except (acp_client.Gone, acp_client.AcpError, TimeoutError, OSError) as exc:
+    except (acp_client.Gone, acp_client.AcpError, TimeoutError, OSError, antigravity_budget.PromptTooLarge) as exc:
         done['failure'] = 'failed'
         done['message'] = f"{name} couldn't finish: {str(exc)[:300]}"
         _say(done['message'])

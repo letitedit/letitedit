@@ -810,9 +810,177 @@ def _timeline(project):
     return edit_script.to_yaml(script)
 
 
+# ------------------------------------------------------------------ Antigravity: what fits one message, the rest ahead of
+# it in messages of their own (a caller that can send them) or by call
+
+NO_SKILL_TOOL = (
+    'There is no Skill tool in this session: where a text says to load a skill or read a reference, call '
+    'letitedit_skill(sections=["<skill>"]) or letitedit_skill(sections=["<skill>/references/<file>"]) and follow "The '
+    'next part" to the end. Read that way, in full, the lead mode reference if not yet chosen (letitedit-modes lists '
+    'the files) and every skill the router or a fix needs. A tool reply that says its output was truncated is not '
+    'complete: ask for less at a time or open the whole file it names before relying on it. ')
+AGY_READ = (
+    'REQUIRED READING, before any other work: the manuals that are not attached. This app takes messages under 180,000 '
+    'bytes, so these are read with a call. Make every call listed, every part, and read each part IN FULL: they are as '
+    'required as the attached ones. letitedit checks that each part arrived whole before it accepts this work.\n')
+
+LATER_ROOM = 6_000     # bytes of a later step's message left for what the runner says before it (and the reading calls)
+AGY_AHEAD = (       # opens a message of manuals, which comes before the message that has the work
+    '--- letitedit manuals, message {n} of {of} ---\n'
+    'The manuals below belong to work that comes in the message after the last of these. Read each IN FULL now. There '
+    'is nothing to do yet: call no tool and write no file. Answer with the one line "Received {n} of {of}." and end your '
+    'turn.\n')
+AGY_AHEAD_END = '\n--- END MANUALS {n} OF {of} ---\n'
+
+
+def look_tools(request, project, root=CODE_ROOT):
+    """The letitedit tools the chosen Look's recipe names, in its order, or () without a readable recipe."""
+    work = Path(project).with_suffix('.letitedit')
+    try:
+        brief = _json(work / 'brief.json') if (work / 'brief.json').is_file() else {}
+        resolved = _look(request, brief, Path(root), None)
+        texts = [_bytes(ref if isinstance(ref, str) else ref['path']) for ref in resolved.get('artifacts', [])]
+    except (IncompleteStart, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ()
+    known = set(re.findall(r'(?m)^- `(letitedit_[a-z0-9_]+)`:', _bytes(Path(root) / 'GUIDE_V2.md')))
+    named = re.findall(r'\bletitedit_[a-z0-9_]+', '\n'.join(texts))
+    return tuple(name for name in dict.fromkeys(named) if name in known)
+
+
+def _agy_ref(name, path, root):
+    """The reading call's ref for a manual's attachment, or None for what is never left out (the request, the Look,
+    the hand-over, the project's own files)."""
+    if name.startswith('skill '):
+        return name[len('skill '):]
+    if name.startswith('reference '):
+        return name[len('reference '):]
+    if name.startswith(('lead mode reference', 'mode reference (')):
+        return Path(path).relative_to(Path(root) / 'skills').as_posix()
+    return 'guide:' + name[len('guide '):] if name.startswith('guide ') and name != 'guide index' else None
+
+
+def _agy_rank(name, own):
+    """How early a manual gives way to a call when a message is too long (the highest first): the router, craft and
+    the stage's own skills last; before them the editing skills its routes attach, their references and the guide
+    sections (what a timeline edit looks like, which the edit's own check also catches)."""
+    if name in ('skill letitedit', 'skill letitedit-craft'):
+        return 0
+    if name.startswith('skill '):
+        skill = name[len('skill '):]
+        return 1 if skill in own else 2 if skill in BASE_SKILLS or skill == 'letitedit-learned-look' else 4
+    if name.startswith(('lead mode', 'mode reference')):
+        return 3
+    return 5 if name.startswith('reference ') else 7 if name == 'guide ops' else 6
+
+
+def _agy_rows(moved, root):
+    from letitedit.app import antigravity_reading
+    return [dict(row, name=name) for name, _, path in moved
+            for row in antigravity_reading.reading(_agy_ref(name, path, root))]
+
+
+def reading_text(rows):
+    """The calls that read the manuals of these rows (a bundle's `reading`), as a message asks for them, or ''."""
+    lines = []
+    for name in dict.fromkeys(row['name'] for row in rows):
+        of = [row for row in rows if row['name'] == name]
+        lines.append(f'- {name} ({sum(row["bytes"] for row in of):,} bytes): {of[0]["call"]}' +
+                     ''.join(f', then the same with @{row["part"]}' for row in of[1:]))
+    return AGY_READ + '\n'.join(lines) + '\n' if lines else ''
+
+
+def _agy_block(item):
+    name, body, path = item
+    payload = body.encode('utf-8')
+    return (f'\n--- {name} | {path or "inline"} | sha256:{hashlib.sha256(payload).hexdigest()} | bytes:{len(payload)} ---\n',
+            body, f'\n--- END {name} ---\n')
+
+
+def _agy_groups(moved, max_bytes):
+    """(the manuals as groups that each fit one message, in order; those too long for any)."""
+    room = max_bytes - len((AGY_AHEAD + AGY_AHEAD_END).encode('utf-8')) - 20
+    groups, alone, used = [], [], 0
+    for item in moved:
+        size = sum(len(part.encode('utf-8')) for part in _agy_block(item))
+        if size > room:
+            alone.append(item)
+        elif groups and used + size <= room:
+            groups[-1].append(item)
+            used += size
+        else:
+            groups.append([item])
+            used = size
+    return groups, alone
+
+
+def _agy_ahead(groups):
+    """The messages of manuals ({request, attachments, bytes, sha256, end}, as verify takes them) for these groups."""
+    messages = []
+    for n, items in enumerate(groups, 1):
+        text, manifest = AGY_AHEAD.format(n=n, of=len(groups)), []
+        for item in items:
+            before, body, after = _agy_block(item)
+            start = len(text) + len(before)
+            text += before + body + after
+            payload = body.encode('utf-8')
+            manifest.append({'name': item[0], 'path': item[2], 'start': start, 'end': start + len(body),
+                             'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()})
+        end = AGY_AHEAD_END.format(n=n, of=len(groups))
+        payload = (text + end).encode('utf-8')
+        messages.append({'request': text + end, 'attachments': manifest, 'bytes': len(payload), 'end': end,
+                         'sha256': hashlib.sha256(payload).hexdigest()})
+    return messages
+
+
+def _agy_said(groups):
+    if not groups:
+        return ''
+    many = len(groups) > 1
+    return (f'The {len(groups)} messages' if many else 'The message') + (
+        ' before this one hold' + ('' if many else 's') + ' more manuals for this work, attached in full: '
+        + ', '.join(item[0] for group in groups for item in group)
+        + '. They are as required as the ones below: work by them, and do not load them again. The work starts with this '
+          'message.\n')
+
+
+def _agy_pack(items, fits, own, root):
+    """(attachments kept, manuals left to calls): every item attached while `fits` holds, the rest by _agy_rank; then
+    any that still fits goes back, the most needed first."""
+    order = [item for item in items if _agy_ref(item[0], item[2], root)]
+    order.sort(key=lambda item: _agy_rank(item[0], own))
+    moved = []
+
+    def split():
+        return [item for item in items if item not in moved], [item for item in items if item in moved]
+    for item in reversed(order):
+        if fits(*split()):
+            break
+        moved.append(item)
+    for item in order:
+        if item in moved:
+            moved.remove(item)
+            if not fits(*split()):
+                moved.append(item)
+    return split()
+
+
+def _agy_tools(items, moved, tools):
+    """What a session's tool set leaves out of what the texts of this message and its required reading name."""
+    if not tools:
+        return ''
+    known = set(re.findall(r'(?m)^- `(letitedit_[a-z0-9_]+)`:', _bytes(CODE_ROOT / 'GUIDE_V2.md')))
+    named = {word for _, body, _ in [*items, *moved] for word in re.findall(r'\bletitedit_[a-z0-9_]+', body)}
+    rest = sorted(name[len('letitedit_'):] for name in named & known - set(tools))
+    if not rest:
+        return ''
+    return (f'This session offers {len(tools)} letitedit tools. The texts also name tools it does not offer: '
+            f'{", ".join(rest)}. letitedit_guide("<name>") says what to do instead of one of these; never skip the work '
+            'without saying so.\n')
+
+
 def build(request, stage, project, *, ai='claude', handover=None, timeline=None, look=None,
           skills=(), evidence=(), input_record=None, lean=False, max_bytes=MAX_BYTES, root=CODE_ROOT,
-          stop_after=None, end_turn_after=None, tools=None, by_step=False, step_from=None, sent=None):
+          stop_after=None, end_turn_after=None, tools=None, by_step=False, step_from=None, sent=None, ahead=False):
     """Return request, attachment offsets/checksums and total checksum for a new provider session.
 
     timeline, when supplied, is the editor's complete authoritative live edit script (not a page).
@@ -829,6 +997,8 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     message that starts the next step (step_from: the step the phase's first message was for, when it is rebuilt
     later for that message; sent: the names of the attachments that first message held, so the next step gets
     everything else the phase needs now, from the files as they are then).
+    ahead (Antigravity): the caller sends result['ahead'], the manuals that don't fit, as messages of their own before
+    this one, so that none of the work can start without them; without it they are left to calls (result['reading']).
     """
     stages, _, guides, phase = _unit(stage)
     if phase is not None and lean:
@@ -839,6 +1009,10 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
         raise IncompleteStart('The original New video request is required.')
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise IncompleteStart('A positive client message byte limit is required.')
+    agy = ai == 'antigravity'
+    if agy:
+        from letitedit.app import antigravity_budget, antigravity_reading
+        max_bytes = min(max_bytes, antigravity_budget.PROMPT_LIMIT - 1)
     root, project = Path(root), Path(project)
     work = project.with_suffix('.letitedit')
     brief = _json(work / 'brief.json') if (work / 'brief.json').exists() else {}
@@ -994,7 +1168,8 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
              (playbooks.get('interview', 'interview-podcast') + '.md'))
     guide = _bytes(root / 'GUIDE_V2.md')
     parts = re.split(r'(?m)(?=^## [a-z]+:)', guide)
-    attach('guide index', scoped_index(parts[0], tools) if first and tools else parts[0])
+    attach('guide index', antigravity_reading.opening() if agy else
+           scoped_index(parts[0], tools) if first and tools else parts[0])
     sections = {part.split(':', 1)[0][3:]: part for part in parts[1:]}
     guide_names = list(guides)
     if guide_names and any(name in names for name in ('letitedit-motion', 'letitedit-graphics')) and 'code' not in guide_names:
@@ -1032,9 +1207,9 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
             'If you cannot continue on your own, start a plain line with "Blocked:" followed by the reason. '
             'If you found a workaround, say what you did and keep going.\n'
             'The skills and inputs below are attached in full; read every required skill IN FULL before working. '
-            'Do not re-load attached skills, references, the Look or these guide sections. Read the rest in one '
-            'step with '
-            'the Skill tool: the lead mode reference if not yet chosen, and every skill the router or a fix needs. '
+            'Do not re-load attached skills, references, the Look or these guide sections. '
+            + (NO_SKILL_TOOL if agy else 'Read the rest in one step with '
+               'the Skill tool: the lead mode reference if not yet chosen, and every skill the router or a fix needs. ') +
             'A missing or cut attachment is a startup failure, never permission to skip it. '
             'The original request, brief, permissions and handover stand; never repeat completed stages.\n')
     if left_out:
@@ -1073,6 +1248,30 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
             text += f'\n--- END {name} ---\n'
         return text + END, manifest
 
+    moved, required, before = [], [], []
+    if agy:
+        own = STAGE_SKILLS.get(stage) or ()
+        if phase is not None:
+            own = phase['skills']
+        begin = head
+
+        def agy_head(kept, left, base):
+            groups, calls = _agy_groups(left, max_bytes) if ahead else ([], left)
+            return (base + _agy_said(groups) + reading_text(_agy_rows(calls, root)) + _agy_tools(kept, left, tools), groups)
+
+        def agy_rest(left, groups):
+            """(the messages ahead, the reading rows: each with its message's checksum, when one carries it)."""
+            messages = _agy_ahead(groups)
+            by = {item[0]: one for group, one in zip(groups, messages) for item in group}
+            return messages, [dict(row, message=by[row['name']]['sha256']) if row['name'] in by else row
+                              for row in _agy_rows(left, root)]
+
+        def fits(kept, left, base=None, room=0):
+            text, _ = assemble(kept, agy_head(kept, left, begin if base is None else base)[0])
+            return len(text.encode('utf-8')) <= max_bytes - room
+        attachments, moved = _agy_pack(attachments, fits, own, root)
+        head, groups = agy_head(attachments, moved, begin)
+        before, required = agy_rest(moved, groups)
     text, manifest = assemble(attachments)
     payload = text.encode('utf-8')
     # a pointer-only manual (the switch's) gives way, last first, before a start passes MANUAL_SHARE of the limit:
@@ -1080,13 +1279,17 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     left = []
     manuals = [rel for rel in attached_references if REFERENCES[rel].get('switch') and rel not in later_refs]
     share = SUBSTEP_MANUAL_SHARE if phase is not None and phase.get('noun') == 'sub-step' else MANUAL_SHARE
-    while manuals and len(payload) > max_bytes * share:
+    while not agy and manuals and len(payload) > max_bytes * share:
         rel = manuals.pop()
         left.insert(0, rel)
         attachments = [item for item in attachments if item[0] != 'reference ' + rel]
         attached_references = [name for name in attached_references if name != rel]
         text, manifest = assemble(attachments)
         payload = text.encode('utf-8')
+    if agy and len(payload) > max_bytes:
+        raise IncompleteStart(f'Antigravity takes messages under {max_bytes + 1:,} bytes, and this video\'s own files '
+                              f'(brief, plan, timeline, Look) already make the {stage} message {len(payload):,} bytes. '
+                              'Nothing was sent or cut. Use Claude or Codex for this video, or a shorter one.')
     if len(payload) > max_bytes:
         raise IncompleteStart(f'Complete {stage} startup needs {len(payload)} bytes; client limit is {max_bytes}. '
                               'Nothing was cut. Increase the transport limit before starting this stage.')
@@ -1105,17 +1308,29 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
             start += (' and '.join(not_now) + (' were' if len(not_now) > 1 else ' was') + ' not with you during the '
                       f'{early[-1]} step: check every {early[-1]}-step change they govern (anything made, layered or '
                       'moving) against them too.\n')
+        later_moved, later_required, later_before = [], [], []
+        if agy:
+            begin = start
+            later, later_moved = _agy_pack(later, lambda kept, left: fits(kept, left, begin, LATER_ROOM), own, root)
+            start, groups = agy_head(later, later_moved, begin)
+            later_before, later_required = agy_rest(later_moved, groups)
         later_text, later_manifest = assemble(later, start)
         later_payload = later_text.encode('utf-8')
-        if len(later_payload) > max_bytes:
+        if len(later_payload) > max_bytes - (LATER_ROOM if agy else 0):
             raise IncompleteStart(f'The {following} step\'s attachments need {len(later_payload)} bytes; client '
                                   f'limit is {max_bytes}. Nothing was cut.')
         result['later'] = {'step': following, 'request': later_text, 'skills': list(later_names),
                            'references': list(later_refs), 'guides': list(later_guides),
                            'attachments': later_manifest[1:], 'bytes': len(later_payload),
                            'sha256': hashlib.sha256(later_payload).hexdigest()}
+        if agy:
+            result['later'].update(on_demand=[name for name, _, _ in later_moved], reading=later_required,
+                                   ahead=later_before)
     if first:
         result['first_message'] = True
+    if agy:
+        result.update(tool_profile=antigravity_budget.profile(stage), reading=required,
+                      on_demand=[name for name, _, _ in moved], ahead=before)
     if left_out:
         result['left_out'] = left_out
     if phase is not None:
@@ -1128,6 +1343,8 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     verify(result)
     if 'later' in result:
         verify(result['later'])
+    for message in [*before, *(result.get('later') or {}).get('ahead', [])]:
+        verify(message)
     return result
 
 
@@ -1313,7 +1530,7 @@ def verify(bundle, delivered=None):
     """Validate the exact text to be sent, including every attachment and the closing sentinel."""
     text = bundle['request'] if delivered is None else delivered
     payload = text.encode('utf-8')
-    if not text.endswith(END) or len(payload) != bundle['bytes'] or \
+    if not text.endswith(bundle.get('end', END)) or len(payload) != bundle['bytes'] or \
             hashlib.sha256(payload).hexdigest() != bundle['sha256']:
         raise IncompleteStart('The stage startup was cut or changed; do not start the AI.')
     for item in bundle['attachments']:

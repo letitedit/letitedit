@@ -137,6 +137,98 @@ def played_clip(it):
     return it
 
 
+class TimelineSpeakers:
+    """Map a caption's word intervals back through the audible cuts to the project's line record."""
+    def __init__(self, script, record=None):
+        from letitedit.timeline import speaker_record
+        self.record = record if record is not None else speaker_record.load(script.get('_speaker_project', script.get('project')))
+        self.clips = []
+        if not self.record.by_file:
+            return
+        fps = (script.get('profile') or {}).get('fps') or 30
+        for track in script.get('tracks', []):
+            if track.get('hide') in ('both','audio') or NOT_SPEECH.search(track.get('name','')):
+                continue
+            for item, start, end in layout(track, fps):
+                item = played_clip(item)
+                if item.get('clip') and not speech_suppression(item) and not _effect_file(item):
+                    self.clips.append((start, end, item))
+
+    def lines(self, a, b):
+        """One entry per overlapping audible source. Unknown or partial coverage cannot establish a speaker."""
+        rows = []
+        for start, end, item in self.clips:
+            if end <= a or start >= b:
+                continue
+            speed = float(item.get('speed',1))
+            if item.get('reverse') or not start-.001 <= a < b <= end+.001 or not 0 < speed <= 1.5:
+                rows.append(None)
+                continue
+            src = es.to_seconds(item.get('in',0))
+            row = self.record.lookup(item['clip'], src+max(0,a-start)*speed, src+(min(b,end)-start)*speed)
+            rows.append(dict(row, file=item['clip']) if row else None)
+        return rows or [None]
+
+    def ids(self, intervals):
+        ids = []
+        for a, b in intervals:
+            for row in self.lines(a,b):
+                if not row or not row.get('id'):
+                    return []
+                if row['id'] not in ids:
+                    ids.append(row['id'])
+        return ids
+
+    def word_metadata(self, intervals):
+        """One ID per timed word. Unknown or simultaneous voices leave that word unattributed."""
+        if not self.record.by_file:
+            return {}
+        per_word = [self.ids([(a, b)]) if a < b else [] for a, b in intervals]
+        if not any(per_word):
+            return {}
+        each = [ids[0] if len(ids) == 1 else None for ids in per_word]
+        metadata = {'word_speakers': each} if len(set(each)) > 1 else {}        # one voice: speaker_ids says it
+        if all(per_word):
+            metadata['speaker_ids'] = list(dict.fromkeys(s for ids in per_word for s in ids))
+        return metadata
+
+    def contradictions(self):
+        """Checked lines that are actually heard in this cut, even when a subtitle outlasts its speech."""
+        for start, end, item in self.clips:
+            speed = float(item.get('speed',1))
+            if item.get('reverse') or not 0 < speed <= 1.5:
+                continue
+            a = es.to_seconds(item.get('in',0))
+            b = a+(end-start)*speed
+            for row in self.record.by_file.get(self.record.key(item['clip']), []):
+                if row.get('contradiction') and row['from'] < b and row['to'] > a:
+                    yield start+max(0,row['from']-a)/speed, dict(row,file=item['clip'])
+
+
+def tag_caption_graphics(script, base_items=None):
+    """A directly inserted word graphic uses the same source-time identities as the captions operation. A graphic this
+    edit leaves as it is keeps what it has: new identities alone never draw it again."""
+    speakers = TimelineSpeakers(script)
+    if not speakers.record.by_file:
+        return
+    fps = (script.get('profile') or {}).get('fps') or 30
+    for track in script['tracks']:
+        for item, start, end in layout(track, fps):
+            graphic = item.get('graphic') or {}
+            if graphic.get('template') != 'word_captions':
+                continue
+            base = (base_items or {}).get(item.get('id'))
+            if base and (base[2].get('graphic') or {}) == graphic:
+                continue
+            params = graphic.get('params') or {}
+            offset = start-es.to_seconds(item.get('in',0))
+            intervals = [(max(start,offset+float(w[1])), min(end,offset+float(w[2])))
+                         for w in params.get('words', []) if isinstance(w,(list,tuple)) and len(w) >= 3]
+            for key in ('speaker_ids', 'word_speakers'):
+                params.pop(key, None)
+            params.update(speakers.word_metadata(intervals))
+
+
 IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tif', '.tiff', '.svg'}
 
 
@@ -152,7 +244,8 @@ def _has_sound(clip):
         return False
 
 
-def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=False, missing=None, suppressed=None):
+def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=False, missing=None, suppressed=None,
+                   source_times=False):
     """Spoken words on the timeline between start_s and end_s (timeline seconds), each with its clip id. With
     cached_only and a `missing` list, the ids of the audible clips (an audio stream, not muted, on a speech track) whose
     words aren't transcribed yet are added to it, so no words can be told apart from words not yet known.
@@ -210,6 +303,8 @@ def timeline_words(script, start_s=None, end_s=None, cached_only=False, heard=Fa
                 seen.add(key)
                 out.append({'w': w['w'], 't0': round(t0, 3), 't1': round(t1, 3), 'id': it.get('id'), 'track': t['name'],
                             'p': w.get('p', 1.0), **({'reheard': True} if w.get('reheard') else {})})
+                if source_times:
+                    out[-1].update(file=it['clip'], source_start=word_start, source_end=word_end)
     out.sort(key=lambda x: x['t0'])
     # pieces of a word the transcriber split ("two" "-hand", "it" "'s") join their word; one whose word was cut off
     # loses its hyphen
@@ -352,10 +447,18 @@ def tidy_caption_cues(cues, max_chars=42, max_lines=2, max_cps=20):
         c, d = es.to_seconds(right['start']), es.to_seconds(right['end'])
         joined = ' '.join((str(left.get('text', '')).replace('\n', ' '),
                            str(right.get('text', '')).replace('\n', ' '))).strip()
-        if (words and _dangling(words[-1]) and 0 <= c - b <= 0.12 and d - a <= 7.0
+        if (left.get('style_speaker') == right.get('style_speaker') and words and _dangling(words[-1]) and 0 <= c - b <= 0.12 and d - a <= 7.0
                 and len(joined) <= max_chars * max_lines):
             left['text'] = _lines(joined.split(), max_chars, max_lines)
             left['end'] = right['end']
+            if left.get('speaker_ids') and right.get('speaker_ids'):
+                left['speaker_ids'] = list(dict.fromkeys(left['speaker_ids'] + right['speaker_ids']))
+            else:
+                left.pop('speaker_ids', None)
+            if left.get('word_speakers') and right.get('word_speakers'):
+                left['word_speakers'] = left['word_speakers'] + right['word_speakers']
+            else:
+                left.pop('word_speakers', None)
             if 'words' in left and 'words' in right:
                 left['words'] = list(left['words']) + list(right['words'])
             else:
@@ -486,12 +589,15 @@ def caption_fixes(style, given=None, use_style=True):
 
 
 def captions_from_speech(script, chunk='sentence', max_chars=42, max_lines=2, pause=0.6, min_len=0.8, max_len=6.0,
-                         with_words=False, fix=None, fillers=False, counts=None):
+                         with_words=False, fix=None, fillers=False, counts=None, split_speakers=False):
     """Caption cues for everything said on the timeline. chunk: 'sentence' (up to two lines, broken at pauses and
     sentence ends) or 'short' (a short spoken phrase on one line). with_words adds each cue's words with their
     timeline times: 'words': [[text, start, end], ...]. fix: {'heard': 'Written'} spelling fixes (words or phrases;
     caption_fixes() adds a style's list); counts gets {written: times}; fillers: keep um/uh (left out by default)."""
     words = _sentence_starts(fix_words(timeline_words(script), fix, fillers, counts))
+    speakers = TimelineSpeakers(script)
+    if split_speakers:
+        words = [dict(w,voice=speakers.ids([(w['t0'],w['t1'])])) for w in words]
     if chunk == 'short':
         max_chars, max_lines, max_words = min(int(max_chars), 22), 1, 6
     else:
@@ -508,6 +614,7 @@ def captions_from_speech(script, chunk='sentence', max_chars=42, max_lines=2, pa
             if prev is None or prev['id'] != cur[0]['id'] or prev['text'][-1:] in '.?!' or cur[0]['t0'] - prev['e'] > pause:
                 texts[0] = texts[0][:1].upper() + texts[0][1:]
             cues.append({'s': cur[0]['t0'], 'e': cur[-1]['t1'], 'id': cur[0]['id'],
+                         'voice':cur[0].get('voice'),
                          'text': _lines(texts, max_chars, max_lines),
                          'words': [[x, w['t0'], w['t1']] for x, w in zip(texts, cur)]})
             cur.clear()
@@ -515,7 +622,8 @@ def captions_from_speech(script, chunk='sentence', max_chars=42, max_lines=2, pa
         if cur:
             prev = cur[-1]
             text_len = len(' '.join(x['w'] for x in cur)) + 1 + len(w['w'])
-            hard = w['id'] != prev['id'] or w['t0'] - prev['t1'] > pause or prev['w'].rstrip().endswith(('.', '?', '!'))
+            hard = (w['id'] != prev['id'] or w.get('voice') != prev.get('voice') or w['t0'] - prev['t1'] > pause
+                    or prev['w'].rstrip().endswith(('.', '?', '!')))
             full = text_len > limit or len(cur) >= max_words or w['t1'] - cur[0]['t0'] > max_len
             if hard or (full and not _keep_pair(prev['w'], w['w'])):
                 # Pull a dependent word into the next phrase when the current cue has room to give it up.
@@ -535,16 +643,16 @@ def captions_from_speech(script, chunk='sentence', max_chars=42, max_lines=2, pa
             nxt = cues[k + 1] if k + 1 < len(cues) else None
             prv = cues[k - 1] if k > 0 else None
             to = None
-            if (nxt and nxt['id'] == c['id'] and nxt['s'] - c['e'] <= pause and len(nxt['words']) < max_words
+            if (nxt and nxt['id'] == c['id'] and nxt['voice']==c['voice'] and nxt['s'] - c['e'] <= pause and len(nxt['words']) < max_words
                     and c['text'][-1:] not in '.?!'):
                 to = 'next'
-            elif (prv and prv['id'] == c['id'] and c['s'] - prv['e'] <= pause and len(prv['words']) < max_words
+            elif (prv and prv['id'] == c['id'] and prv['voice']==c['voice'] and c['s'] - prv['e'] <= pause and len(prv['words']) < max_words
                     and prv['text'][-1:] not in '.?!'):
                 to = 'prev'
             if to:
                 a, b = (c, nxt) if to == 'next' else (prv, c)
                 words = a['words'] + b['words']
-                merged = {'s': a['s'], 'e': b['e'], 'id': b['id'], 'words': words,
+                merged = {'s': a['s'], 'e': b['e'], 'id': b['id'], 'voice':b['voice'], 'words': words,
                           'text': _lines([x for x, _, _ in words], max_chars, max_lines)}
                 lo = k if to == 'next' else k - 1
                 cues[lo:lo + 2] = [merged]
@@ -564,6 +672,7 @@ def captions_from_speech(script, chunk='sentence', max_chars=42, max_lines=2, pa
         end = min(end, nxt - 0.04, ends.get(c['id'], end))
         if end - c['s'] >= 0.15:
             cue = {'start': es.clock(c['s']), 'end': es.clock(end), 'text': c['text']}
+            cue.update(speakers.word_metadata((a, b) for _, a, b in c['words']))
             if with_words:
                 cue['words'] = [[x, round(a, 3), round(min(b, end), 3)] for x, a, b in c['words']]
             out.append(cue)

@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+from letitedit.core import windows_job
 import tempfile
 import threading
 import time
@@ -1419,7 +1420,7 @@ def prepare_export(snapshot, project, progress: Callable[[int, int, dict], None]
             result = render_full(project, scene)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             import letitedit.core.render_lock as render_lock
-            if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout)):
+            if isinstance(e, (render_lock.Cancelled, render_lock.LockTimeout, windows_job.WorkerLimit)):
                 raise
             if note:
                 note(f'Drawing code scene {index} of {len(candidates)} failed ({str(e).strip().splitlines()[-1][:160]}); '

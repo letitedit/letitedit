@@ -23,7 +23,7 @@ import tomllib
 from pathlib import Path
 
 from letitedit.app import ai_clis, claude_session, stage_files
-from letitedit.core import call_records
+from letitedit.core import call_records, hardware
 
 # T407: exec stdin carries the start before the model works. Keep room for the stage
 # on smaller-context settings: 640 KiB covers podsplit7's 560,744-byte all-manuals start
@@ -31,6 +31,10 @@ from letitedit.core import call_records
 # This is application policy, not a provider maximum. Retain the native rollout receipt
 # check; writing a large prompt to the pipe alone proves no delivery.
 START_BUNDLE_BYTES = 655_360
+
+MCP_TOOL_TIMEOUT_S = 3600
+LONG_MCP_CALLS_SETTING = 'headless_codex_long_mcp_calls'
+MCP_CALL_LIMIT_ENV = 'LETITEDIT_CALL_LIMIT_S'
 
 _CLI_CACHE = {}
 MEDIA_EXTENSIONS = set(claude_session.MEDIA_EXT) | {
@@ -174,15 +178,21 @@ def editing_policy(cwd, roots, policy=None):
 
 def write_mcp_config(path, python, server, env=None):
     """A run-owned copy of the plugin's server definition, with the stage's environment."""
+    server_env = {'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', **(env or {})}
+    if MCP_CALL_LIMIT_ENV not in server_env and MCP_CALL_LIMIT_ENV not in os.environ:
+        settings_file = server_env.get('LETITEDIT_SETTINGS') or os.environ.get('LETITEDIT_SETTINGS')
+        if hardware.settings(settings_file, create=False).get(LONG_MCP_CALLS_SETTING) is True:
+            # The server answers before the MCP client's timeout.
+            server_env[MCP_CALL_LIMIT_ENV] = str(MCP_TOOL_TIMEOUT_S)
     config = {'mcp_servers': {'letitedit': {
         'command': str(python), 'args': [str(server)],
         # Optional servers can miss the newer CLI's initial catalog after its one-second grace period.
         # A headless editing turn requires a live tool server; startup failure must stop before the model.
         'enabled': True, 'required': True, 'startup_readiness': 'connection',
-        'env': {'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', **(env or {})},
+        'env': server_env,
         'env_vars': [k for k in os.environ if k.startswith(('LETITEDIT_', 'QT_', 'CUDA_', 'HF_'))
                      and k != 'LETITEDIT_OWNER'],
-        'startup_timeout_sec': 120, 'tool_timeout_sec': 3600, 'default_tools_approval_mode': 'approve'}}}
+        'startup_timeout_sec': 120, 'tool_timeout_sec': MCP_TOOL_TIMEOUT_S, 'default_tools_approval_mode': 'approve'}}}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=2), encoding='utf-8')
@@ -211,7 +221,24 @@ def command(exe, session_id, *, resume=False, mcp_config=None, model=None, effor
                      "Use the offered MCP tools directly for media, model and asset operations. "
                      "After a refused shell command, continue through the available MCP tools. Installed skills and "
                      "their reference files are available through letitedit_skill: sections=['letitedit-modes'] or "
-                     "sections=['letitedit-modes/references/product-commercial.md'], using the needed skill/file.\n")
+                     "sections=['letitedit-modes/references/product-commercial.md'], using the needed skill/file.\n"
+                     "\nFor a long letitedit MCP call in functions.exec, put this pragma on the first line "
+                     "(use the host's lower cap if it has one):\n"
+                     '// @exec: {"yield_time_ms": 60000}\n'
+                     'If it returns "Script running with cell ID ...", call functions.wait with that same cell_id '
+                     "and yield_time_ms: 60000 (or that cap). Keep the same long wait on that cell until it finishes. "
+                     "Handle errors as soon as they arrive. On cancellation, stop waiting and use terminate: true "
+                     "for a live cell. The cell_id belongs to functions.wait. A letitedit server reply that says "
+                     "\"Still working\" has its own call_id for letitedit_wait. Use the same long cell yield when "
+                     "calling letitedit_wait.\n"
+                     "\nForward typed MCP images with image(block) so you can inspect the frames. "
+                     "Keep base64 and serialized results out of text output. After awaiting the MCP call, "
+                     "forward the content blocks as follows.\n"
+                     "for (const block of result.content ?? []) {\n"
+                     "  if (block.type === 'image') image(block);\n"
+                     "  if (block.type === 'text') text(block.text);\n"
+                     "}\n"
+                     "If result.isError is true, surface the error immediately.\n")
     config.update(editing_policy(cwd, roots, policy))
     config.update({'model_reasoning_effort': effort or ai_clis.DEFAULT_CHOICE['codex'][1],
                    'approval_policy': 'never',

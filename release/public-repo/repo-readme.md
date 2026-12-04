@@ -14,7 +14,7 @@
 
 <p align="center">
   <img src=".github/media/badge-licence.svg" alt="licence: GPL-3.0">
-  <img src=".github/media/badge-platform.svg" alt="Windows: beta">
+  <img src=".github/media/badge-platform.svg" alt="Windows and Linux: beta">
   <img src=".github/media/badge-price.svg" alt="free: bring your own AI">
 </p>
 
@@ -36,28 +36,30 @@
 
 ## What you can make
 
-The Windows beta offers **15 approved Looks**, with drawing Themes as a separate choice:
+letitedit offers **18 approved Looks** on Windows and Linux, with drawing Themes as a separate choice:
 
 - **Shorts and Reels:** Clean, You + Visuals On Top, Word-pop talking head and Storytime.
+- **Two-person conversations:** Podcast clip.
 - **DIY and maker tutorials:** Step by step, with the work shown as you explain it.
 - **UGC product ads:** Product ad (UGC).
 - **Music-led edits and lists:** Beat-synced montage and Faceless list.
 - **Long-form explainers and talking heads:** Big Letters Behind You, Scenes Behind You and Big words with mood cutaways.
 - **Videos without filmed clips:** Flat Explainer (`flat-explainer`), Drawn Story (`drawn-story`), Drawn video,
-  and Filmed scrapbook (`filmed-scrapbook`, using your own pictures).
+  Kinetic Typography Manifesto, SaaS / App Launch Teaser, and Filmed scrapbook (`filmed-scrapbook`, using your own
+  pictures).
 
 ## Three ways to use it
 
 ### 1. Edit together in the app
 
-Connect **Claude Code, Codex or Antigravity**, then ask the chat to find a moment, tighten a cut, add captions or
+Connect **Claude Code, Codex or Antigravity** (Claude Code or Codex on Linux), then ask the chat to find a moment, tighten a cut, add captions or
 change the music. The AI works on the same timeline you do. Trim, rearrange and undo by hand whenever you want.
 
 ### 2. Start with New video
 
 Choose your clips, pick a Look or let the AI choose, and describe what you want. New video guides the AI through
-logging, planning, cutting, sound, captions and export checks. **Learn** can build a personal Look from reference
-videos. You still get an editable project as well as the export.
+logging, planning, cutting, sound, captions and export checks. On an ordinary PC a finished Short can take an hour or
+more. **Learn** can build a personal Look from reference videos. You still get an editable project as well as the export.
 
 <p align="center">
   <img src=".github/media/pick-a-look.png" alt="New video: pick a Look or let the AI choose" width="820">
@@ -66,9 +68,10 @@ videos. You still get an editable project as well as the export.
 ### 3. Automate it
 
 Call the video tools from an MCP client, Python or another program. These examples use the **installed Windows
-beta**, after setup has finished, in the default install folder. If you chose another folder, use it instead.
-The tools work on project files without opening the editor. For AI-driven Studio edits in the Windows beta, use
-**Claude Code**; Codex editing still uses an editor window, and Antigravity works in the app chat.
+app**, after setup has finished, in the default install folder. If you chose another folder, use it instead.
+On Linux the default folder is `~/.local/share/letitedit` and its Python is `env/bin/python`; the commands are the same.
+The tools work on project files without opening the editor. Studio runs AI edits with **Claude Code or Codex** without
+an editor window, on Windows and Linux. Antigravity works in the Windows app only, not in Studio.
 
 **MCP server** — launch this command from a client that speaks MCP over standard input/output:
 
@@ -109,27 +112,39 @@ Conversion has limits; check the returned notes and the resulting timeline. Argu
 - **Your AI plan:** bring a signed-in Claude Code, Codex or Antigravity. The AI talks to its provider under your
   own plan and limits. letitedit adds no AI credits and needs no letitedit account.
 - **Your PC:** speech recognition, media analysis, effects and rendering use local software and free models.
-  Models and their environments download on first use; that can take time and disk space. Speed depends on your
+  Models and their environments download on first use; some are several GB, and the release
+  notes list the main sizes. Speed depends on your
   hardware and the feature. This is not a promise that every feature works offline.
 - **Learn sharing is on by default.** Saving a learned Look can send its cleaned settings and recipe to letitedit,
   plus an install identifier and version information. Your footage and reference videos are not sent. Turn it off
   or remove what you shared in **Settings > Share learned Looks...**.
+- **Graphics card:** none is needed. Without an NVIDIA card of at least 6 GB, speech recognition is English only and slower.
+  Below 8 GB your AI looks at frames itself because the local picture model doesn't run. Below about 4 GB, person
+  cut-outs are rougher, and the night and sharper-zoom fixes use simpler methods. Making music with a local model needs an NVIDIA card with about 6 GB
+  and a PC with 24 GB of memory. letitedit uses that model only when you ask for AI-made music.
+  Your AI can write a score on any PC, or use the bundled songs.
 - **Optional extras:** motion graphics use your installed Edge or Chrome, with a graphics fallback without either.
-  Blender-based 3D needs a separate Blender installation. Online stock search needs a configured key; the app offers
-  a personal Pixabay key. These extras are not needed for ordinary editing.
+  Blender-based 3D needs a separate Blender installation. Public-domain and openly licensed clips from
+  the Internet Archive and Wikimedia Commons need no key (some need a credit); Pixabay needs your own free key.
+  These extras are not needed for ordinary editing.
+- **Linux:** motion graphics need Chrome, Chromium or Edge installed; without one, motion items fall back to graphics.
+  Antigravity isn't available there yet.
+- **AI-written code:** on both systems, code your AI writes for graphics, scenes and edits runs with your own
+  permissions. It isn't sandboxed yet.
 - **Windows warning:** the installer is unsigned. Windows may show "Windows protected your PC". If you choose to
   proceed, select **More info**, then **Run anyway**.
 
 ## Release status
 
-The Windows download is **`{tag}`**. Linux package availability is listed below.
+The Windows download is **`{tag}`**. Linux package availability is listed below. Both are betas.
 
-| Capability | Available now | Next release / later work |
+| Capability | Available now | Not yet |
 |---|---|---|
-| Windows editor, chat and New video | Available; Claude Code, Codex and Antigravity in the app | Further fixes and improvements |
-| MCP, Python tools and Studio CLI | Available on Windows; windowless AI edit runner uses Claude Code | Windowless Codex editing is being prepared |
-| Antigravity headless editing | Unavailable; in-app chat only | No headless support promised |
-| Linux package (x86-64) | {linux_status} | |
+| Windows editor, chat and New video | Available; Claude Code, Codex or Antigravity | A code-signed installer |
+| Linux package (x86-64) | {linux_status} | Antigravity |
+| Looks | 18 on Windows and Linux, plus the ones you learn | |
+| MCP, Python tools and Studio CLI | Available on Windows and Linux; AI edits without a window use Claude Code or Codex | Antigravity without a window |
+| Sandbox for AI-written code | Not in this beta | Planned |
 | macOS package | Unavailable | Planned after Linux |
 
 ## What's bundled
@@ -175,19 +190,19 @@ is in [release/source/app-binaries-manifest.tsv](release/source/app-binaries-man
 | DeepFilterNet | Cleaning up a noisy voice | MIT or Apache-2.0 |
 | Beat This! (in the installer) | Finding the beat, to cut music on it | MIT |
 | Kokoro-82M; Chatterbox; dots.tts-soar | Voiceovers and dubbing on your PC | Apache-2.0; MIT; Apache-2.0 |
-| ACE-Step 1.5 | Making music for your video | MIT |
+| ACE-Step 1.5 | Making music when you ask for it (NVIDIA card) | MIT |
 | BiRefNet-lite; MODNet | Cutting a person or object out of the background | MIT; Apache-2.0 |
 | SAM 2 Tiny; OpenCV Zoo YuNet, SFace, VitTrack | Following an object or a face through a shot | Apache-2.0; MIT, Apache-2.0 |
 | LaMa; Depth Anything V2 Small | Removing objects and depth for effects | Apache-2.0 |
 | Real-ESRGAN; SCUNet | Upscaling and denoising | BSD-3-Clause; Apache-2.0 |
-| FFmpeg 8.1 with vid.stab | Stabilising shaky footage | GPL-3.0 |
+| FFmpeg 8.1 with vid.stab and libass (Windows) | Stabilising shaky footage and drawing text layers | GPL-3.0 |
 | GeoNames; Natural Earth | Place names and maps | CC BY 4.0 (credit needed); public domain |
 
 ### Motion, graphics, audio and fonts (in the installer)
 
 | Part | What it does for you | Licence |
 |---|---|---|
-| HyperFrames 0.8 and its 76 npm packages | Motion clips and animated scenes, drawn with your PC's own Edge or Chrome | Apache-2.0; MIT, ISC, BSD (sharp's libvips LGPL-3.0) |
+| HyperFrames 0.8 and its npm packages | Motion clips and animated scenes, drawn with your PC's own Edge or Chrome | Apache-2.0; MIT, ISC, BSD |
 | anidoodle's music engine and drawing code | Music written as a score for your cut; hand-drawn styles for scenes | Apache-2.0 |
 | 316 font families from Google Fonts, plus other Google Fonts families on demand | Captions and titles | SIL OFL-1.1, Apache-2.0, Ubuntu Font Licence |
 | Microsoft Fluent Emoji; Tabler Icons | Emoji and icons for pop-ups and graphics | MIT |

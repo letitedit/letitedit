@@ -86,6 +86,9 @@ OPS = {
         'below': 'a video track: the block goes just under it, so that track and those above stay untouched [the top of the stack]',
         'above': 'a video track: the block goes just above it', 'name': 'its name on the timeline [Adjustment layer]', 'id': 'its id'}),
     'captions': ('A caption track.', ['track'], {
+        'only_speaker': 'keep cues for this speaker ID from the project speech log',
+        'speaker_colours': 'animated captions: {speaker ID: {fill, highlight}} for single-speaker cues',
+        'style_speaker': 'speaker ID whose style is used for this feed or graphic',
         'cues': '[{start, end, text}, ...]', 'from_speech': 'true: captions of everything said (runs after the other edits)',
         'chunk': 'sentence | short [short when animated, else sentence]', 'max_chars': 'characters per line [42]',
         'max_lines': 'lines per caption [2]', 'style': '{font, size, fill, outline (width or color), highlight, position, ...}',

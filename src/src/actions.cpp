@@ -22,6 +22,7 @@
 
 #include <QAction>
 #include <QMenu>
+#include <QSet>
 
 const char *ShotcutActions::hardKeyProperty = "_hardkey";
 const char *ShotcutActions::displayProperty = "_display";
@@ -145,10 +146,26 @@ void ShotcutActions::initializeShortcuts()
 {
     // Call this function exactly once after all the actions have been
     // added to the ShotcutActions object.
+    QSet<QAction *> customized;
+    QSet<QKeySequence> chosen;
     for (auto action : m_actions) {
         QList<QKeySequence> shortcutSettings = Settings.shortcuts(action->objectName());
-        if (!shortcutSettings.isEmpty())
-            action->setShortcuts(shortcutSettings);
+        if (shortcutSettings.isEmpty())
+            continue;
+        action->setShortcuts(shortcutSettings);
+        customized.insert(action);
+        for (const auto &key : std::as_const(shortcutSettings))
+            if (!key.isEmpty())
+                chosen.insert(key);
+    }
+    for (auto action : m_actions) {
+        // letitedit: a key the person gave to one action is no longer another's default. Two live owners of
+        // one key are ambiguous and neither would fire. A list's own key (WidgetShortcut) overlaps nothing.
+        if (!customized.contains(action) && action->shortcutContext() != Qt::WidgetShortcut) {
+            auto keys = action->shortcuts();
+            if (keys.removeIf([&](const QKeySequence &key) { return chosen.contains(key); }) > 0)
+                action->setShortcuts(keys);
+        }
         addShortcutToToolTip(action);
     }
 }

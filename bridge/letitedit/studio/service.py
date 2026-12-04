@@ -2,7 +2,8 @@
 
 The Studio folder (LETITEDIT_STUDIO_HOME, else %LOCALAPPDATA%\\letitedit\\studio) holds:
     registry\\<job_id>.json   job id -> its job folder, job.json's hash, lane, core/jobs.py id
-    queue\\                   the core/jobs.py root that runs Studio jobs, one at a time, lane first
+    queue\\                   the core/jobs.py root for ordinary Studio jobs, one at a time, lane first
+    sketch-queue\\            a second one-worker root for sketch jobs
     inbox\\                   <job_id>.json dropped by a caller
     jobs\\<job_id>\\           the job folder of an inbox job that names no output_dir
 Every entry point reads the inbox, brings each job's status.json up to date with its process (a stopped process, a
@@ -31,6 +32,10 @@ from letitedit.core import host  # noqa: E402
 RUNNER = 'letitedit.studio.runner:run'
 TIMEOUT_S = {'capabilities': 600}
 DEFAULT_TIMEOUT_S = 8 * 3600
+SKETCH_QUEUE = 'sketch-queue'
+# A submit that has not finished. A sketch has its own word, so a process that started before 1.8 (a watch left
+# running) never finishes one into the ordinary queue: it only knows 'reserving'.
+RESERVING = ('reserving', 'reserving_sketch')
 JOB_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$')
 
 
@@ -45,8 +50,19 @@ def home():
     return p
 
 
-def queue_root(h):
-    return Path(h) / 'queue'
+def queue_root(h, entry=None):
+    """The core/jobs.py root of a registry entry's job: the sketch queue for a sketch, else the ordinary one. A sketch
+    an older letitedit finished sending sits in the ordinary queue and is followed there."""
+    entry = entry or {}
+    ordinary = Path(h) / 'queue'
+    if entry.get('queue') != 'sketch':
+        return ordinary
+    own, qid = Path(h) / SKETCH_QUEUE, entry.get('queue_id') or ''
+    return ordinary if (ordinary / qid / 'spec.json').is_file() and not (own / qid).is_dir() else own
+
+
+def queue_roots(h):
+    return Path(h) / 'queue', Path(h) / SKETCH_QUEUE
 
 
 def entry_points(h):
@@ -68,13 +84,16 @@ class Knowledge:
         if key in self._cache:
             return self._cache[key]
         if key == 'kinds':
-            value = {k: v['available'] for k, v in capabilities.kinds_info().items()}
+            value = {k: v['available'] for k, v in capabilities.kinds_info(contract.CONTRACT_VERSION).items()}
         elif key == 'looks':
             value = {lk['id'] for lk in capabilities.looks_list()[0]}
         elif key == 'platforms':
             value = {p['id'] for p in capabilities.platforms_list()}
         elif key == 'layouts':
             value = {layout['id'] for layout in capabilities.still_layouts()}
+        elif key == 'still_problems':
+            import letitedit.studio.still as still
+            value = lambda inp, version=None: still.input_problems(inp, self.h, version)   # noqa: E731
         elif key == 'ai_available':
             # Validation checks installation. The worker checks background activation before it starts a making job.
             from letitedit.app import ai_clis
@@ -238,6 +257,8 @@ def submit(ref, h=None, start_worker=True):
             entry = {'job_id': job_id, 'job_dir': str(job_dir), 'hash': files.job_hash(job), 'lane': report['lane'],
                      'kind': job['kind'], 'submitted': files.now_iso(), 'queue_id': queue_id_for(job_id),
                      'state': 'reserving', 'warnings': report['warnings'] or None}
+            if job['kind'] == 'sketch':
+                entry.update(queue='sketch', state='reserving_sketch')
             files.write_json(reg, entry)
             if state.result_exists(job_dir):         # a refused try of this id, now valid: start clean
                 _archive_result(job_dir, 'rejected')
@@ -250,7 +271,7 @@ def _finish_submission(h, entry, job, start_worker=True):
     A job folder holding a cancel file before the job was ever queued ends cancelled here and never runs."""
     job_dir = Path(entry['job_dir'])
     seen = {e.get('type') for e in files.read_events(job_dir)}
-    if (job_dir / 'cancel').exists() and 'queued' not in seen and not (queue_root(h) / entry['queue_id']).is_dir():
+    if (job_dir / 'cancel').exists() and 'queued' not in seen and not (queue_root(h, entry) / entry['queue_id']).is_dir():
         _cancel_at_claim(h, entry, job, seen)
         return
     if 'accepted' not in seen:
@@ -262,7 +283,7 @@ def _finish_submission(h, entry, job, start_worker=True):
         state.event(job_dir, job, 'accepted', message='Valid; queued.' + (f' {len(warn)} warning(s).' if warn else ''))
     jobs.submit(RUNNER, {'job_dir': str(job_dir), 'job_id': entry['job_id'], 'hash': entry['hash'], 'home': str(h),
                          'env': runner.carried_env()},
-                root=queue_root(h), job_id=entry['queue_id'],
+                root=queue_root(h, entry), job_id=entry['queue_id'],
                 timeout_s=float(job.get('timeout_s') or TIMEOUT_S.get(job['kind'], DEFAULT_TIMEOUT_S)),
                 max_attempts=int(job.get('max_attempts') or 3), start_worker=start_worker, label=entry['job_id'],
                 lane=entry['lane'])
@@ -295,7 +316,7 @@ def _cancel_at_claim(h, entry, job, seen=()):
 
 
 def repair_submissions(h):
-    """Finish every submit a crash interrupted (registry state 'reserving'). One whose job.json has changed since is
+    """Finish every submit a crash interrupted (registry state RESERVING). One whose job.json has changed since is
     not run: its reservation ends with a failed result saying so."""
     for f in Path(h, 'registry').glob('*.json'):
         entry = files.read_json(f)
@@ -306,11 +327,11 @@ def repair_submissions(h):
                 if isinstance(job, dict) and files.job_hash(job) == entry.get('hash'):
                     _finish_first_retry(h, entry, job)          # a first retry that stopped part way
             continue
-        if not entry or entry.get('state') != 'reserving':
+        if not entry or entry.get('state') not in RESERVING:
             continue
         with files.folder_lock(Path(h) / 'registry'):
             entry = files.read_json(f) or {}
-            if entry.get('state') != 'reserving':
+            if entry.get('state') not in RESERVING:
                 continue
             job_dir = Path(entry['job_dir'])
             if not _claim(h, job_dir, entry.get('job_id')):
@@ -322,7 +343,7 @@ def repair_submissions(h):
             if isinstance(job, dict) and files.job_hash(job) == entry.get('hash'):
                 _finish_submission(h, entry, job)
                 continue
-            queued = (queue_root(h) / entry['queue_id']).is_dir()
+            queued = (queue_root(h, entry) / entry['queue_id']).is_dir()
             if queued:
                 entry['state'] = 'queued'                 # the runner refuses a changed job.json (B4)
                 files.write_json(f, entry)
@@ -338,13 +359,13 @@ def repair_submissions(h):
 
 def _queue_fields(h, entry):
     """queue: position 1 is next; jobs_ahead counts the Studio jobs that run before it (the running one too)."""
-    order = jobs.queue_order(queue_root(h))
+    order = jobs.queue_order(queue_root(h, entry))
     qid = entry.get('queue_id')
-    worker = jobs.worker_info(queue_root(h)) or {}
+    worker = jobs.worker_info(queue_root(h, entry)) or {}
     running = worker.get('current') if worker.get('running') else None
     running_job = None
     if running:
-        running_job = (files.read_json(queue_root(h) / running / 'spec.json') or {}).get('label')
+        running_job = (files.read_json(queue_root(h, entry) / running / 'spec.json') or {}).get('label')
     index = order.index(qid) if qid in order else len(order)
     return {'position': index + 1, 'jobs_ahead': index + (1 if running and running != qid else 0),
             'running_job': running_job}
@@ -375,12 +396,12 @@ def reconcile(h, entry):
     if not qid or not _complete(entry):
         return st
     try:
-        qs = jobs.status(qid, root=queue_root(h))
+        qs = jobs.status(qid, root=queue_root(h, entry))
     except KeyError:
         return st
     if (job_dir / 'cancel').exists() and qs['state'] in ('queued', 'interrupted', 'running'):
-        jobs.cancel(qid, root=queue_root(h))
-        qs = jobs.status(qid, root=queue_root(h))
+        jobs.cancel(qid, root=queue_root(h, entry))
+        qs = jobs.status(qid, root=queue_root(h, entry))
     if qs['state'] == 'queued':
         return state.write_status(job_dir, job, state='queued', queue=_queue_fields(h, entry))
     if qs['state'] == 'interrupted':
@@ -413,8 +434,10 @@ def touch(h, kick=True):
     wait."""
     repair_submissions(h)
     scan_inbox(h)
-    if kick and jobs.queue_order(queue_root(h)):
-        jobs.ensure_worker(root=queue_root(h), wait_s=0.5)
+    if kick:
+        for root in queue_roots(h):
+            if jobs.queue_order(root):
+                jobs.ensure_worker(root=root, wait_s=0.5)
 
 
 def status(ref, h=None):
@@ -450,7 +473,7 @@ def cancel(ref, h=None):
         if entry.get('first_retry') and isinstance(job, dict) and files.job_hash(job) == entry.get('hash'):
             _finish_first_retry(h, entry, job)
         qid = entry.get('queue_id')
-        queued = bool(qid) and (queue_root(h) / qid / 'spec.json').is_file()
+        queued = bool(qid) and (queue_root(h, entry) / qid / 'spec.json').is_file()
         with files.folder_lock(folder):            # the request is recorded before the runner can act on it
             asked = not state.result_exists(folder)
             if asked:
@@ -458,8 +481,8 @@ def cancel(ref, h=None):
                 state.write_status(folder, job, cancel_requested=True)
                 (folder / 'cancel').write_text(files.now_iso(), encoding='utf-8')
         if asked and queued:
-            jobs.cancel(qid, root=queue_root(h))   # the current attempt's queue job
-        elif asked and entry.get('state') == 'reserving':
+            jobs.cancel(qid, root=queue_root(h, entry))   # the current attempt's queue job
+        elif asked and entry.get('state') in RESERVING:
             _finish_submission(h, entry, job)      # not queued yet: it ends cancelled at its claim
         elif asked:                                 # no queue job and none coming: the attempt ends here
             state.write_result(folder, job, 'cancelled', capabilities.versions(), state.cost_line(time.time()),
@@ -541,7 +564,7 @@ def retry(ref, h=None):
     state.write_status(folder, job, state='queued', error=None, finished=None, resuming=None, cancel_requested=None,
                        message='Queued again; it carries on from its last finished stage.')
     state.event(folder, job, 'queued', message='Retry')
-    jobs.resume(entry['queue_id'], root=queue_root(h))
+    jobs.resume(entry['queue_id'], root=queue_root(h, entry))
     return {'exit': 0, 'status': reconcile(h, entry)}
 
 
@@ -684,7 +707,7 @@ def watch(h=None, idle_s=600.0, poll_s=2.0):
     h = Path(h) if h else home()
     last = time.monotonic()
     while time.monotonic() - last < idle_s:
-        if files.waiting_in_inbox(Path(h) / 'inbox') or jobs.queue_order(queue_root(h)):
+        if files.waiting_in_inbox(Path(h) / 'inbox') or any(jobs.queue_order(root) for root in queue_roots(h)):
             last = time.monotonic()
         touch(h)
         time.sleep(poll_s)

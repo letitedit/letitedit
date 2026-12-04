@@ -135,13 +135,23 @@ static void aiCodexApproval(AiChat *c, const QJsonObject &msg)
             for (const QJsonValue &choice : question.value("options").toArray())
                 options << choice.toObject().value("label").toString();
             bool accepted = false;
-            const QString answer = options.isEmpty()
-                ? QInputDialog::getText(c->dock, question.value("header").toString(),
-                                        question.value("question").toString(),
-                                        question.value("isSecret").toBool() ? QLineEdit::Password : QLineEdit::Normal,
-                                        QString(), &accepted)
-                : QInputDialog::getItem(c->dock, question.value("header").toString(),
-                                        question.value("question").toString(), options, 0, true, &accepted);
+            const auto title = question.value("header").toString();
+            const auto label = question.value("question").toString();
+            QString answer;
+            if (options.isEmpty()) {
+                answer = QInputDialog::getText(c->dock, title, label, question.value("isSecret").toBool()
+                    ? QLineEdit::Password : QLineEdit::Normal, QString(), &accepted);
+            } else {
+                QInputDialog dialog(c->dock);
+                dialog.setWindowTitle(title);
+                dialog.setLabelText(label);
+                dialog.setComboBoxItems(options);
+                dialog.setComboBoxEditable(true);
+                if (auto *choice = dialog.findChild<QComboBox *>())
+                    PanelWheel::protect(choice);
+                accepted = dialog.exec() == QDialog::Accepted;
+                answer = dialog.textValue();
+            }
             answers[question.value("id").toString()] = QJsonObject{{"answers", accepted
                 ? QJsonArray{answer} : QJsonArray()}};
         }

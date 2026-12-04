@@ -15,7 +15,7 @@ What it writes, in <out> (default: <sources>.public):
                   files, one name per line). Files of the tools snapshot are replaced with their public form:
                   README.md (from release/public-repo/repo-readme.md, filled in with --repo),
                   LETITEDIT.md (from release/public-repo/letitedit.md) and
-                  release/source/WRITTEN-OFFER.txt (this checkout's offer, its link in brackets filled in), and
+                  release/source/WRITTEN-OFFER.txt (this checkout's offer, linking this release's page), and
                   release/source/BUILD.txt says Shotcut's source archive is attached to the release. The
                   README's pictures and badges go in .github/media/ (from release/public-repo/media/).
   staging.tsv     each of the Release's files and where it is on this PC: the installer, MLT's source, Shotcut's own
@@ -44,8 +44,7 @@ TEMPLATES = os.path.join(ROOT, "release", "public-repo")
 sys.path.insert(0, os.path.join(ROOT, "tools", "release"))
 import make_source_snapshot as snap  # noqa: E402
 
-OFFER_DRAFT = " (draft - fill in the source link in brackets before use)"
-OFFER_LINK = "[URL, if hosted]"
+OFFER_LINK = "https://github.com/letitedit/letitedit/releases"     # the installed offer's link; a release names its own page
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 SHOTCUT_SRC_RE = re.compile(r"^shotcut-src-([0-9]+\.[0-9]+\.[0-9]+)\.txz$")
 BUILD_TXT = "release/source/BUILD.txt"
@@ -70,17 +69,15 @@ def megabytes(n):
 
 
 def written_offer(path, url):
-    """This checkout's written offer with its link filled in and its draft line dropped."""
+    """This checkout's written offer (as the installers ship it) with this release's own page as its link."""
     snap.require_file(path, "Restore the file in the release tooling checkout.")
     with open(path, encoding="utf-8-sig") as f:
         text = f.read()
-    for mark in (OFFER_DRAFT, OFFER_LINK):
-        if text.count(mark) != 1:
-            raise SystemExit("%s: want %r exactly once, found %d" % (path, mark, text.count(mark)))
-    text = text.replace(OFFER_DRAFT, "").replace(OFFER_LINK, url)
-    if "[" in text:
-        raise SystemExit("%s still has a part in brackets to fill in" % path)
-    return text
+    if text.count(OFFER_LINK + ".") != 1 or text.count(OFFER_LINK) != 1:
+        raise SystemExit("%s: want %r exactly once, found %d" % (path, OFFER_LINK + ".", text.count(OFFER_LINK)))
+    if "[" in text or "draft" in text.lower():
+        raise SystemExit("%s is a draft or still has a part in brackets to fill in" % path)
+    return text.replace(OFFER_LINK, url)
 
 
 def shotcut_source(path, sums=None):
@@ -265,12 +262,24 @@ def main(argv=None):
     package = {"name": os.path.basename(installer), "bytes": installer_bytes, "sha256": installer_sha, "from": installer}
     files = [package]
     if linux:
-        from linux_release_asset import check_package
+        from linux_release_asset import check_engine_sources, check_package, check_ubuntu_sources
         inventory = Path(installer).with_name("LINUX-SOURCES.txt")
         snap.require_file(inventory, "Run release/linux/source_inventory.py in the Linux build image.")
+        listed = "release/linux/engine-sources.tsv"
+        got = subprocess.run(["git", "-C", tools, "cat-file", "blob", "%s:%s" % (commits["tools"], listed)],
+                             capture_output=True, creationflags=snap.NO_WINDOW)
+        if not got.returncode and got.stdout != Path(ROOT, listed).read_bytes().replace(b"\r\n", b"\n"):
+            raise SystemExit("REFUSED: the tools snapshot and this checkout have another %s. Make the source bundle again." % listed)
         files.append(check_package(installer, installer_sha, a.private_terms, inventory=inventory))
         files.append({"name": inventory.name, "bytes": inventory.stat().st_size, "sha256": sha256(inventory),
                       "from": str(inventory)})
+        ubuntu = check_ubuntu_sources(inventory)
+        files.append({"name": ubuntu.name, "bytes": ubuntu.stat().st_size, "sha256": sha256(ubuntu),
+                      "from": str(ubuntu)})
+        engine = check_engine_sources(inventory, a.private_terms)
+        if engine:
+            files.append({"name": engine.name, "bytes": engine.stat().st_size, "sha256": sha256(engine),
+                          "from": str(engine)})
     files.extend([{"name": os.path.basename(mlt[0]), "bytes": os.path.getsize(mlt[0]), "sha256": sha256(mlt[0]),
                    "from": mlt[0]}, shotcut])
     assets = sorted([f["name"] for f in files] + ([msys2_tar] if msys2 else []))
@@ -306,7 +315,9 @@ def main(argv=None):
     fields = dict(version=version, tag=a.tag, repo=a.repo, installer=os.path.basename(installer), msys2=msys2_tar,
                   mlt=os.path.basename(mlt[0]), holder=holder(), installer_size=megabytes(installer_bytes),
                   installer_sha256=installer_sha, discord=discord, shotcut_src=shotcut["name"],
-                  shotcut_src_size=megabytes(shotcut["bytes"]), shotcut_src_sha256=shotcut["sha256"])
+                  shotcut_src_size=megabytes(shotcut["bytes"]), shotcut_src_sha256=shotcut["sha256"],
+                  ubuntu_sources=ubuntu.name if linux else "",
+                  engine_sources=engine.name if linux and engine else "")
     forms_dir = os.path.join(TEMPLATES, "issue-templates")
     issue_forms = {}
     for fname in sorted(os.listdir(forms_dir)):

@@ -13,6 +13,9 @@ import subprocess
 import sys
 from urllib.parse import quote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engine_sources  # noqa: E402
+
 
 NAME = 'LINUX-SOURCES.txt'
 COLUMNS = ('Path', 'SHA-256', 'Origin', 'Version', 'Licence', 'Source URL')
@@ -372,7 +375,7 @@ def main():
         raise SystemExit('No complete Linux source inventory was written.\n' + '\n'.join(missing))
     out = a.package.with_name(NAME)
     lines = [f'Linux sources for {a.package.name}', f'Package SHA-256: {sha256(a.package.resolve())}',
-             '\t'.join(COLUMNS), *rows, '', 'Engine SOURCES.txt (from build-engine.sh)',
+             engine_sources.note(a.package.name), '\t'.join(COLUMNS), *rows, '', 'Engine SOURCES.txt (from build-engine.sh)',
              *(f'{name} {remote} {rev}' for name, (remote, rev) in sources.items()), 'mlt patches: ' + ' '.join(patches)]
     for key, text in sorted(copyrights.items()):
         lines.extend(['', f'{key} copyright', text.rstrip()])

@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import letitedit.timeline.edit_script as es
+from letitedit.timeline import speaker_record
 from letitedit.timeline.edit_sync import main_track, resync
 
 LIVE = es.HISTORY.parent / 'live'
@@ -292,14 +293,14 @@ def set_markers(instance_id, markers, label):
             raise
 
 
-def _graphics_home(instance_id):
-    """Graphics for an open project are rendered next to its saved file (not next to the live snapshot)."""
+def _open_project(instance_id):
+    """The saved project owns the graphics and speaker log even while the window has unsaved edits."""
     try:
         with _bridge(instance_id) as b:
             proj = (b.call('state') or {}).get('project')
     except Exception:  # noqa: BLE001
         proj = None
-    return Path(proj).parent / 'graphics' if proj else LIVE / 'graphics'
+    return Path(proj) if proj else None
 
 
 def _track_doc(doc, playlist):
@@ -401,6 +402,16 @@ def _knows_layers(instance_id):
         return bool((b.call('state') or {}).get('adjust_layers'))
 
 
+def _speaker_properties(instance_id, before, after):
+    old = speaker_record.caption_property(before.get('captions'))
+    new = speaker_record.caption_property(after.get('captions'))
+    if old == new:
+        return {}
+    if not _sets_project_properties(instance_id):
+        return {}       # an older build: the edit goes in without the IDs
+    return {speaker_record.FEED_PROP: new}
+
+
 def land(instance_id, source, label):
     """Bring a finished timeline file (Live Review's copy after a note) into the open window as one undo step, the way
     `apply` puts in a compiled edit. Raises ValueError for what can't go in live (`_shape`)."""
@@ -408,12 +419,16 @@ def land(instance_id, source, label):
     before = es.read(base)
     after = es.read(source)
     new = es.Doc(source)
+    speaker_props = _speaker_properties(instance_id, before, after)
+    owned = {c['track'] for c in after.get('captions', []) if any(q.get('style_speaker') for q in c['cues'])}
+    caption_styles = [s for s in _caption_styles(before, after, new) if s['track'] in owned]
     engine = lambda sc: {t['name']: [e for e in t.get('effects') or [] if not es.made.is_fx(e)] for t in sc['tracks']}
     style = (after.get('look') or None) if (before.get('look') or None) != (after.get('look') or None) else False
     hook = (after.get('hook') or None) if (before.get('hook') or None) != (after.get('hook') or None) else False
     structure = lambda sc: sorted(_structure(sc), key=lambda x: x[0])
     transaction = (structure(before) != structure(after) or before.get('master') != after.get('master')
-                   or engine(before) != engine(after) or style is not False or hook is not False)
+                   or engine(before) != engine(after) or style is not False or hook is not False
+                   or speaker_props or caption_styles)
     spots = {}
     if transaction and _knows_layers(instance_id):
         # any new video track in the middle of the stack goes in where it is (a scene behind the person, a layer)
@@ -456,9 +471,13 @@ def land(instance_id, source, label):
             caps.append(entry)
     master = transaction and before.get('master') != after.get('master')
     if not payload and not caps and not added and not removed and not track_filters and not master \
-            and style is False and hook is False:
+            and style is False and hook is False and not speaker_props and not caption_styles:
         return {'changes': [], 'live': True}
     params = {'label': label, 'tracks': payload, 'captions': caps}
+    if caption_styles:
+        if not _knows_caption_styles(instance_id):
+            raise ValueError("This older build cannot change the style of an open caption track.")
+        params['caption_styles'] = caption_styles
     if revision:
         params['expected_revision'] = revision
     if transaction or any(c.get('create') for c in caps):
@@ -470,6 +489,8 @@ def land(instance_id, source, label):
             params['project_properties'] = {es.LOOK_PROP: style}
         if hook is not False:
             params.setdefault('project_properties', {})[es.HOOK_PROP] = hook
+        if speaker_props:
+            params.setdefault('project_properties', {}).update(speaker_props)
         method = 'apply_transaction'
     else:
         method = 'replace_tracks'
@@ -540,7 +561,9 @@ def _caption_styles(before, after, new):
     was = {c['track']: c.get('style') or {} for c in before.get('captions', [])}
     out = []
     for c in after.get('captions', []):
-        if c['track'] not in was or was[c['track']] == (c.get('style') or {}):
+        if c['track'] not in was and not any(q.get('style_speaker') for q in c['cues']):
+            continue
+        if was.get(c['track']) == (c.get('style') or {}):
             continue
         filters = []
         for f in new.main.findall('filter'):
@@ -564,6 +587,8 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
         raise es.Conflict('Edit conflict: ' + ', '.join(changed) + ' changed in the window while this edit was being '
                           'made. Read the timeline again and make the edit on it as it is now.')
     ops = [dict(o) for o in ops]
+    project = _open_project(instance_id)
+    before['_speaker_project'] = str(project) if project else None
     after, notes = es.edit(before, ops)
     style = (after.get('look') or None) if (before.get('look') or None) != (after.get('look') or None) else False
     # the opening a hook swap put in (letitedit_ai:hook): set in the same undo step, so Undo and Redo carry it; a build
@@ -588,11 +613,12 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
     added, removed = _shape(before, after, spots) if transaction else ([], [])
     out = base.with_name(base.stem + '-new.mlt')
     after['base'] = before['base']
-    es.compile_script(after, base=base, out=out, graphics_dir=_graphics_home(instance_id))
+    es.compile_script(after, base=base, out=out, graphics_dir=(project.parent if project else LIVE) / 'graphics')
     notes = list(notes) + after.pop('_render_notes', [])
     frames_at = after.pop('_frames_at', None)
     new = es.Doc(out)
     compiled = es.read(out)
+    speaker_props = _speaker_properties(instance_id, before, compiled)
     payload, track_filters = [], []
     new_names = {n for n, _ in added}
     for tr, pl, name, kind in new.tracks():
@@ -621,7 +647,7 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
     master = transaction and before.get('master') != after.get('master')
     caption_styles = _caption_styles(before, compiled, new)    # read the same way on both sides
     if not payload and not caps and not added and not removed and not track_filters and not master \
-            and style is False and hook is False and not caption_styles:
+            and style is False and hook is False and not caption_styles and not speaker_props:
         return {'changes': [], 'notes': notes + ['nothing changed'], 'live': True}
     if not label:
         import letitedit.timeline.project_journal as project_journal
@@ -640,7 +666,7 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
                          'update letitedit.')
     if caption_styles:
         params['caption_styles'] = caption_styles       # how the captions are drawn: in their cues' undo step
-    if transaction or caption_styles or any(c.get('create') for c in caps):
+    if transaction or caption_styles or speaker_props or any(c.get('create') for c in caps):
         # one native transaction: new and removed tracks, contents, captions (new caption tracks too) and effects
         params.update(add_tracks=[{'name': n, 'kind': k, **({'above': spots[n]} if n in spots else {})} for n, k in added],
                       remove_tracks=removed,
@@ -652,6 +678,8 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
             params['project_properties'] = {es.LOOK_PROP: style}
         if hook is not False:
             params.setdefault('project_properties', {})[es.HOOK_PROP] = hook
+        if speaker_props:
+            params.setdefault('project_properties', {}).update(speaker_props)
         method = 'apply_transaction'
     else:
         method = 'replace_tracks'

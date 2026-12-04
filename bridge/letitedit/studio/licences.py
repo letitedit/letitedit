@@ -238,28 +238,43 @@ def of_entry(entry):
 _CSV = {}
 
 
-def _song_csv_licence(path):
-    """The id a song's own folder list (library.csv in its music-library or starter-music folder) gives it, or None."""
+SONG_LISTS = ('library.csv', 'starter-list.csv')
+
+
+def song_row(path):
+    """A song's row in its own folder's list (library.csv, else starter-list.csv, in its music-library or starter-music
+    folder), or None."""
     p = Path(str(path))
     for parent in p.parents:
         if parent.name.lower() in ('music-library', 'starter-music'):
-            csv_path = parent / 'library.csv'
-            try:
-                key = (str(csv_path), csv_path.stat().st_mtime_ns)
-            except OSError:
-                return None
-            rows = _CSV.get(key)
-            if rows is None:
-                try:
-                    with csv_path.open(encoding='utf-8-sig', newline='') as fh:
-                        rows = {(r.get('File') or '').replace('\\', '/').lower(): r.get('License') or ''
-                                for r in csv.DictReader(fh)}
-                except OSError:
-                    rows = {}
-                _CSV[key] = rows
             rel = p.relative_to(parent).as_posix().lower()
-            return library_id(rows[rel]) if rel in rows else None
+            for name in SONG_LISTS:
+                row = _song_rows(parent / name).get(rel)
+                if row is not None:
+                    return row
+            return None
     return None
+
+
+def _song_rows(csv_path):
+    try:
+        key = (str(csv_path), csv_path.stat().st_mtime_ns)
+    except OSError:
+        return {}
+    rows = _CSV.get(key)
+    if rows is None:
+        try:
+            with csv_path.open(encoding='utf-8-sig', newline='') as fh:
+                rows = {(r.get('File') or '').replace('\\', '/').lower(): r for r in csv.DictReader(fh)}
+        except (OSError, ValueError, csv.Error):
+            rows = {}
+        _CSV[key] = rows
+    return rows
+
+
+def _song_csv_licence(path):
+    row = song_row(path)
+    return library_id(row.get('License')) if row else None
 
 
 def of_song(source, path=None):
@@ -344,6 +359,9 @@ def of_asset(x):
     if name.startswith('stock-') and path:
         row = _read_json(Path(str(path)).with_suffix('.json')) or {}
         lid = library_id(row.get('licence'))
+        line = row.get('credit_line')                 # Archive and Commons video: the receipt's own credit and terms
+        if line:
+            return block(lid, note=line, attribution_text=line)
         if lid != 'unknown':
             return block(lid)
     if name.startswith('ondemand-song-') and path:

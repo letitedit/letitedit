@@ -18,6 +18,7 @@
 // Animated title: a title made from a few words, drawn by the AI.
 // (Split out of lefeatures.cpp; what it shares with it is in featurehelpers.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "featurehelpers.h"
 
 namespace LeFeatures {
@@ -104,7 +105,7 @@ public:
         right->addWidget(m_formHolder);
         auto lengthRow = new QHBoxLayout;
         lengthRow->addWidget(new QLabel(tr("On screen for"), this));
-        m_seconds = new QDoubleSpinBox(this);
+        m_seconds = PanelWheel::protect(new QDoubleSpinBox(this));
         m_seconds->setObjectName(QStringLiteral("animatedTitleSeconds"));
         m_seconds->setRange(1.0, 20.0);
         m_seconds->setDecimals(1);

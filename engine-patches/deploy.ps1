@@ -85,7 +85,9 @@ function StopIfInUse([string[]]$which) {
 }
 
 function Swap([string]$from, [string]$backup, [string[]]$which) {
-    New-Item -ItemType Directory -Force $backup | Out-Null
+    # Never overwrite an earlier backup (or the undo source) on a same-second invocation.
+    New-Item -ItemType Directory $backup | Out-Null
+    $expected = Expected $from
     $lines = foreach ($n in $which) {
         $dst = Target $n
         if (Test-Path -LiteralPath $dst) {
@@ -96,13 +98,23 @@ function Swap([string]$from, [string]$backup, [string[]]$which) {
     # SHA256SUMS without an extension: backups stay out of git (.gitignore versions only text and code files)
     [IO.File]::WriteAllLines((Join-Path $backup 'SHA256SUMS'), [string[]]$lines)
     try {
-        foreach ($n in $which) { Copy-Item -LiteralPath (Join-Path $from $n) (Target $n) -Force }
+        foreach ($n in $which) {
+            Copy-Item -LiteralPath (Join-Path $from $n) (Target $n) -Force
+            if ((Hash (Target $n)) -ne $expected[$n]) { throw "copy of $n did not land (hash differs)" }
+        }
     } catch {
         # a process loaded a file between the in-use test and the copy: put back whatever was copied
         foreach ($n in $which) {
             if (Test-Path -LiteralPath (Join-Path $backup $n)) {
                 Copy-Item -LiteralPath (Join-Path $backup $n) (Target $n) -Force -ErrorAction SilentlyContinue
             }
+        }
+        $failed = @($which | Where-Object {
+            $saved = Join-Path $backup $_
+            (Test-Path -LiteralPath $saved) -and (Hash (Target $_)) -ne (Hash $saved)
+        })
+        if ($failed) {
+            throw "the copy into $App failed; could not restore $($failed -join ', '). Previous files are in $backup; use deploy.ps1 -Undo $backup when they are free."
         }
         throw "the copy into $App failed ($($_.Exception.Message)); the previous files were put back"
     }

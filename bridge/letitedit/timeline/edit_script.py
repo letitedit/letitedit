@@ -738,6 +738,7 @@ def _compile_captions(script, doc):
     """Update caption feeds, burn-in filters and styles, then remove obsolete feeds."""
     # captions
     if 'captions' in script:
+        from letitedit.timeline import speaker_record
         # no caption runs into the last frame (the engine would not draw it); the script's own cues change too, so a
         # live window gets the same ones
         doc.render_notes += fit_captions(script, doc_frames(doc), doc.fps)
@@ -745,7 +746,8 @@ def _compile_captions(script, doc):
         for cap in script['captions']:
             srt = _srt(cap['cues'])
             if cap['track'] in feeds:
-                _set(feeds[cap['track']], 'text', srt)
+                f = feeds[cap['track']]
+                _set(f, 'text', srt)
                 if cap.get('style'):
                     _restyle_captions(doc, cap['track'], cap['style'])
             else:
@@ -772,6 +774,13 @@ def _compile_captions(script, doc):
                     b = ET.SubElement(doc.main, 'filter', {'id': _new_id(doc, 'filter')})
                     for k, v in {**style, 'feed': cap['track'], 'mlt_service': 'subtitle', 'shotcut:filter': 'subtitles'}.items():
                         _set(b, k, v)
+        metadata = speaker_record.caption_property(script['captions'])
+        if metadata:
+            _set(doc.main, speaker_record.FEED_PROP, metadata)
+        else:
+            for prop in doc.main.findall('property'):
+                if prop.get('name') == speaker_record.FEED_PROP:
+                    doc.main.remove(prop)
         keep = {c['track'] for c in script['captions']}
         for name, f in feeds.items():
             if name not in keep:
@@ -847,6 +856,8 @@ def compile_script(script, base=None, out=None, force=False, graphics_dir=None):
                     view['transition'] = r['transition']
                 base_items[r['id']] = (r['entry'], r['prod'], view)
     used_producers = {}
+    from letitedit.timeline.timeline_speech import tag_caption_graphics
+    tag_caption_graphics(script, base_items)
     _prerender_graphics(doc, script, base_items)
     _prerender_fx(doc, script, base_items)
     _prerender_mattes(doc, script, base_items)
@@ -1789,6 +1800,19 @@ def _animated_captions(script, op):
             words = [[w, a + i * step, a + (i + 1) * step] for i, w in enumerate(toks)]
         params = {**params_base, 'style': style,
                   'words': [[w, round(max(0.0, t0 - a), 3), round(max(0.0, t1 - a), 3)] for w, t0, t1 in words]}
+        if cue.get('word_speakers'):
+            params['word_speakers'] = cue['word_speakers']
+        if cue.get('speaker_ids'):
+            params['speaker_ids'] = cue['speaker_ids']
+            if len(cue['speaker_ids']) == 1:
+                speaker = cue['speaker_ids'][0]
+                colours = (op.get('speaker_colours') or {}).get(speaker)
+                if isinstance(colours, dict):
+                    params.update({k:colours[k] for k in ('fill','highlight') if k in colours})
+                    if 'fill' in colours or 'highlight' in colours:
+                        params['style_speaker'] = speaker
+        if cue.get('style_speaker') or op.get('style_speaker'):
+            params['style_speaker'] = cue.get('style_speaker') or op['style_speaker']
         if params.get('protected'):
             params['protected'] = [dict(region, start=float(region.get('start', 0)) - a,
                                         end=float(region.get('end', b)) - a) for region in params['protected']]
@@ -1943,6 +1967,7 @@ def _apply_captions(script, op):
         fix, counts = caption_fixes(kit, op.get('fix'), use_style), {}
         op['cues'] = captions_from_speech(script, chunk=op.get('chunk', 'short' if op.get('animate') else 'sentence'),
                                           with_words=bool(op.get('animate')), fix=fix,
+                                          split_speakers=bool(op.get('only_speaker')),
                                           fillers=bool(op.get('fillers', False)), counts=counts, **limits)
         op['_result'] = f"{len(op['cues'])} captions from what is said on the timeline"
         own = {str(v) for v in (op.get('fix') or {}).values()}
@@ -1960,10 +1985,34 @@ def _apply_captions(script, op):
     if 'cues' in op and fit:
         from letitedit.timeline.timeline_speech import tidy_caption_cues
         original = op['cues']
+        if op.get('only_speaker') and op.get('from_speech'):
+            original = [cue for cue in original if cue.get('speaker_ids') == [op['only_speaker']]]
         op['cues'] = tidy_caption_cues(original, **limits)
         if op['cues'] != original:
             op['_result'] = (op.get('_result', '') + '; ' if op.get('_result') else '') + \
                             'repaired phrase endings and reading time'
+    if 'cues' in op:
+        if not op.get('from_speech'):
+            from letitedit.timeline.timeline_speech import TimelineSpeakers
+            speakers = TimelineSpeakers(script)
+            if speakers.record.by_file:
+                for cue in op['cues']:
+                    intervals = [(float(w[1]),float(w[2])) for w in cue.get('words') or []]
+                    if intervals:
+                        cue.update(speakers.word_metadata(intervals))
+                    else:
+                        ids = speakers.ids([(to_seconds(cue['start']), to_seconds(cue['end']))])
+                        if ids:
+                            cue['speaker_ids'] = ids
+        if op.get('only_speaker'):
+            op['cues'] = [c for c in op['cues'] if c.get('speaker_ids') == [op['only_speaker']]]
+            if not op['cues']:
+                raise ValueError(f"captions: the project's speech log gives no caption here to {op['only_speaker']} "
+                                 "(segments[].lines[].speaker in log.json)")
+        owner = op.get('style_speaker') or op.get('only_speaker')
+        if owner:
+            for cue in op['cues']:
+                cue['style_speaker'] = owner
     unsure_note = _unsure_words(script, op, fix) if op.get('from_speech') else ''
     if op.get('animate') or (op.get('style') or {}).get('blend', 'normal') != 'normal':
         _animated_captions(script, op)

@@ -79,8 +79,8 @@ if _all_cached():
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
 
 
-def _snapshot(repo_files):
-    """Local folder holding exactly these files of a Hugging Face repo (fetched once if missing)."""
+def _snapshot(repo_files, fetch=True):
+    """Local folder holding exactly these files of a Hugging Face repo (fetched once if missing, unless fetch is False)."""
     from huggingface_hub import hf_hub_download
     repo, files = repo_files
     folder = None
@@ -88,6 +88,8 @@ def _snapshot(repo_files):
         try:
             p = hf_hub_download(repo, f, local_files_only=True)
         except Exception:  # noqa: BLE001 - not in the cache yet: fetch this one file
+            if not fetch:
+                raise
             p = hf_hub_download(repo, f)
         folder = os.path.dirname(p)
     return folder
@@ -140,21 +142,22 @@ def clap_model():
         return _models['clap']
 
 
-def ecapa_model():
+def ecapa_model(dev=None):
+    name = 'ecapa' if dev is None else f'ecapa-{dev}'
     with _lock:
-        if 'ecapa' not in _models:
+        if name not in _models:
             import warnings
             warnings.filterwarnings('ignore')
             from speechbrain.inference.speaker import EncoderClassifier
             from speechbrain.utils.fetching import LocalStrategy
-            folder = _snapshot(ECAPA_REPO)
-            dev = _device()
+            folder = _snapshot(ECAPA_REPO, fetch=dev is None)     # the ranges op (a device is named) never downloads
+            dev = dev or _device()
             enc = EncoderClassifier.from_hparams(source=folder, savedir=folder,
                                                  run_opts={'device': 'cuda:0' if dev == 'cuda' else dev},
                                                  local_strategy=LocalStrategy.NO_LINK)
             enc.eval()
-            _models['ecapa'] = (enc, dev)
-        return _models['ecapa']
+            _models[name] = (enc, dev)
+        return _models[name]
 
 
 class FaceModels:
@@ -573,6 +576,34 @@ def op_ecapa(req):
     return {'segments': len(segs), 'took_s': round(time.time() - t0, 2)}
 
 
+def op_ecapa_ranges(req):
+    """Embeddings of a few exact ranges, on the CPU: nearby ranges are decoded together, 30 s of sound at most at a time."""
+    import torch
+    t0 = time.time()
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    enc, dev = ecapa_model('cpu')
+    segs = [(float(s), float(e)) for s, e in req['segments']]
+    order = sorted(range(len(segs)), key=lambda i: segs[i])
+    emb = np.zeros((len(segs), 192), dtype=np.float32)
+    while order:
+        start = max(0.0, segs[order[0]][0])
+        near = [i for i in order[:8] if segs[i][1] <= start + 30] or order[:1]
+        order = [i for i in order if i not in near]
+        y = decode_audio(req['ffmpeg'], req['path'], SR_ECAPA, start, min(start + 30, max(segs[i][1] for i in near)))
+        clips = [y[int((segs[i][0] - start) * SR_ECAPA):int((segs[i][1] - start) * SR_ECAPA)] for i in near]
+        n = max(SR_ECAPA // 4, *(len(c) for c in clips))
+        batch = np.zeros((len(near), n), dtype=np.float32)
+        lens = np.ones(len(near), dtype=np.float32)
+        for r, c in enumerate(clips):
+            batch[r, :len(c)] = c
+            lens[r] = max(len(c), SR_ECAPA // 4) / n
+        with torch.no_grad():
+            e = enc.encode_batch(torch.from_numpy(batch), torch.from_numpy(lens)).squeeze(1).float()
+        emb[near] = (e / e.norm(dim=-1, keepdim=True).clamp_min(1e-9)).numpy()
+    _savez(req['out'], segments=np.array(segs, dtype=np.float64).reshape(-1, 2), emb=emb)
+    return {'segments': len(segs), 'took_s': round(time.time() - t0, 2)}
+
+
 # ------------------------------------------------------------------ plumbing
 
 def _savez(path, **arrays):
@@ -632,7 +663,7 @@ def op_clip_window(req):
 
 
 OPS = {'video': op_video, 'clip_text': op_clip_text, 'clip_frames': op_clip_frames, 'audio': op_audio,
-       'clap_text': op_clap_text, 'clap_span': op_clap_span, 'ecapa': op_ecapa, 'clip_window': op_clip_window,
+       'clap_text': op_clap_text, 'clap_span': op_clap_span, 'ecapa': op_ecapa, 'ecapa_ranges': op_ecapa_ranges, 'clip_window': op_clip_window,
        'ping': lambda req: {'pong': True, 'loaded': sorted(_models)}}
 
 

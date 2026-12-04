@@ -78,7 +78,7 @@ def _needles(folder):
 
 
 def _lines(path):
-    with open(path, encoding='utf-8', errors='replace') as fh:
+    with open(path, encoding='utf-8-sig', errors='replace') as fh:
         yield from fh
 
 
@@ -132,23 +132,27 @@ def find_logs(folder, since, homes=None, sessions=None):
     every session whose own request names `folder` and that did not run inside the letitedit install folder."""
     needles = _needles(folder)
     found = []
-    for home in homes or _homes():
-        for engine, pattern in (('claude', '.claude/projects/*/*.jsonl'), ('codex', '.codex/sessions/*/*/*/*.jsonl')):
-            for path in home.glob(pattern):
-                try:
-                    if path.stat().st_mtime < since or path.stat().st_size > MAX_LOG_BYTES:
-                        continue
-                except OSError:
+    sources = [(engine, home, pattern) for home in homes or _homes()
+               for engine, pattern in (('claude', '.claude/projects/*/*.jsonl'),
+                                       ('codex', '.codex/sessions/*/*/*/*.jsonl'))]
+    if homes is None and (codex_home := os.environ.get('CODEX_HOME')):
+        sources.append(('codex', Path(codex_home), 'sessions/*/*/*/*.jsonl'))
+    for engine, home, pattern in sources:
+        for path in home.glob(pattern):
+            try:
+                if path.stat().st_mtime < since or path.stat().st_size > MAX_LOG_BYTES:
                     continue
-                if sessions is not None:
-                    if any(str(sid) and str(sid) in path.name for sid in sessions):
-                        found.append((engine, path))
-                    continue
-                if not _mentions(path, needles):
-                    continue
-                asked, cwd = _asked_about(path, engine, needles)
-                if asked and not _in_repo(cwd):
+            except OSError:
+                continue
+            if sessions is not None:
+                if any(str(sid) and str(sid) in path.name for sid in sessions):
                     found.append((engine, path))
+                continue
+            if not _mentions(path, needles):
+                continue
+            asked, cwd = _asked_about(path, engine, needles)
+            if asked and not _in_repo(cwd):
+                found.append((engine, path))
     # Headless ACP stores provider replies beside its run-owned control files. The project's runner record
     # names those files, so neither the person's Gemini home nor credentials need to be searched.
     base = Path(folder)
@@ -260,27 +264,59 @@ def claude_steps(path, since=0, until=None):
 
 
 def codex_steps(path, since=0, until=None):
-    """[{t, new, write, read, out, model}] per model call, from Codex's token_count records."""
-    rows, model = [], ''
+    """One row per Codex response. A thread total identifies the same response in both event families."""
+    native, snapshots, model = {}, {}, ''
     for line in _lines(path):
         try:
-            o = json.loads(line)
+            event = json.loads(line)
         except ValueError:
             continue
-        p = o.get('payload') or {}
-        if o.get('type') == 'turn_context' and p.get('model'):
-            model = p['model']
-        if o.get('type') != 'event_msg' or p.get('type') != 'token_count':
+        if not isinstance(event, dict):
             continue
-        last = (p.get('info') or {}).get('last_token_usage') or {}
-        t = _ts(o.get('timestamp'))
-        if t is None or t < since or (until and t > until) or not last.get('input_tokens'):
+        kind, payload = event.get('type'), event.get('payload') or {}
+        if kind == 'turn_context':
+            model = payload.get('model') or model
+        if kind == 'token_usage_record':
+            usage = payload.get('usage') or {}
+            cumulative = payload.get('thread_token_usage') or {}
+            response_id = payload.get('response_id')
+        elif kind == 'event_msg' and payload.get('type') == 'token_count':
+            info = payload.get('info') or {}
+            usage = info.get('last_token_usage') or {}
+            cumulative = info.get('total_token_usage') or {}
+            response_id = None
+        else:
             continue
-        cached = int(last.get('cached_input_tokens') or 0)
-        rows.append({'t': t, 'new': int(last.get('input_tokens') or 0) - cached,
-                     'write': int(last.get('cache_write_input_tokens') or 0), 'read': cached,
-                     'out': int(last.get('output_tokens') or 0), 'model': model})
-    return rows
+        t = _ts(event.get('timestamp'))
+        if t is None or not (usage.get('input_tokens') or usage.get('output_tokens')):
+            continue
+        cached = int(usage.get('cached_input_tokens') or 0)
+        row = {'t': t, 'new': int(usage.get('input_tokens') or 0) - cached,
+               'write': int(usage.get('cache_write_input_tokens') or 0), 'read': cached,
+               'out': int(usage.get('output_tokens') or 0), 'model': model}
+        total = cumulative.get('total_tokens')
+        if total is None and cumulative:
+            total = json.dumps(cumulative, sort_keys=True)
+        if kind == 'token_usage_record':
+            native.setdefault(response_id or (t, total), (total, row))
+        else:
+            # Old logs can lack cumulative usage. Equal last usage alone does
+            # not identify a response, so only collapse copies at the same time.
+            key = total if total is not None else (t, json.dumps(usage, sort_keys=True))
+            snapshots.setdefault(key, row)
+
+    rows = [row for _, row in native.values()]
+    if not native:
+        rows = list(snapshots.values())
+    else:
+        native_totals = {total for total, _ in native.values()}
+        if None not in native_totals:
+            # A rollout can start with an older CLI and be resumed by one that
+            # writes native records. Keep distinct legacy snapshots in that case.
+            rows.extend(row for total, row in snapshots.items()
+                        if isinstance(total, (int, str)) and total not in native_totals)
+    return sorted((row for row in rows if since <= row['t'] and (until is None or row['t'] <= until)),
+                  key=lambda row: row['t'])
 
 
 def _done_stage(line):

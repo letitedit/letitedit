@@ -18,6 +18,7 @@
 // Review: the window, its keys, playing and stepping through the video, the buttons.
 // (Split out of reviewmode.cpp; the classes are declared in reviewwindow.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "reviewwindow.h"
 #include "letitedit/player/renderedpreview.h"
 
@@ -410,7 +411,7 @@ void ReviewWindow::buildSettingsPopup()
     settingsBox->addWidget(m_listenSwitch);
     auto pauseRow = new QHBoxLayout;
     pauseRow->addWidget(new QLabel(tr("Pause that ends a note:")));
-    m_pauseBox = new QComboBox;
+    m_pauseBox = PanelWheel::protect(new QComboBox);
     m_pauseBox->setObjectName(QStringLiteral("reviewPause"));
     for (int ms : {1000, 1500, 2000, 3000})
         m_pauseBox->addItem(ms == kNotePauseMs ? tr("%1 seconds (usual)").arg(ms / 1000.0)

@@ -119,6 +119,8 @@ LEASE_FILE = 'session-runner.lease'
 FORMAT = 'letitedit-session-runner/1'
 TRANSPORTS = ('claude', 'codex', 'antigravity')
 CARRY_ONS = 2                     # the editor's ordinary carry-ons per stage conversation (ainewvideocarry.h)
+AHEAD_LIMIT_S = 30 * 60            # a ceiling for a turn that only takes in manuals
+AHEAD_TRIES = 2                   # times a message of manuals (stage_start's `ahead`) is tried before they go to calls
 PHASE_LIMIT_S = 4 * 3600          # a ceiling for one turn, not a done signal: past it the run stops
 SWITCHES = 1                      # model switches a phase may make (T319 rule 3: at most once a phase)
 SETTLE_S = 600                    # before a retry: how long to wait for the earlier attempt's own clean-up
@@ -152,6 +154,19 @@ def signin_line(engine, said):
     words = ' '.join(str(said or '').split())[:200]
     return (f'{name} is not signed in on this PC' + (f' (it said: "{words}")' if words else '') +
             f'. Sign in to {name} again, then run this again.')
+
+
+def uncollected_line(work):
+    """What a stopped turn left unanswered, as a sentence after the reason it stopped ('' when only results the runner
+    has read are left)."""
+    if 'unreadable' in work:
+        return ' Its record of unfinished tool calls could not be read.'
+    calls = [call for bucket in ('inflight', 'pending') for call in (work.get(bucket) or {}).values()]
+    if not calls:
+        return ''
+    names = ', '.join(dict.fromkeys(str(c.get('tool') or 'a tool').split('__')[-1] for c in calls))
+    return (f" It stopped before collecting the result{'s' if len(calls) > 1 else ''} of {len(calls)} tool "
+            f"call{'s' if len(calls) > 1 else ''}: {names}.")
 
 
 def enabled():
@@ -790,7 +805,7 @@ class Runner:
             return None
         return None
 
-    def _bundle(self, phase, state=None, end_turn_after=None, by_step=False, step_from=None, sent=None):
+    def _bundle(self, phase, state=None, end_turn_after=None, by_step=False, step_from=None, sent=None, ahead=True):
         from letitedit.app import stage_start
         stop = self.stop_after if phase == self.stop_phase else None
         entry = (state or {}).get('phases', {}).get(phase) or {}
@@ -806,7 +821,8 @@ class Runner:
                                  max_bytes=getattr(self._transport(), 'START_BUNDLE_BYTES', stage_start.MAX_BYTES),
                                  handover=handover, stop_after=stop,
                                  end_turn_after=end_turn_after, tools=self._tools(phase), by_step=by_step,
-                                 step_from=step_from, sent=sent, **({'evidence': evidence} if evidence else {}))
+                                 step_from=step_from, sent=sent, **({'evidence': evidence} if evidence else {}),
+                                 **({'ahead': ahead} if self.engine == 'antigravity' else {}))
 
     def _code_checks(self, state, entry):
         """T345 C3: before the review phase's first message, the review bundle's measured checks (P3's code checks
@@ -845,6 +861,10 @@ class Runner:
         """The letitedit tools the phase's tool server offers (its tool profile and the request's extras, as _mcp_env
         starts it), or None with tool profiles off."""
         from letitedit.app import stage_start
+        if self.engine == 'antigravity':
+            from letitedit.app import antigravity_budget
+            from letitedit.server import tool_profiles
+            return tool_profiles.tools_for(antigravity_budget.profile(phase), self._tool_extras())
         if not stage_start.first_message_on():        # the index is scoped only with T342's switch on
             return None
         try:
@@ -854,6 +874,35 @@ class Runner:
             return tool_profiles.tools_for(self._spec(phase)['tools'], self._tool_extras())
         except Exception:  # noqa: BLE001 - an unreadable profile means the full index, never a refused start
             return None
+
+    def _unread(self, entry):
+        """Antigravity: the required reading (stage_start's `reading`: the manuals its messages ahead hold, or leave to
+        calls) that its own record of the session doesn't show arriving whole, as one thing still missing, or []. agy
+        cuts long replies, and an AI can skip a call: a unit is never accepted as done on reading that didn't happen,
+        nor when what it had to read can't be told."""
+        session_id = entry.get('session_id')
+        if self.engine != 'antigravity' or not session_id:
+            return []
+        from letitedit.app import antigravity_reading
+        log = self._session_log(session_id)
+        saved = self.work_dir / 'antigravity-sessions' / session_id / 'initial-bundle.json'
+        try:
+            required = json.loads(saved.read_text(encoding='utf-8-sig'))['reading']
+        except (OSError, ValueError, KeyError, TypeError):
+            required = None
+        if not log or not isinstance(required, list):
+            entry['reading'] = {'parts': None, 'unread': None}
+            return ['the record of what this session had to read and did read (it is gone or damaged, so the work '
+                    'can\'t be accepted from it)']
+        if entry.get('later_sent'):
+            required = required + (entry.get('later_reading') or [])
+        taken = self._transport().taken(log)
+        left = antigravity_reading.unread([row for row in required if row.get('message') not in taken], log)
+        entry['reading'] = {'parts': len(required), 'unread': left}
+        if not left:
+            return []
+        return ['required reading that did not arrive whole (make each call, read it IN FULL, check this work against it '
+                'and fix what it requires): ' + ', '.join(left)]
 
     @staticmethod
     def _later_due(entry):
@@ -867,7 +916,12 @@ class Runner:
                 f'guide sections were not with you yet; they are attached below. Check every {step} change already '
                 'made against them, fix what they require, then end your turn.')
 
-    def _step_text(self, phase, entry, pending, recovered=False):
+    def _reading_text(self, phase, unread):
+        """Antigravity: the carry-on while a later step's message waits for the reading of the one before it."""
+        return (f'Before the {self._title(phase)} goes on: ' + '; '.join(unread) + '. Do only this, then end your turn: '
+                'the next step comes in the next message.')
+
+    def _step_text(self, phase, entry, pending, recovered=False, unread=()):
         """T342: the carry-on while the phase's first step isn't done and the next step's attachments are still due:
         it asks for that step only, never the phase's later outputs (their skills haven't come yet)."""
         title = self._title(phase)
@@ -879,6 +933,7 @@ class Runner:
         lines.append(f'The {step} step of the {title} is not done yet on the saved files. Finish the {step} '
                      f'step only, as the first message says, then end your turn: the {following} step\'s own skills '
                      'come with the next message. Any skill this step needs now, read IN FULL with the Skill tool.')
+        lines += [f'Also: {gap}.' for gap in unread]
         if pending:
             lines.append('An export of the video is still running: collect it (letitedit_export_job) before ending '
                          'your turn.')
@@ -902,9 +957,101 @@ class Runner:
         self._save(state)
         return confirmed
 
+    def _refused(self, state, phase, said, api_error=None, session=None, recovering=False):
+        """A failed turn that says the AI's limit is reached or its sign-in is needed stops the run, with the calls it
+        left unanswered (session's ledger) named beside that. recovering: it was the session's one recovery turn, which
+        the account refused: a retry may have it again."""
+        from letitedit.app import ai_clis
+        kind = ai_clis.failure_kind(said, api_error)
+        if kind not in ('limit', 'signin'):
+            return
+        detail, left = {'phase': phase}, ''
+        if session is not None and self.engine in ('codex', 'antigravity'):
+            work = session.reconcile(self._job_result)
+            if work:
+                detail['unresolved'], left = work, uncollected_line(work)
+        if recovering:
+            state['phases'][phase].pop('work_recovery', None)
+        if kind == 'limit':
+            line = ai_clis.limit_line(said) or 'The AI hit a usage limit.'
+            if left and not line.endswith(('.', '!', '?')):     # its words may be cut short, or end without a stop
+                line += '.'
+            self._stop(state, 'usage_limit', line + left, **detail)
+        self._stop(state, 'signin', signin_line(self.engine, said) + left, said=said.strip()[:300],
+                   api_error=api_error, **detail)
+
+    def _ahead(self, state, entry, phase, session, messages):
+        """Antigravity: a bundle's `ahead` messages (the manuals its message has no room for), each a turn of its own
+        before that message: there is no work to start until the last one is in. One the session took isn't sent
+        again (a retry), one that failed twice isn't tried again. Returns whether it took every one whole; if not, the
+        caller leaves the manuals to calls (the reading gate)."""
+        if not messages:
+            return True
+        from letitedit.app import stage_start
+        transport, session_id = self._transport(), entry['session_id']
+        for message in messages:
+            stage_start.verify(message)
+            log = self._session_log(session_id)
+            if message['sha256'] in transport.taken(log):
+                continue
+            if transport.attempts(log, message['sha256']) >= AHEAD_TRIES:
+                return False
+            entry['ahead'] = list(dict.fromkeys([*(entry.get('ahead') or []), message['sha256']]))
+            self._save(state)                   # first: a retry may send this message again, whatever becomes of it
+            session.reading_only = True         # whatever the AI tries in this turn, nothing is edited before it has read
+            try:
+                sent = session.send(message['request'])
+                outcome = {'ended': 'exit'} if sent is None else session.turn(AHEAD_LIMIT_S, check=self.check)
+            finally:
+                session.reading_only = False
+            self._created(state, entry, session, session_id, phase)
+            row = state['sessions'][-1]
+            usage = outcome.get('usage') or {}
+            count = usage.get('total_tokens') or usage.get('totalTokens') or 0
+            row['tokens_total'] = (row.get('tokens_total') or 0) + count
+            row['ahead'] = (row.get('ahead') or 0) + 1
+            self._save(state)
+            said = str(outcome.get('text') or '')
+            if outcome['ended'] == 'limit':
+                self._stop(state, 'turn_limit', f'The AI took more than {AHEAD_LIMIT_S // 60} minutes to read its manuals, so '
+                           'nothing was edited. Try again: it carries on from here.', phase=phase)
+            if outcome.get('is_error') and outcome['ended'] == 'result' and outcome.get('subtype') != 'uncollected_work':
+                self._refused(state, phase, said, outcome.get('api_error'))
+            if sent is None or session.stopped():       # never the work's own message to a program that has ended: it could
+                #                                         not be told from one that arrived, and is never sent twice
+                self._stop(state, 'ai_failed', 'The AI program ended before its work began, so nothing was edited. '
+                           'Try again: it carries on from here.', phase=phase)
+            if outcome['ended'] != 'result' or message['sha256'] not in transport.taken(self._session_log(session_id)):
+                return False
+        return True
+
+    def _by_calls(self, state, entry, phase, session_id, **kw):
+        """The first message made again with its manuals left to calls, when the session didn't take them whole."""
+        from letitedit.app import stage_start
+        try:
+            bundle = self._bundle(phase, state, ahead=False, **kw)
+        except stage_start.IncompleteStart as e:
+            self._stop(state, 'start_incomplete', f'The {phase} phase\'s first message could not be made in full: '
+                       f'{e} Nothing was cut.')
+        entry.update(bytes=bundle['bytes'], sha256=bundle['sha256'])
+        self._save_initial_bundle(session_id, bundle)
+        self._save(state)
+        return bundle
+
+    def _ahead_of_later(self, state, entry, session, text):
+        """The next step's `ahead` messages, then the text that starts it: with the reading calls added when one
+        failed."""
+        from letitedit.app import stage_start
+        phase, messages, rows = self._later_ahead
+        if self._ahead(state, entry, phase, session, messages):
+            return text
+        return stage_start.reading_text([row for row in rows if row.get('message')]) + '\n' + text
+
     def _send(self, state, entry, session, text, later):
         """Send one message; with the next step's attachments in it, wait for its echo and confirm them. Returns
         whether the program took it."""
+        if later:
+            text = self._ahead_of_later(state, entry, session, text)
         seen = len(session.replayed)
         digest = session.send(text)
         if self.engine == 'codex':
@@ -937,6 +1084,9 @@ class Runner:
             self._save(state)
             return text, False
         entry['later_bytes'], entry['later_skills'] = len(later.encode('utf-8')), bundle['later']['skills']
+        if bundle['later'].get('reading'):
+            entry['later_reading'] = bundle['later']['reading']
+        self._later_ahead = phase, bundle['later'].get('ahead') or [], bundle['later'].get('reading') or []
         return text + '\n\n' + later, True
 
     def _picked(self, phase, role=None):
@@ -1008,15 +1158,21 @@ class Runner:
         if self.rounds and phase == ROUND_UNIT:      # T363: the bundle's reply says the round's conversation ends
             from letitedit.review import review_bundle
             env[review_bundle.ROUND_SESSIONS_ENV] = '1'
-        if tool_profiles.enabled():
+        if self.engine == 'antigravity':
+            from letitedit.app import antigravity_budget
+            env.update(antigravity_budget.environment(phase, self._tool_extras()))
+        elif tool_profiles.enabled():
             profile = self._spec(phase)['tools']
             env.update(tool_profiles.mcp_env(profile, self._tool_extras()))
         return env
 
     def _tool_extras(self):
         from letitedit.server import tool_profiles
-        if self.engine in ('codex', 'antigravity'):
+        if self.engine == 'codex':
             return tool_profiles.all_tools()
+        if self.engine == 'antigravity':            # no Python route to a tool its set leaves out
+            from letitedit.app import stage_start
+            return [*stage_start.look_tools(self.request, self.project), *tool_profiles.extras_for(self.request)]
         return tool_profiles.extras_for(self.request)
 
     def instance(self):
@@ -1092,7 +1248,8 @@ class Runner:
         folder = self.work_dir / phase
         folder.mkdir(parents=True, exist_ok=True)
         policy, file_env = self._stage_files(session_id)
-        server_env = {**self._mcp_env(phase), **file_env}
+        # named here as for the other engines: the tool server must not depend on the program passing its own variables on
+        server_env = {'LETITEDIT_INSTANCE': self.instance(), **self._mcp_env(phase), **file_env}
         if self.engine == 'codex':
             server_env = {'LETITEDIT_ROOT': str(root), 'LETITEDIT_INSTANCE': self.instance(),
                           **self.env, **server_env}
@@ -1360,14 +1517,15 @@ class Runner:
             saved.write_text(json.dumps(bundle), encoding='utf-8')
 
     def _run_phase(self, state, phase, tool_args):
-        from letitedit.app import ai_clis, new_video_carry, stage_start
+        from letitedit.app import new_video_carry, stage_start
         entry = state['phases'].setdefault(phase, {'state': None, 'turns': 0, 'carry_ons': 0, 'sessions': []})
         self._handoff_before(state, phase)       # T354: the hand-off this sub-step starts from, checked first
         need_full = False
         work = {}
         if self.engine in ('codex', 'antigravity') and entry.get('session_id'):
             transport = self._transport()
-            if self.engine == 'antigravity' and transport.uncertain_delivery(self._session_log(entry['session_id'])):
+            if self.engine == 'antigravity' and transport.uncertain_delivery(self._session_log(entry['session_id']),
+                                                                             entry.get('ahead') or ()):
                 self._stop(state, 'start_unconfirmed',
                            'Antigravity was interrupted without confirming the complete prompt. Its saved session '
                            'must be reconciled before retrying; the edit will not be repeated automatically.', phase=phase)
@@ -1380,6 +1538,9 @@ class Runner:
         done, missing = self._own_turn(entry, phase, done, missing)
         # the files are the test, whatever an attempt got to; but never while a later step's attachments are due
         # (T342: the AI went on past its step without them, so it checks its work against them first)
+        unread = self._unread(entry) if entry.get('state') in ('launching', 'created', 'acked') else []
+        if unread:
+            done, missing = False, missing + unread
         checking = done and self._later_due(entry)
         if done and not checking and not need_full and not work and not self._pending():
             gaps = self._close_unit(state, entry, phase)
@@ -1403,6 +1564,7 @@ class Runner:
             step_split = stage_start.step_split(phase, self.project)
             split = split or step_split
             entry['split_after'] = split
+            by_step = step_split is not None and split == step_split
             if phase == self._unit_first(CODE_CHECKS_PHASE):
                 self._code_checks(state, entry)
             try:
@@ -1411,8 +1573,7 @@ class Runner:
                     bundle = json.loads(saved.read_text(encoding='utf-8-sig'))
                     stage_start.verify(bundle)
                 else:
-                    bundle = self._bundle(phase, state, end_turn_after=split,
-                                          by_step=step_split is not None and split == step_split)
+                    bundle = self._bundle(phase, state, end_turn_after=split, by_step=by_step)
             except stage_start.IncompleteStart as e:
                 self._stop(state, 'start_incomplete', f'The {phase} phase\'s first message could not be made in full: '
                            f'{e} Nothing was cut.')
@@ -1420,13 +1581,14 @@ class Runner:
                          session_id=entry.get('session_id') or str(uuid.uuid4()))
             self._save_initial_bundle(entry['session_id'], bundle)
             for key in ('later_step', 'later_from', 'later_sent', 'first_attached', 'later_bytes', 'later_skills',
-                        'later_unconfirmed', 'split_sent', 'recheck'):
+                        'later_unconfirmed', 'split_sent', 'recheck', 'later_reading'):
                 entry.pop(key, None)
             if checking:                    # done on the files, attachments due, no session to carry on: the whole
                 entry['recheck'] = True     # start goes out, then a check of the work already done
             if bundle.get('later'):
                 entry.update(later_step=bundle['later']['step'], later_from=bundle.get('step'),
-                             first_attached=[item['name'] for item in bundle['attachments']])
+                             first_attached=[item['name'] for item in bundle['attachments']]
+                             + list(bundle.get('on_demand') or ()))
             self._save(state)
         session_id = entry['session_id']
         entry['state'] = 'launching'
@@ -1442,9 +1604,10 @@ class Runner:
         state.setdefault('processes', []).append({'pid': session.pid, 'stamp': _stamp(session.pid)})
         self._save(state)
         try:
-            seen = len(session.replayed)
             later = False
             recovery_work, recovery_text = {}, None
+            if (not resume or need_full) and not self._ahead(state, entry, phase, session, bundle.get('ahead') or []):
+                bundle = self._by_calls(state, entry, phase, session_id, end_turn_after=split, by_step=by_step)
             if need_full:
                 text = bundle['request']
             elif work:
@@ -1454,12 +1617,17 @@ class Runner:
                 text, later = self._with_later(state, entry, phase, entry['later_step'],
                                                self._check_text(phase, entry['later_step']))
             elif resume and self._later_due(entry) and self._turn_role(phase)[1] == entry.get('split_after'):
-                text = self._step_text(phase, entry, self._pending(), recovered=True)
+                text = self._step_text(phase, entry, self._pending(), recovered=True, unread=unread)
+            elif resume and unread and self._later_due(entry):
+                text = self._reading_text(phase, unread)
             elif resume:
                 text, later = self._with_later(state, entry, phase, self._turn_role(phase)[1],
                                                self._carry_text(phase, missing, self._pending(), recovered=True))
             else:
                 text = bundle['request']
+            if later:
+                text = self._ahead_of_later(state, entry, session, text)
+            seen = len(session.replayed)
             digest = session.send(text)          # None: the program ended first (handled as an exit)
             sent = digest is not None
             echo = session.wait_echo(seen, ECHO_WAIT_S, check=self.check) if sent else None
@@ -1507,7 +1675,17 @@ class Runner:
                 if recovery_work and outcome['ended'] == 'result' and not outcome.get('is_error') and \
                         recovery_text in self._transport().user_texts(self._session_log(session_id)):
                     session.acknowledge_recovery(recovery_work)
+                recovering = bool(recovery_work)
                 recovery_work, recovery_text = {}, None
+                said = str(outcome.get('text') or '')
+                failed = (outcome.get('is_error') and outcome['ended'] == 'result' and
+                          not (self.engine in ('codex', 'antigravity') and outcome.get('subtype') == 'uncollected_work')) \
+                    or outcome.get('api_error')
+                if failed and outcome['ended'] != 'limit':
+                    # T352: a failed API call (Claude Code names it on the message, even when its result says
+                    # "success") is the turn's answer: a sign-in or a limit stops the run, never a carry-on and never
+                    # a recovery turn for the calls it cut off
+                    self._refused(state, phase, said, outcome.get('api_error'), session, recovering)
                 work = self._check_unresolved(state, phase, session_id, session)
                 if work:
                     text = self._work_recovery_text(state, entry, phase, session_id, work)
@@ -1516,24 +1694,12 @@ class Runner:
                     sent = self._send(state, entry, session, text, False)
                     self.note('Asked the AI to collect its unfinished tool calls in the same session.')
                     continue
-                said = str(outcome.get('text') or '')
                 if outcome['ended'] == 'limit':
                     self._stop(state, 'turn_limit', f'The AI\'s turn ran past {PHASE_LIMIT_S // 3600} hours.',
                                phase=phase)
-                if (outcome.get('is_error') and outcome['ended'] == 'result' and
-                        not (self.engine in ('codex', 'antigravity') and outcome.get('subtype') == 'uncollected_work')) or outcome.get('api_error'):
-                    # T352: a failed API call (Claude Code names it on the message, even when its result says
-                    # "success") is the turn's answer: a sign-in or a limit stops the run, never a carry-on
-                    kind = ai_clis.failure_kind(said, outcome.get('api_error'))
-                    if kind == 'limit':
-                        self._stop(state, 'usage_limit', ai_clis.limit_line(said) or 'The AI hit a usage limit.',
-                                   phase=phase)
-                    if kind == 'signin':
-                        self._stop(state, 'signin', signin_line(self.engine, said), phase=phase,
-                                   said=said.strip()[:300], api_error=outcome.get('api_error'))
-                    if self.engine in ('codex', 'antigravity'):
-                        self._stop(state, 'ai_failed', said.strip()[:1000] or 'Codex could not finish this turn.',
-                                   phase=phase)
+                if failed and self.engine in ('codex', 'antigravity'):
+                    self._stop(state, 'ai_failed', said.strip()[:1000] or 'Codex could not finish this turn.',
+                               phase=phase)
                 blocker = new_video_carry.plain_blocker(said)
                 if blocker:
                     self._stop(state, 'blocked', blocker, phase=phase)
@@ -1547,6 +1713,9 @@ class Runner:
                 self._marks()
                 done, missing, newest = self._outputs(phase)
                 done, missing = self._own_turn(entry, phase, done, missing)
+                unread = self._unread(entry)
+                if unread:
+                    done, missing = False, missing + unread
                 checking = done and self._later_due(entry)
                 if done and not pending and not checking and entry.pop('recheck', False):
                     self._save(state)
@@ -1560,7 +1729,7 @@ class Runner:
                     self._phase_done(state, entry, phase, newest)
                     self.note(f"The {self._display_title(phase)} is done.")
                     return
-                if not done and not pending and self._round_over(entry, phase):
+                if not done and not pending and not unread and self._round_over(entry, phase):
                     # T363: this session's critic round is done and rounds are left: the next round starts in a
                     # fresh session from a hand-off checked in code; a gap is asked for here first
                     gaps = self._close_round(state, entry, phase, said, session_id)
@@ -1575,7 +1744,7 @@ class Runner:
                     step = entry['later_step']
                     role = self._step_role(phase, step)
                 split = entry.get('split_after')
-                if split and step != split and not entry.get('split_sent') and not pending \
+                if split and step != split and not entry.get('split_sent') and not pending and not unread \
                         and outcome['ended'] != 'exit' and session.alive():
                     # the step before the switch is done on the files: the next step is its own turn, on its own
                     # model, in the same conversation (not a carry-on)
@@ -1601,7 +1770,9 @@ class Runner:
                 entry['carry_ons'] = carry_ons
                 self._save(state)
                 if self._later_due(entry) and not checking and step == entry.get('split_after'):
-                    text, later = self._step_text(phase, entry, pending), False     # the first step only
+                    text, later = self._step_text(phase, entry, pending, unread=unread), False     # the first step only
+                elif unread and split and step != split and not entry.get('split_sent'):
+                    text, later = self._reading_text(phase, unread), False      # the next step waits for it
                 else:
                     text, later = self._with_later(state, entry, phase, step,
                                                    self._check_text(phase, step) if checking and not pending
@@ -1613,13 +1784,15 @@ class Runner:
                     row['ended'] = _now()
                     began = self._session_log(session_id) is not None or resume
                     if not began:
-                        text, later = bundle['request'], False
+                        text, later = bundle['request'], False      # (its messages ahead too, once it is launched)
                     state['processes'] = [p for p in state.get('processes') or [] if p.get('pid') != session.pid]
                     keep = row.get('role')            # an exit is no model switch: the same role carries on
                     session, model, effort = self._launch(phase, session_id, began, tool_args, role=keep)
                     row = self._session_row(state, phase, session_id, began, model, effort, role=keep)
                     state['processes'].append({'pid': session.pid, 'stamp': _stamp(session.pid)})
                     self._save(state)
+                    if not began:
+                        self._ahead(state, entry, phase, session, bundle.get('ahead') or [])
                 sent = self._send(state, entry, session, text, later)
                 self.note(f"Asked the AI to finish the {self._display_title(phase)} "
                           f'({carry_ons} of {CARRY_ONS}).')
@@ -1772,6 +1945,15 @@ class Runner:
         entry['sessions'].append(session_id)
         state.setdefault('processes', []).append({'pid': session.pid, 'stamp': _stamp(session.pid)})
         self._save(state)
+        try:
+            if not self._ahead(state, entry, unit, session, bundle.get('ahead') or []):
+                bundle = self._by_calls(state, entry, unit, session_id)
+        except BaseException:               # the caller only ends the session before this one
+            row['ended'] = _now()
+            row['exit'] = session.close()
+            state['processes'] = [p for p in state.get('processes') or [] if p.get('pid') != session.pid]
+            self._save(state)
+            raise
         seen = len(session.replayed)
         digest = session.send(bundle['request'])
         sent = digest is not None
@@ -1814,7 +1996,11 @@ class Runner:
                             self._settle(state)
                         state['status'] = 'running'
                         self._save(state)
-                    self._run_phase(state, phase, tool_args)
+                    from letitedit.app import antigravity_budget
+                    try:
+                        self._run_phase(state, phase, tool_args)
+                    except antigravity_budget.PromptTooLarge as error:
+                        self._stop(state, 'prompt_too_large', str(error), phase=phase)
                 if phase == target:
                     break
             finished = self._next_phase(state) is None or (self.stop_phase and

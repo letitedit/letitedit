@@ -18,6 +18,7 @@
 // Dub this video: the language and voice, then the request to the AI.
 // (Split out of lefeatures.cpp; what it shares with it is in featurehelpers.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "featurehelpers.h"
 
 namespace LeFeatures {
@@ -42,7 +43,7 @@ public:
                                         "Undo takes the dub back."),
                                      this));
         auto form = new QFormLayout;
-        m_language = new QComboBox(this);
+        m_language = PanelWheel::protect(new QComboBox(this));
         m_language->setObjectName(QStringLiteral("dubLanguage"));
         const QList<QPair<QString, QString>> languages{{tr("Spanish"), "es"},       {tr("French"), "fr"},
                                                        {tr("Italian"), "it"},       {tr("Portuguese"), "pt"},
@@ -53,13 +54,13 @@ public:
             m_language->addItem(l.first, l.second);
         m_language->setCurrentIndex(qMax(0, m_language->findData(leSettings().value("dub/language", "es").toString())));
         form->addRow(tr("Into"), m_language);
-        m_voice = new QComboBox(this);
+        m_voice = PanelWheel::protect(new QComboBox(this));
         m_voice->setObjectName(QStringLiteral("dubVoice"));
         m_voice->addItem(tr("A man's voice"), QStringLiteral("male"));
         m_voice->addItem(tr("A woman's voice"), QStringLiteral("female"));
         m_voice->setCurrentIndex(qMax(0, m_voice->findData(leSettings().value("dub/gender", "male").toString())));
         form->addRow(tr("Voice"), m_voice);
-        m_original = new QComboBox(this);
+        m_original = PanelWheel::protect(new QComboBox(this));
         m_original->setObjectName(QStringLiteral("dubOriginal"));
         m_original->addItem(tr("Quieter underneath (recommended)"), QStringLiteral("lower"));
         m_original->addItem(tr("Silent"), QStringLiteral("mute"));

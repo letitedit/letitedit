@@ -34,6 +34,7 @@ from letitedit.core import paths as _paths  # noqa: E402  (the install folder an
 from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
+import contextlib
 import difflib
 import hashlib
 import io
@@ -110,15 +111,23 @@ SPEAKER_DEFAULTS = {
 class _GpuLock:
     """One heavy model job at a time across processes on this PC (a lock file under the index cache)."""
 
+    def __init__(self, wait_s=None):
+        self.wait_s = wait_s
+
     def __enter__(self):
         GPU_LOCK.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(GPU_LOCK, 'a+b')
+        t0 = time.monotonic()
         while True:
             try:
                 self.fh.seek(0)
                 host.lock_byte(self.fh)
                 return self
             except OSError:
+                if self.wait_s is not None and time.monotonic()-t0 >= self.wait_s:
+                    self.fh.close()
+                    import letitedit.core.render_lock as render_lock
+                    raise render_lock.Busy('another model job is running') from None
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
@@ -159,11 +168,26 @@ class _Worker:
             raise RuntimeError('model worker did not start: ' + _log_tail())
         self.hello = hello
 
-    def ask(self, op, **req):
-        import letitedit.core.first_use as first_use                            # first use: the models environment + the op's models
-        first_use.need_for_python(MODELS_PY, INDEX_OP_MODELS.get(op, ()), feature=f'index ({op})')
+    @contextlib.contextmanager
+    def _turn(self, wait_s):
         import letitedit.core.render_lock as render_lock
-        with render_lock.model_slot(f'index {op}'), self.lock, _GpuLock():     # the PC render lock first
+        if not self.lock.acquire(timeout=-1 if wait_s is None else max(0, wait_s)):
+            raise render_lock.Busy('another model job of this program is running')
+        try:
+            yield
+        finally:
+            self.lock.release()
+
+    def ask(self, op, *, wait_s=None, fetch=True, **req):
+        """wait_s: how long to wait for a busy PC before render_lock.Busy. fetch=False: an error, never a first-use
+        download, when something is not on this PC."""
+        import letitedit.core.first_use as first_use                            # first use: the models environment + the op's models
+        if fetch:
+            first_use.need_for_python(MODELS_PY, INDEX_OP_MODELS.get(op, ()), feature=f'index ({op})')
+        elif not first_use.ready(MODELS_PY, INDEX_OP_MODELS.get(op, ())):
+            raise RuntimeError('the model is not on this PC')
+        import letitedit.core.render_lock as render_lock
+        with render_lock.model_slot(f'index {op}', wait_s), self._turn(wait_s), _GpuLock(wait_s):     # the PC render lock first
             self._start()
             rid = self.next
             self.next += 1
@@ -210,7 +234,7 @@ def _log_tail(n=1500):
 INDEX_OP_MODELS = {'video': ['clip-vit-b-32', 'opencv-zoo-faces-tracking'], 'clip_text': ['clip-vit-b-32'],
                    'clip_frames': ['clip-vit-b-32'], 'audio': ['clap-htsat-unfused'],
                    'clap_text': ['clap-htsat-unfused'], 'clap_span': ['clap-htsat-unfused'],
-                   'ecapa': ['spkrec-ecapa-voxceleb']}
+                   'ecapa': ['spkrec-ecapa-voxceleb'], 'ecapa_ranges': ['spkrec-ecapa-voxceleb']}
 _worker = _Worker()
 
 
@@ -1273,25 +1297,56 @@ def _speaker_voice_embeddings(flist, info, st):
     return per_file, all_emb, all_dur, owners
 
 
-def _speaker_assignments(count, ids, labels, owners, per_file, reg_names, seg_sim, st):
+def _atomic_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'{path.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        tmp.write_text(json.dumps(data), encoding='utf-8')
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def acoustic_file(f, key):
+    return INDEX / 'voice' / f'{_key(f)}-acoustic-v2-{key}.json'
+
+
+def _speaker_assignments(count, ids, labels, owners, per_file, reg_names, scores, st):
+    from letitedit.footage import speaker_confidence
     # per-file assignments (saved for speaker_words)
-    words_out = {}
+    words_out, turns = {}, {}
     owner_index = {o: i for i, o in enumerate(owners)}
     for f, d in per_file.items():
-        segs = []
-        for kk, (a, b, i0, i1) in enumerate(d['segs']):
-            gi = owner_index[(f, kk)]
-            segs.append([a, b, ids[labels[gi]], round(float(seg_sim[gi]), 3)])
-        _assign_file(f).parent.mkdir(parents=True, exist_ok=True)
-        _assign_file(f).write_text(json.dumps({'file': f, 'segments': segs, 'settings': {**st, 'count': count},
-                                               'updated': time.strftime('%Y-%m-%d %H:%M:%S')}), encoding='utf-8')
+        spans = [(a, b) for a, b, _, _ in d['segs']]
+        indices = [owner_index[(f, kk)] for kk in range(len(spans))]
+        speakers = [ids[labels[i]] for i in indices]
+        key = hashlib.sha1(json.dumps(spans).encode()).hexdigest()[:12]
+        cache = acoustic_file(f, key)
+        signatures = None
+        if cache.is_file():
+            try:
+                signatures = json.loads(cache.read_text(encoding='utf-8-sig'))
+            except (ValueError, OSError):
+                pass
+        if signatures is None or len(signatures) != len(spans):
+            signatures = speaker_confidence.file_signatures(f, spans, FFMPEG) if len(ids) > 1 else [None]*len(spans)
+            if any(signatures):
+                _atomic_json(cache, signatures)
+        rows = speaker_confidence.assess(spans, speakers, scores[indices], ids, signatures, float(st['min_segment_s']),
+                                         speaker_confidence.overlapping_words(d['words']))
+        turns[f] = rows
+        segs = [[r['start'], r['end'], r['id'], r['similarity'], r] for r in rows]
+        _atomic_json(_assign_file(f), {'file': f, 'segments': segs,
+                                      'words': [{k:w[k] for k in ('w','s','e')} for w in d['words']],
+                                      'settings': {**st, 'count': count},
+                                      'updated': time.strftime('%Y-%m-%d %H:%M:%S')})
         ww = _words_with_speakers(d['words'], segs)
         for w in ww:
             nm = reg_names.get(w['speaker']) if w['speaker'] else None
             if nm:
                 w['name'] = nm
         words_out[f] = ww
-    return words_out, owner_index
+    return words_out, owner_index, turns
 
 
 def _speaker_summaries(E, cents, dur, flist, id_sims, ids, info, k, labels, owner_index, owners, per_file,
@@ -1442,7 +1497,10 @@ def speakers(files, count=None, names=None, faces=True, out_dir=None, method=Non
 
     Returns {speakers: [{id, name, seconds, segments, spans: [[file, start, end]], sample_words}], faces: [{id,
     name, detections, samples: [image paths], spans}], faces_sheet, words: {file: [{w, s, e, speaker, name}]},
-    settings, defaults, info}.
+    turns: {file: [{start, end, id, sure, reasons, similarity, runner_up, pitch_hz, distances?}]},
+    settings, defaults, info}. The model scores are similarities. Distances compare voiced pitch and spectral
+    bands with other reference turns in the same file. `sure` is about a turn as a whole: two people who leave no
+    pause can share one turn. spans=True lists each measured turn in the tool reply.
     """
     t_all = time.time()
     given = dict(method=method, threshold=threshold, segment_s=segment_s, min_segment_s=min_segment_s,
@@ -1471,15 +1529,13 @@ def speakers(files, count=None, names=None, faces=True, out_dir=None, method=Non
     k = int(labels_long.max() + 1) if len(labels_long) else 0
     cents = np.stack([E[long_][labels_long == c].mean(axis=0) for c in range(k)]) if k else np.zeros((0, 192))
     cents = cents / (np.linalg.norm(cents, axis=1, keepdims=True) + 1e-9) if k else cents
-    seg_sim = np.zeros(len(E))
+    sims = E @ cents.T
     if k:
-        sims = E @ cents.T
         rest = labels < 0
         labels[rest] = sims[rest].argmax(axis=1)
-        seg_sim = sims[np.arange(len(E)), labels]
     weights = [float(dur[labels == c].sum()) for c in range(k)]
     ids, id_sims, reg_names = _match_ids('speakers', 'S', list(cents), weights, float(st['match'])) if k else ([], [], {})
-    words_out, owner_index = _speaker_assignments(count, ids, labels, owners, per_file, reg_names, seg_sim,
+    words_out, owner_index, turns = _speaker_assignments(count, ids, labels, owners, per_file, reg_names, sims,
         st)
     spk = _speaker_summaries(E, cents, dur, flist, id_sims, ids, info, k, labels, owner_index, owners,
         per_file, reg_names, st)
@@ -1489,7 +1545,7 @@ def speakers(files, count=None, names=None, faces=True, out_dir=None, method=Non
     settings = {**st, 'count': count, 'faces': bool(faces),
                 'segments': 'word timings grouped at pauses > pause_s, split to <= segment_s at word boundaries'}
     return {'speakers': spk, 'faces': faces_out, 'faces_sheet': faces_sheet, 'out_dir': str(od) if od else None,
-            'words': words_out, 'settings': settings, 'defaults': defaulted, 'info': info,
+            'words': words_out, 'turns': turns, 'settings': settings, 'defaults': defaulted, 'info': info,
             'names_file': str(NAMES_FILE)}
 
 

@@ -41,6 +41,7 @@ from pathlib import Path
 
 import letitedit.timeline.made as made
 from letitedit.core import host  # noqa: E402
+from letitedit.core import windows_job
 
 os.environ.setdefault('OPENCV_LOG_LEVEL', 'ERROR')   # OpenCV's own warnings would go to the console
 CREATOR_DIR = Path(os.environ.get('LETITEDIT_CREATOR', os.path.join(_SAI_ROOT, 'creator')))
@@ -1394,17 +1395,26 @@ def _blender_frames(job, template, frames, light=None):
             'out_dir': str(rdir), 'light': light, 'seed': int(p.get('seed', 7)), 'engine': 'AUTO'}
     jf = rdir / 'blender_job.json'
     jf.write_text(json.dumps(bjob, indent=1), encoding='utf-8')
-    with open(rdir / 'blender.log', 'w', encoding='utf-8', errors='replace') as log:
-        proc = subprocess.run([str(config.blender_exe()), '-b', '--factory-startup', '--python',
-                               str(config.BLENDER_SCRIPTS / 'runner.py'), '--', str(jf)], stdout=log,
-                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
-                              timeout=TIMEOUT)
+    args = [str(config.blender_exe()), '-b', '--factory-startup', '--python',
+            str(config.BLENDER_SCRIPTS / 'runner.py'), '--', str(jf)]
+    guarded = template == 'script' and windows_job.enabled()
+    if guarded:
+        proc = windows_job.run_blender(args, rdir / 'blender.log', timeout=TIMEOUT)
+    else:
+        with open(rdir / 'blender.log', 'w', encoding='utf-8', errors='replace') as log:
+            proc = subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                  creationflags=NO_WINDOW, timeout=TIMEOUT)
+    status = rdir / 'render_status.json'
     try:
-        st = json.loads((rdir / 'render_status.json').read_text(encoding='utf-8-sig'))
+        st = (windows_job.read_json(status, 65536, 'Blender status') if guarded
+              else json.loads(status.read_text(encoding='utf-8-sig')))
     except (OSError, ValueError):
         st = {'state': 'failed', 'error': 'no render status written'}
     if proc.returncode != 0 or st.get('state') != 'done':
-        tail = (rdir / 'blender.log').read_text(encoding='utf-8', errors='replace')[-1500:]
+        if guarded:
+            tail = (proc.stdout + proc.stderr)[-6000:].decode('utf-8', 'replace')[-1500:]
+        else:
+            tail = (rdir / 'blender.log').read_text(encoding='utf-8', errors='replace')[-1500:]
         raise RuntimeError(f"Blender render failed: {str(st.get('error', ''))[-2000:]}\n{tail}")
     job.notes.append(f"Blender {st.get('engine')} at {bjob['render_width']}x{bjob['render_height']}")
     return sorted(rdir.glob('elem_*.png'))

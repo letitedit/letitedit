@@ -252,7 +252,7 @@ FIX_MODELS = {'scunet': ['scunet'], 'realesrgan-x2plus': ['realesrgan'], 'reales
 
 def _vidstab(required):
     """The vid.stab FFmpeg (media.fetched_ffmpeg, the build text layers use too): on first use downloaded (manifest
-    'ffmpeg-vidstab', 184 MB) - required: errors raise; otherwise a refused / failed download leaves ffmpeg's own deshake
+    'ffmpeg-vidstab', 185 MB) - required: errors raise; otherwise a refused / failed download leaves ffmpeg's own deshake
     to be used. Off Windows there is no download: 'auto' is ffmpeg's own deshake."""
     global VIDSTAB_FFMPEG
     VIDSTAB_FFMPEG = media.fetched_ffmpeg('shake fix (vid.stab)', required)

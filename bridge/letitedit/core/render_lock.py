@@ -76,6 +76,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import threading
@@ -597,6 +598,38 @@ def holding():
 
 
 
+def _hide_guard(guard):
+    """Change only directory display metadata. Older helpers may already have this guard open."""
+    try:
+        if os.name == 'nt':
+            import ctypes
+            attrs = guard.stat().st_file_attributes
+            if not attrs & stat.FILE_ATTRIBUTE_HIDDEN:
+                ctypes.windll.kernel32.SetFileAttributesW(str(guard), attrs | stat.FILE_ATTRIBUTE_HIDDEN)
+        elif sys.platform.startswith('linux'):
+            # Files and Dolphin understand a per-directory .hidden list. Never rename/unlink the mutex.
+            name = os.fsencode(guard.name)
+            if b'\n' in name:
+                return
+            flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(guard.parent / '.hidden', flags, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                    return
+                with os.fdopen(fd, 'r+b', closefd=False) as entries:
+                    last = b''
+                    for last in entries:
+                        if last.rstrip(b'\r\n') == name:
+                            return
+                    prefix = b'\n' if last and not last.endswith(b'\n') else b''
+                    entries.write(prefix + name + b'\n')
+            finally:
+                os.close(fd)
+    except OSError:
+        pass  # Permission to change how a folder looks is independent of permission to lock it.
+
+
 @contextlib.contextmanager
 def _guard(path, timeout=None):
     """A short cross-process mutex around check-and-take, so two helpers never both clear and take one stale lock.
@@ -612,6 +645,7 @@ def _guard(path, timeout=None):
                 raise GuardBusy(f'Another process held the render lock\'s guard ({g}) for over {timeout:g} s.')
             time.sleep(0.05)
         try:
+            _hide_guard(g)
             yield
         finally:
             _os_lock(fd, False)
@@ -1055,7 +1089,10 @@ def model_slot(what, timeout_s=None, path=None):
     limit = MODEL_WAIT_S if timeout_s is None else timeout_s
     t0 = time.monotonic()
     first = {}
-    with _model['mutex']:
+    # another thread waiting for the lock holds the mutex: a caller with its own limit does not wait longer than that
+    if not _model['mutex'].acquire(timeout=-1 if timeout_s is None else max(0, timeout_s)):
+        raise Busy(f'The {what} job did not run: another model job of this program is waiting for the PC.')
+    try:
         if _model['n'] == 0:
             def on_wait(i):
                 first.setdefault('behind', behind_text(i))
@@ -1069,6 +1106,8 @@ def model_slot(what, timeout_s=None, path=None):
                            f'{behind_text(i)}. Nothing was started. Try again in a few minutes; letitedit_jobs shows '
                            f'what is running. ({str(e)[:160]})') from None
         _model['n'] += 1
+    finally:
+        _model['mutex'].release()
     try:
         yield {'waited_s': round(time.monotonic() - t0, 1), **({'behind': first['behind']} if first else {})}
     finally:
@@ -1598,7 +1637,7 @@ def _verify_elsewhere(pid, started, image):
             os.close(fd)
 
 
-def _new_job(breakaway=True):
+def _new_job(breakaway=True, *, processes=0, process_bytes=0, tree_bytes=0):
     import ctypes
     from ctypes import wintypes
 
@@ -1626,6 +1665,15 @@ def _new_job(breakaway=True):
         raise OSError(ctypes.get_last_error(), 'CreateJobObject failed')
     info = Extended()
     info.Basic.LimitFlags = JOB_KILL_ON_CLOSE | (JOB_BREAKAWAY_OK if breakaway else 0)
+    if processes:
+        info.Basic.LimitFlags |= 0x0008  # JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+        info.Basic.ActiveProcessLimit = processes
+    if process_bytes:
+        info.Basic.LimitFlags |= 0x0100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        info.ProcessMemoryLimit = process_bytes
+    if tree_bytes:
+        info.Basic.LimitFlags |= 0x0200  # JOB_OBJECT_LIMIT_JOB_MEMORY
+        info.JobMemoryLimit = tree_bytes
     if not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
         err = ctypes.get_last_error()
         k.CloseHandle(job)

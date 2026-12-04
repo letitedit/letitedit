@@ -11,3 +11,5 @@ e54ba7431aab51118f0dfdd573e3730feb8c84223082dd39f9b1cc3e621b4afd *libmlt-7.dll
 ee576d30d27e537cbd9e9aed9e59c6b9315ad1ac9056ed31ffe6243de6f299c6 *libmltresample.dll
 # 2026-11-24 16:57:30: all checks passed on C:\LetItEdit\tests\t369\app-engine (frames: C:\LetItEdit\tests\t369\check-engine)
 dadb18e4c9734b5f9125a4bd17100e40eda5949aabc9da30651d0b5bf200072e *libmlt-7.dll
+# 2026-12-03 10:26:34: all checks passed on C:\LetItEdit\tests\t471\app-new (frames: C:\LetItEdit\tests\t471\check-new)
+7322e551e5e4c93c2765843222808c427a08f08a41364330b1cfb2d34ebc7417 *libmlt-7.dll

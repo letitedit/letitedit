@@ -76,3 +76,8 @@
 - Check each music track's licence and Content ID status before delivery.
 - Dynamic loudness normalization can pump when raw peaks are hot; inspect and listen to the result.
 - Local practice supports the actionable rules in the skill, not a general audience-validation claim.
+
+## ACE-Step 1.5 (the music model's own guide)
+| Tag | Source | Used for |
+|---|---|---|
+| ACE | ACE-Step 1.5 Tutorial, https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/Tutorial.md | the dimensions of a description, specific over vague, conflicting styles, tempo and key as metadata, bpm ranges |

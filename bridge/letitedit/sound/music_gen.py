@@ -9,9 +9,12 @@ r"""Generated instrumental music on this PC (ACE-Step 1.5, MIT), lined up with a
 From a shell: python music_gen.py make '{"description": "...", "length": 30}'  -> the result as JSON.
 
 The model runs in music_gen_worker.py in C:\LetItEdit\envs\music_acestep (one of model_tools' workers: same GPU lock,
-same make-room rule, exits after LETITEDIT_MODEL_IDLE seconds idle). The generated take is analysed with
-perception.music (tempo, beats, downbeats, sections) and, when a length or hits are given, cut and joined on its own
-beats and bars by av_tools.fit_music (letitedit_fit_music).
+same make-room rule, exits after LETITEDIT_MODEL_IDLE seconds idle). How the models are held follows the card
+(model_tools.MUSIC_WAYS): on one of 8 GB or less, or when too little of a bigger one is free, they wait in RAM between
+their steps. The model often ends a piece before the time it was asked for and leaves silence after it: that silence is
+left out, and a take whose music is shorter than the length asked for is written again longer. The take is analysed
+with perception.music (tempo, beats, downbeats, sections) and, when a length or hits are given, cut and joined on its
+own beats and bars by av_tools.fit_music (letitedit_fit_music).
 """
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
@@ -32,24 +35,67 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import letitedit.sound.model_tools as model_tools  # noqa: E402
-from letitedit.core import host  # noqa: E402
 
 MODEL = 'ACE-Step/Ace-Step1.5 (acestep-v15-turbo 2B DiT + VAE + Qwen3-Embedding-0.6B; DiT-only, no 5 Hz LM)'
 LICENCE = ('MIT (code and weights): https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE, '
            'https://huggingface.co/ACE-Step/Ace-Step1.5')
-MUSIC_PYTHON = Path(os.environ.get('LETITEDIT_MUSIC_PYTHON', host.venv_python(model_tools.ENVS / 'music_acestep')))
+MUSIC_PYTHON = model_tools.MUSIC_PYTHON
 CACHE = model_tools.CACHE.parent / 'music_gen'
 DEFAULTS = {'steps': 8, 'shift': 3.0, 'extra_s': 8.0, 'length': 30.0, 'cuts_on': 'downbeat', 'peak_db': -1.0,
             'min_s': 10.0, 'max_s': 600.0}
-NEED_MB = 7600             # measured peak 7.3 GB for 30 s on the RTX 2070 SUPER (VAE decode tiles itself to fit)
+NEED_MB = model_tools.MUSIC_WAYS['card']['need_mb']     # with every model on the card; _size has the other ways
+# a take's ending: the music is over where the sound stays this far under the take's peak to the file's end (the
+# model's silence sits another 15 dB lower); RING_S more is kept after it
+SILENT_DB, RING_S = -50.0, 0.1
+MORE_S, MORE_TAKES = 4.0, 2      # a take that ended early is written again this much longer than it fell short, at most twice
 
 if 'music' not in model_tools._WORKERS:
     model_tools._WORKERS['music'] = model_tools._Worker('music', MUSIC_PYTHON, HERE / 'music_gen_worker.py')
 model_tools.NEED_MB[('music', 'generate')] = NEED_MB
 
 
+def _way(total, free, loaded=None):
+    """How the models are held on a card of total MB with free MB of it free: the fastest way that fits, else the one
+    that needs least. loaded: the way they are held already, kept while it fits (another one means loading again)."""
+    ways = [w for w, v in model_tools.MUSIC_WAYS.items() if v['need_mb'] is not None]
+    off = [w for w in ways if w != 'card']
+    ways = off if off and (total is None or total <= model_tools.MUSIC_OFFLOAD_CARD_MB) else ways
+    if free is None:
+        return loaded if loaded in ways else ways[0]
+    fit = [w for w in ways if free >= model_tools.MUSIC_WAYS[w]['need_mb']]
+    return loaded if loaded in fit else fit[0] if fit else ways[-1]
+
+
+def _size(w, args):
+    """model_tools.JOB_SIZE for the music model: (MB to make free on the GPU, the job's arguments with its way)."""
+    loaded = getattr(w, 'way', None) if w.alive() else None
+    if loaded and w.on_gpu:
+        way, need = loaded, model_tools.MUSIC_WAYS[loaded]['warm_mb']
+    else:
+        import letitedit.core.hardware as hardware
+        total = hardware.check().get('gpu_total_mb')
+        free = model_tools._gpu_free_mb()
+        want = model_tools.MUSIC_WAYS[_way(total, total, loaded)]['need_mb']       # the best this card could hold when empty
+        if free is not None and total is not None and free < want:
+            free = model_tools._free_own(want, keep=w, free=free)     # this process's other models make room first
+        way = _way(total, free, loaded)
+        need = model_tools.MUSIC_WAYS[way]['need_mb']
+        if not (loaded and w.alive()):
+            import letitedit.core.memory_room as memory_room
+            memory_room.make_room(model_tools.MUSIC_WAYS[way].get('commit_gb') or 0, 'the music model')
+    w.way = way
+    return need, {**args, 'way': way}
+
+
+model_tools.JOB_SIZE[('music', 'generate')] = _size
+
+
 def _r(x, nd=3):
     return None if x is None else round(float(x), nd)
+
+
+# the PC's memory, not the card's: Python's own error, torch's allocator for it, and Windows out of memory to promise
+_PC_MEMORY = re.compile(r'\bMemoryError|DefaultCPUAllocator|bad_alloc|paging file|os error 1455|WinError 1455', re.I)
 
 
 def _out_of_memory(error):
@@ -59,6 +105,10 @@ def _out_of_memory(error):
 def _plain_memory_error(error):
     """The model's "Reduce batch size" advice names settings this tool doesn't have, and its figures round to the same
     number. When the graphics card is what's short, say that; anything else stays as it was."""
+    if _PC_MEMORY.search(str(error)):
+        return RuntimeError("there is not enough of the PC's own memory (RAM) free for the music model right now: it uses up "
+                            'to 12 GB. The same call can be made again with other programs closed; a library song or a '
+                            f'written score needs far less (the model said: {str(error)[:160]})')
     if not _out_of_memory(error):
         return error
     return RuntimeError('there is not enough free graphics memory for the music model right now: something else on this PC '
@@ -75,14 +125,16 @@ def _ffmpeg():
     return model_tools._ffmpeg()
 
 
-def _tag(src, dst, title, comment):
-    """Copy src to dst (same samples) with generated-media metadata; the codec follows dst's extension."""
+def _tag(src, dst, title, comment, seconds=None):
+    """Copy src to dst (same samples, its first `seconds` when given) with generated-media metadata; the codec follows
+    dst's extension."""
     import letitedit.pictures.gen_common as gen_common
     ext = Path(dst).suffix.lower()
     codec = {'.wav': ['-c:a', 'copy'], '.flac': ['-c:a', 'flac'], '.mp3': ['-c:a', 'libmp3lame', '-b:a', '320k'],
              '.m4a': ['-c:a', 'aac', '-b:a', '256k'], '.ogg': ['-c:a', 'libvorbis', '-q:a', '8']}.get(ext, ['-c:a', 'copy'])
     tmp = Path(dst).with_name(Path(dst).stem + '.tmp' + ext)
-    subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-i', str(src), '-map_metadata', '-1', *codec,
+    subprocess.run([_ffmpeg(), '-v', 'error', '-y', '-i', str(src), *(['-t', f'{seconds:.4f}'] if seconds else []),
+                    '-map_metadata', '-1', *codec,
                     *gen_common.meta_args('music', title, comment), str(tmp)], check=True,
                    creationflags=model_tools.NO_WINDOW)
     os.replace(tmp, dst)
@@ -106,6 +158,55 @@ def release():
         return {'music': bool(w.alive() and w.call('release', timeout=300).get('released'))}
 
 
+def music_ends(path):
+    """(seconds at which the music of a sound file ends, its length): the last moment above SILENT_DB under its peak,
+    plus RING_S. 0 when nothing in it sounds."""
+    import numpy as np
+    import letitedit.sound.av_tools as av_tools
+    rate = 16000
+    y = np.abs(av_tools._decode(path, rate, 2))
+    if not y.size:
+        return 0.0, 0.0
+    length, peak = len(y) / rate, float(y.max())
+    if not peak > 1e-3:                        # -60 dBFS; also not a number: the model wrote nothing
+        return 0.0, length
+    loud = np.flatnonzero(y.max(axis=1) > peak * 10 ** (SILENT_DB / 20))
+    return min(length, (int(loud[-1]) + 1) / rate + RING_S), length
+
+
+def _raw_path(spec, description):
+    h = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:10]
+    return CACHE / 'takes' / f"generated-music-{_slug(description)}-{spec['seed']}-{h}.wav"
+
+
+def _take(spec, description, length, fit):
+    """A take with at least `length` seconds of music: written again, longer, while the model ends its piece before
+    that (MORE_TAKES times at most; the take with the most music is kept). Returns {spec, cached, gen, raw, ends_s,
+    raw_s, takes}."""
+    best, n = None, 0
+    while True:
+        n += 1
+        spec, asked = dict(spec), spec['duration']
+        try:
+            cached, gen, raw = _generate_take(spec, description, spec['seed'], asked, fit, _raw_path(spec, description))
+        except RuntimeError as e:
+            if best is None or not _out_of_memory(e):
+                raise
+            break                              # the longer one doesn't fit on the card: the take there is
+        ends, raw_s = music_ends(raw)
+        if best is None or ends > best['ends_s']:
+            best = {'spec': spec, 'cached': cached, 'gen': gen, 'raw': raw, 'ends_s': ends, 'raw_s': raw_s}
+        best['takes'] = n
+        longer = min(DEFAULTS['max_s'], round(asked + (length - ends) + MORE_S, 3))
+        # a shorter take than asked means a longer one doesn't fit on the card: the fit repeats this one on its bars
+        if ends >= length or n > MORE_TAKES or longer <= asked or spec['duration'] < asked:
+            break
+        spec = {**spec, 'duration': longer}
+    if best['ends_s'] < 1.0:
+        raise RuntimeError('the music model wrote silence; another seed or description gives another take')
+    return best
+
+
 def _generate_take(spec, description, seed, gen_s, fit, raw):
     """The raw take: reused when cached, else written by the model (a 60 s take when a longer one runs out of
     graphics memory and the fit can loop it), tagged, with its sidecar."""
@@ -116,18 +217,17 @@ def _generate_take(spec, description, seed, gen_s, fit, raw):
     else:
         tmp = raw.with_name(raw.stem + '.model.wav')
         try:
-            gen = model_tools._job('music', 'generate', timeout=3600, out=str(tmp), **spec)
+            gen = _run(tmp, spec)
         except Exception as e:  # noqa: BLE001
             # Long takes can exceed the GPU's memory even with offloading. Write a 60 s take instead and let the
             # fit below loop it on its own bars to the length asked for (what an editor would do by hand).
             if not _out_of_memory(e) or not fit or spec['duration'] <= 60:
                 raise _plain_memory_error(e) from e
             spec['duration'] = 60.0
-            h = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:10]
-            raw = CACHE / 'takes' / f'generated-music-{_slug(description)}-{seed}-{h}.wav'
+            raw = _raw_path(spec, description)
             tmp = raw.with_name(raw.stem + '.model.wav')
             try:
-                gen = model_tools._job('music', 'generate', timeout=3600, out=str(tmp), **spec)
+                gen = _run(tmp, spec)
             except Exception as again:  # noqa: BLE001
                 raise _plain_memory_error(again) from again
             gen = {**(gen or {}), 'note': f'a {gen_s:.0f} s take ran out of GPU memory; made 60 s and looped it on bars'}
@@ -137,6 +237,13 @@ def _generate_take(spec, description, seed, gen_s, fit, raw):
                                                             'model': MODEL, 'licence': LICENCE, 'generation': gen},
                                                            indent=1), encoding='utf-8')
     return cached, gen, raw
+
+
+def _run(out, spec):
+    """One take by the model. Which way its models were held in the end is kept for the next one's size (_size)."""
+    gen = model_tools._job('music', 'generate', timeout=3600, out=str(out), **spec)
+    model_tools._WORKERS['music'].way = gen.get('way') or getattr(model_tools._WORKERS['music'], 'way', None)
+    return gen
 
 
 def _cut_alignment(cuts, proj, beats, downs):
@@ -160,7 +267,9 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
     'F# minor', ...), time_signature (2, 3, 4 or 6): passed to the model; None = the model's own choice.
     seed: repeatable take (None: random, reported). steps (default 8), shift (default 3.0): the turbo model's
     diffusion steps and timestep shift. peak_db: the take's peak level (default -1.0 dBFS).
-    The take is generated extra_s seconds (default 8) longer than length (10-600 s), so the fit has bars to cut on.
+    The take is generated extra_s seconds (default 8) longer than length (10-600 s), so the fit has bars to cut on; the
+    silence the model leaves after its ending is not used, and a take with less music than length is written again
+    longer (settings.takes, generated_s, take_music_s).
     fit: cut and join the take on its own beats and bars with av_tools.fit_music (default True when there is a length
     or hits): length, hits ([[output_s, 'downbeat' | 'beat' | 'section' | 'section:<name>' | 'end' | take_s], ...]),
     land, crossfade_s, stretch_max, tolerance_s, snap, fade_in, fade_out pass through (their defaults are fit_music's).
@@ -169,7 +278,7 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
     project: a .mlt project: its length is the default length, its V1 cuts are reported, and files go to
     <project folder>\\made (else C:\\LetItEdit\\cache\\music_gen). out: the output file (.wav 32-bit float, .flac,
     .mp3, .m4a, .ogg).
-    Returns the file (fitted, or the raw take with fit=False), the raw take, tempo asked and measured, beats,
+    Returns the file (fitted to length, or with fit=False the take up to its own ending), the raw take, tempo asked and measured, beats,
     downbeats and sections of the file, the fit report (pieces, joints, hits), per cut the nearest beat and downbeat
     and their distance, the model, licence, every setting used, timings and GPU use. Every file is named
     'generated-music-...' with metadata (title 'Generated music: ...', comment 'generated by letitedit - not camera
@@ -210,18 +319,22 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
     if time_signature is not None and str(time_signature).split('/')[0] not in ('2', '3', '4', '6'):
         raise ValueError('time_signature: 2, 3, 4 or 6')
     ts = str(time_signature).split('/')[0] if time_signature is not None else ''
-    gen_s = min(DEFAULTS['max_s'], max(DEFAULTS['min_s'], (length + extra) if fit else length))
+    gen_s = min(DEFAULTS['max_s'], max(DEFAULTS['min_s'], length + extra))
 
     folder = Path(proj['project']).parent / 'made' if proj else CACHE
     folder.mkdir(parents=True, exist_ok=True)
     spec = {'caption': description, 'duration': round(gen_s, 3), 'bpm': bpm, 'key': key or '', 'time_signature': ts,
             'seed': seed, 'steps': steps, 'shift': shift, 'peak_db': peak}
-    h = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:10]
-    raw = CACHE / 'takes' / f'generated-music-{_slug(description)}-{seed}-{h}.wav'
-    raw.parent.mkdir(parents=True, exist_ok=True)
-    cached, gen, raw = _generate_take(spec, description, seed, gen_s, fit, raw)
+    _raw_path(spec, description).parent.mkdir(parents=True, exist_ok=True)
+    t = _take(spec, description, length, fit)
+    spec, cached, gen, raw, take_s = t['spec'], t['cached'], t['gen'], t['raw'], t['ends_s']
     t_gen = time.monotonic()
-    take = perception.music(str(raw))
+    song = raw                          # the take without the silence after its ending
+    if t['raw_s'] - take_s > 0.05:
+        song = raw.with_name(raw.stem + '.music.wav')
+        if not song.exists():
+            _tag(raw, song, description[:120], f'ACE-Step 1.5 turbo, seed {seed}; {description}', seconds=take_s)
+    take = perception.music(str(song))
 
     fit_rep = None
     if fit:
@@ -229,10 +342,9 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
         dst = Path(out) if out else folder / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp_fit = dst.with_name(dst.stem + '.fit.wav')
-        take_s = float((spec or {}).get('duration') or length)
         # a take shorter than the length asked for repeats its middle (on bars) until it is long enough
-        loop = [min(8.0, take_s * 0.15), take_s * 0.85] if length > take_s + 1 else None
-        fit_rep = av_tools.fit_music(str(raw), length=length, hits=hits or None, out=str(tmp_fit), land=land,
+        loop = [min(8.0, take_s * 0.15), take_s * 0.85] if length > take_s else None
+        fit_rep = av_tools.fit_music(str(song), length=length, hits=hits or None, out=str(tmp_fit), land=land,
                                      crossfade_s=crossfade_s, stretch_max=stretch_max, tolerance_s=tolerance_s,
                                      snap=snap, fade_in=fade_in, fade_out=fade_out, loop=loop)
         _tag(tmp_fit, dst, description[:120], f'ACE-Step 1.5 turbo, seed {seed}, fitted to {length:g} s on its beats')
@@ -246,16 +358,16 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
         if out:
             final = Path(out)
             final.parent.mkdir(parents=True, exist_ok=True)
-            _tag(raw, final, description[:120], f'ACE-Step 1.5 turbo, seed {seed}; {description}')
+            _tag(song, final, description[:120], f'ACE-Step 1.5 turbo, seed {seed}; {description}')
         else:
-            final = raw
+            final = song
         beats, downs = take.get('beat_times') or [], take.get('downbeats') or []
         secs = [[_r(s[0]), s[2]] for s in take.get('sections') or []]
-        final_len = take.get('duration')
+        final_len = take.get('duration') or take_s
 
     alignment = _cut_alignment(cuts, proj, beats, downs)
     result = {
-        'file': str(final), 'raw_file': str(raw), 'length_s': _r(final_len), 'raw_length_s': _r(take.get('duration')),
+        'file': str(final), 'raw_file': str(raw), 'length_s': _r(final_len), 'raw_length_s': _r(t['raw_s']),
         'bpm_asked': bpm, 'bpm': take.get('bpm'), 'pulse': take.get('pulse'),
         'beats': [_r(t) for t in beats], 'downbeats': [_r(t) for t in downs], 'sections': secs,
         'raw_sections': [[_r(s[0]), _r(s[1]), s[2]] for s in take.get('sections') or []],
@@ -263,7 +375,8 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
                                                                      'hits', 'music_ends_s', 'peak', 'snapped')},
         'alignment': alignment, 'project': proj, 'description': description,
         'settings': {'length': length, 'bpm': bpm, 'key': key, 'time_signature': ts or None, 'seed': seed,
-                     'steps': steps, 'shift': shift, 'extra_s': extra, 'generated_s': round(gen_s, 3),
+                     'steps': steps, 'shift': shift, 'extra_s': extra, 'generated_s': spec['duration'],
+                     'take_music_s': _r(take_s), 'takes': t['takes'],
                      'peak_db': peak, 'fit': fit, 'cuts_on': cuts_on, 'cut_hits_early_s': round(early, 4),
                      'instrumental': True, 'lm': False},
         'model': MODEL, 'licence': LICENCE, 'sample_rate': (gen or {}).get('sample_rate'), 'cached': cached,
@@ -274,6 +387,9 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
         'gpu_peak_mb': (gen or {}).get('gpu_peak_mb'), 'gpu': None if cached else (gen or {}).get('gpu'),
         'generated': True,
     }
+    heard = final_len if fit_rep is None else min(final_len, fit_rep.get('music_ends_s') or final_len)
+    if heard < length - 0.25:
+        result['short_by_s'] = _r(length - heard)
     if final != raw:
         Path(str(final) + '.json').write_text(json.dumps({'generated': True, 'kind': 'music', 'spec': spec,
                                                           'model': MODEL, 'licence': LICENCE,

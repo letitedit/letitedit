@@ -10,6 +10,8 @@ Checks and review: the quality gate, the critic, the review bundle and the finis
 - `shot_match`: Shot matching: bring clips toward a reference shot's exposure, white balance and (gently) tone, written as an editable Color Grading effect on each clip (Shotcut's own lift/gamma/gain filter: change it in the filter panel, with...
 - `story_integrity`: Checks that a Short still contains the story selected before editing.
 - `turbo_check`: The lightest check that still catches a video that is broken: measured, free, a few seconds, no AI.
+- `caption_speakers`: Check caption styles against independently attributed source lines in the audible edit.  (no old name: imported as `letitedit.review.caption_speakers`)
+- `caption_transcript`: Compare timed, editable caption text with speech evidence already collected for the review.  (no old name: imported as `letitedit.review.caption_transcript`)
 - `craft_checks`: Measured craft facts for the review: the cuts a viewer can see, an insert held too briefly to read, how busy the opening picture is against the rest of the video, and how long the picture runs after the last word.  (no old name: imported as `letitedit.review.craft_checks`)
 - `dense`: Dense videos: what the eye and ear follow, event by event, measured in code before any reviewer looks.
 - `final_check`: The final export against the preview that was reviewed: a short technical check of the final file (its length, loudness and true peak, black or frozen stretches, sound and picture in step with the preview, the picture the same as the...

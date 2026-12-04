@@ -3,6 +3,7 @@
  * The bridge's edits as one Undo step each: a section deleted across tracks, captions edited, tracks replaced, a whole edit transaction, and the window's collaboration notices.
  * (Split out of claudebridge.cpp; ClaudeBridge is declared in claudebridge.h.)
  */
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/bridge/claudebridge.h"
 #include "letitedit/bridge/bridgehelpers.h"
 #include "letitedit/panels/musicpicker.h"
@@ -726,7 +727,7 @@ void ClaudeBridge::installCollaborationUi()
             auto *t=MAIN.timelineDock();int a=-1,b=-1; if(!t->selection().isEmpty())t->getSelectionRange(&a,&b);
             if(a<0){MAIN.showStatusMessage(tr("Select a clip or gap first, or ask your AI to delete an exact range."));return;}
             auto *d=new QDialog(&MAIN);d->setAttribute(Qt::WA_DeleteOnClose);d->setWindowTitle(gap?"Close gap in sync":"Delete section in sync");
-            auto *l=new QFormLayout(d);auto *start=new QSpinBox(d);auto *end=new QSpinBox(d);
+            auto *l=new QFormLayout(d);auto *start=PanelWheel::protect(new QSpinBox(d));auto *end=PanelWheel::protect(new QSpinBox(d));
             const int length=MLT.producer()->get_length();start->setRange(0,length);end->setRange(1,length);start->setValue(a);end->setValue(b); // getSelectionRange gives an exclusive end
             l->addRow("First frame:",start);l->addRow("End frame (exclusive):",end);
             auto *info=new QLabel("Closes this time range across all tracks, captions and markers.\nCrossing cues are trimmed. One Undo restores everything.",d);l->addRow(info);

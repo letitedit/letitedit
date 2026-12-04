@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import csv
+import os
 from pathlib import Path
 
 from letitedit.core import media, store
@@ -65,6 +66,32 @@ def song_file(song):
         if base and (Path(base) / song).is_file():
             return str((Path(base) / song).resolve())
     return song
+
+
+def _order_seed():
+    """What the order of equally good songs is varied by: a Studio job's own window name (one per job, the same through
+    its stages), so two jobs don't meet the same first songs; '' anywhere else (the folders' own order)."""
+    name = os.environ.get('LETITEDIT_INSTANCE') or ''
+    return name if name.startswith('studio-') else ''
+
+
+def _spread(items, seed):
+    """Music in the search's order: the most of the query's words first. Songs with equally many are taken one per folder
+    (album) in turn, so one album never fills the list; the person's own folder stays ahead of the shipped one. With a
+    seed the folders, and the songs inside each, come in that seed's own fixed order."""
+    def mix(text):
+        return hashlib.sha256(f'{seed}|{text}'.encode()).hexdigest() if seed else ''
+    groups = {}
+    for it in items:
+        rel = it['relative']
+        folder = rel.rpartition('/')[0]
+        groups.setdefault((-it['_found'], bool(it.get('other_folder')), folder), []).append(it)
+    keyed = []
+    for (found, other, folder), songs in groups.items():
+        songs.sort(key=lambda it: mix(it['relative']))             # stable: the folder's own order without a seed
+        keyed += [((found, other, turn, mix(folder)), it) for turn, it in enumerate(songs)]
+    keyed.sort(key=lambda k: k[0])
+    return [it for _, it in keyed]
 
 
 def audio_library(kind, query='', offset=0, limit=40, asset_id=None, also_shipped=False,
@@ -155,7 +182,7 @@ def audio_library(kind, query='', offset=0, limit=40, asset_id=None, also_shippe
     # Files with the most of the query's words come first (a search is words, not one phrase); when no file has them
     # all the reply says so.
     most = max((it['_found'] for it in items), default=0)
-    items.sort(key=lambda it: -it['_found'])
+    items = _spread(items, _order_seed()) if kind == 'music' else sorted(items, key=lambda it: -it['_found'])
     for it in items:
         del it['_found']
     offset = max(0, offset)

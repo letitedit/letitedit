@@ -1,0 +1,30 @@
+{
+  "contract_version": "1.8",
+  "job_id": "idea-cards",
+  "kind": "sketch",
+  "inputs": {
+    "entries": [
+      {
+        "id": "cover",
+        "size": "feed_4x5",
+        "type": "picture",
+        "source": {
+          "moment_id": "m_dd7148ba3befeaaeccfc"
+        }
+      },
+      {
+        "id": "rough",
+        "size": "story_9x16",
+        "type": "clip",
+        "sources": [
+          {
+            "path": "C:/Footage/engine.mov",
+            "in": 12,
+            "out": 30
+          }
+        ],
+        "target_s": 18
+      }
+    ]
+  }
+}

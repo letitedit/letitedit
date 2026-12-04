@@ -60,13 +60,14 @@ def _run(args, what, heavy=True, timeout=3600):
 
 # ------------------------------------------------------------------ probing and the HDR rule
 
-def probe(path):
+def probe(path, *, timeout=60, threads=None):
     """{duration_s, width, height, fps, vcodec, pix_fmt, bits, transfer, primaries, matrix, hdr, has_audio, bytes} of a
     file, or None when it can't be read. hdr: sdr, hlg, pq or unknown (CONTRACT.md: index's `hdr`)."""
     try:
-        run = subprocess.run([str(media.ffprobe()), '-v', 'error', '-show_streams', '-show_format', '-of', 'json',
+        cap = ['-threads', str(threads)] if threads else []
+        run = subprocess.run([str(media.ffprobe()), '-v', 'error', *cap, '-show_streams', '-show_format', '-of', 'json',
                               str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace',
-                             timeout=60, creationflags=_flags())
+                             timeout=timeout, creationflags=_flags())
         data = json.loads(run.stdout or '{}')
     except (OSError, ValueError, subprocess.SubprocessError):
         return None

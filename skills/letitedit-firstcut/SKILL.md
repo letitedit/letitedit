@@ -273,7 +273,7 @@ redo, so a late swap doesn't happen in practice [OURS].
 
 **FIRST-5a Music for this cut.** Do: when the first cut wants a bed and nothing from the person, the Look or the style
 fixes its music, either write one with `letitedit_music_write` (letitedit-sound 2a) or use real music (2b): your own
-call, with no one asked. Writing works with whichever AI is driving, on any PC; the library holds only what this PC
+call, with no one asked (`letitedit_music_make`: letitedit-sound 2c). Writing works with whichever AI is driving, on any PC; the library holds only what this PC
 has. If a score still fails its check after two revisions, change route and say so. Not: a video the sound map leaves
 dry. Check: the file is on the Music track, `{op: score}` has run, and a written score's check passed. [OURS]
 

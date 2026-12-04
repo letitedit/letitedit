@@ -1,0 +1,41 @@
+Attached: yes
+Kind	Name	Source	Commit	Licence files	Bytes	SHA-256
+file	build/build-shotcut.sh	the editor's scripts/build-shotcut.sh	-	see the editor	82760	66e63f5209a8daf2e5aabcea86e9c65609279c6f97bd1b8218ae019a629ad141
+file	fetched/962ce79e0b95591f226431f7b5f152cd-v0.1.2e.zip	https://github.com/opencv/ade/archive/v0.1.2e.zip	-	in the archive	168179	3be62c864dcdd8b925e92f6a5b15a7a039819e04a6b3cf088827f08cf2cc07bf
+file	fetched/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz	https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz	-	see rnnoise	58603099	0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37
+part	FFmpeg	https://github.com/FFmpeg/FFmpeg.git	c867e135494d97b27158d17837d254bbbb8d4f7b	COPYING.GPLv2 COPYING.GPLv3 COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md	98662400	b665d50c2551974858bf992f81a8bfdcd2acb6599973c7cf202ab2769d155641
+part	OpenBLAS	https://github.com/OpenMathLib/OpenBLAS.git	e0166008be8e466242aa76b2ff75ce3f0fbf574a	GotoBLAS_00License.txt LICENSE	194048000	9a2a20a78af7acae4910d16d327703fbb5aabe360ecfd39167370e580d50e0c4
+part	SVT-AV1	https://gitlab.com/AOMediaCodec/SVT-AV1.git	cc569c1eb16832b7f1a649cac0b3bd1a8e4a814d	LICENSE-BSD2.md LICENSE.md PATENTS.md	37007360	a4fc2da7b3f653af46fa721a810fbc6f59e4d7343e4987f5a4aa690d23cf3e19
+part	aom	https://aomedia.googlesource.com/aom	d772e334cc724105040382a977ebb10dfd393293	LICENSE PATENTS	36577280	f21f59bb009ab8864812409b5c0efb26becf8aa195b4448938a5c0b7a1baedf4
+part	bigsh0t	https://bitbucket.org/leo_sutic/bigsh0t.git	ec8c0c6eb2192c33d15918202c7b0575ed2c67a3	(none at the top; see its files)	911360	1de27ce1f0216991de1d5a7ea5b23bd0702990c468fb9a7dc0df51aea4447535
+part	dav1d	https://github.com/videolan/dav1d	42b2b24fb8819f1ed3643aa9cf2a62f03868e3aa	COPYING	12052480	c9d7af723f54850a200d284bf5ee63ed15fe51cf652373a580270cc1c4e18e38
+part	frei0r	https://github.com/dyne/frei0r.git	c6a38df84ae058af43386af492f73c0a9cf5b031	COPYING	19281920	80da8c04371689dbd746d34df3970e5c5b7706ac75c7aa5d93e24188716b4dee
+part	gopro2gpx	https://github.com/ddennedy/gopro2gpx.git	eed1661edb1f0f22d882d3b0352b6197c5e93495	(none at the top; see its files)	56432640	de3ecbcfc1bea9f5104edf6d0d8691efdcc8ec49a5c1488de41f6f31a7a4c84c
+part	ladspa	https://github.com/swh/ladspa.git	0f54d2430febb4d5f02d13132dd91d7345e080b5	COPYING	2682880	8d2a6a1f5509bbfe94f297294165d5826c56599a561160aa1f86c98c24e39183
+part	libspatialaudio	https://github.com/ddennedy/libspatialaudio.git	83013ef86805e94e2c5391f5b2bb1530288df7f7	LICENSE	14254080	47cae5ce33366a3d710df95b606376d87b0a77d2a2f908aff0c8dd1839438788
+part	libvpx	https://chromium.googlesource.com/webm/libvpx.git	d168454ecd099805c675d4a98c66f4891373302a	LICENSE PATENTS	25528320	dc043601deb703da42b3c309d8e4c60bb46c13fe45a26884216e873a2a5d99fa
+part	libwebp	https://github.com/webmproject/libwebp.git	4fa21912338357f89e4fd51cf2368325b59e9bd9	COPYING PATENTS	8355840	f23915df86f0ac1131756d4f1cd121c2376f26b6046c3aa7ab1b0145e9f436b6
+part	mlt	https://github.com/mltframework/mlt.git	63218a28d21f1e64b5b9e6671b4ff9146023282c	COPYING	50319360	a14a620fb78eb039b9d7ae953fd7023ad8839f5d8052df1c9e7b8d973646949a
+part	movit	https://github.com/ddennedy/movit.git	e1124694c81717d1c158ffb54567624b4ab7c00c	COPYING	1075200	42ac9e19e863c8adc31db53c29ec54dc98059f2b3fc49fa075daadfeebdabba4
+part	nv-codec-headers	https://github.com/FFmpeg/nv-codec-headers.git	87f7b045326f596268b1ab12fdc5867962324e8d	(none at the top; see its files)	440320	057720d490efd6cbd55d5c43f316c0c66a31ebddd0dfcca4f2d946c3565f0279
+part	opencv	https://github.com/opencv/opencv.git	08da8bc27a49ee819ff0c1e26981e36b449eefa6	COPYRIGHT LICENSE	213340160	f4abb2b519420abada0f6758595743314659515b757284bf3a822bd774756416
+part	opencv_contrib	https://github.com/opencv/opencv_contrib.git	d943e1d61c8bc556a13783e1546ee7c1a9e0b1cf	LICENSE	102205440	450c629fc086f6892ffcf1138eb66aa255a6766d932df40e0c00d12ef559b4d7
+part	opus	https://github.com/xiph/opus.git	ddbe48383984d56acd9e1ab6a090c54ca6b735a6	COPYING LICENSE_PLEASE_READ.txt	15513600	bcc757e1877ce2a60e4744f6350ebda38084184f30734323e91c5cc43ef78d08
+part	rnnoise	https://github.com/xiph/rnnoise.git	70f1d256acd4b34a572f999a05c87bf00b67730d	COPYING	481280	d91d40fd0e1dfae0348edd2ace81006b2d3036668ef916d22873fcdb0a9bab5c
+part	rubberband	https://github.com/breakfastquay/rubberband.git	1d95888bec3ae0a17c0c4af791810d5a63f6bc35	COPYING	1648640	3920bc2a966bd7eb9a0c0fd7af962ed8270506cc7b3e99897a9e872613620814
+part	vid.stab	https://github.com/georgmartius/vid.stab.git	92bc0b0f369f2a88aaacf25eac3a10f8415308fc	LICENSE	778240	6f776bfedfb79d16ef0eded196f327034ade5ccdad5dfa4b45f0d320d2664085
+part	vmaf	https://github.com/Netflix/vmaf.git	17a67b238ce0539bdeafdc95961abac64fa16ea8	LICENSE	30310400	561a06342eae6101ddc69be03535f11e069e547277ebf514936ad18fb9166391
+part	whisper.cpp	https://github.com/ggerganov/whisper.cpp.git	2eeeba56e9edd762b4b38467bab96c2517163158	LICENSE	31232000	8dbce6c67471c9336c73f02c2171c76185aa57a572d81cbc91635da64cd94218
+part	x264	https://github.com/mirror/x264.git	31e19f92f00c7003fa115047ce50978bc98c3a0d	COPYING	5253120	30a1f2f22c2423429dd15523e129af6fdb53a30a9e71d1b636708ac7447847c9
+part	x265_git	https://bitbucket.org/multicoreware/x265_git.git	9e551a994f970a24f0e49bcebe3d43ef08448b01	COPYING	15237120	968d4c7eb1a81657ed834a34172678333e2d7470317ad43d5d6f0689f68a8a17
+part	zimg	https://github.com/sekrit-twc/zimg.git	9806db428022893543121c94c7069263cd92a71a	COPYING	10536960	30f8931ebb09e8681edad61907ffe77f55b094650891ff4b55294f0e1aaef133
+submodule	gopro2gpx/gpmf-parser	https://github.com/gopro/gpmf-parser.git	54cf26ebddd15628ac30552f7eba57807b7dc6f7	LICENSE-APACHE LICENSE-MIT LICENSE.txt	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate	https://github.com/KDE/glaxnimate	56c4a3d97978668c41a2fdca8f3b33ed93b06ab1	COPYING LICENSES	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/cmake	https://gitlab.com/mattbas/CMake-Lib.git	3b445d91fd4620542162f35ccc6bf14533a76321	COPYING	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/data/lib/python-lottie	https://gitlab.com/mattbas/python-lottie.git	9e742aadb5ca7d0e8c9b01b2553c0a81de238ae4	COPYING	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/Qt-Color-Widgets	https://gitlab.com/mattbas/Qt-Color-Widgets.git	fdf30bec8b9569a3264bbd78c5d0b714f4000291	COPYING LICENSE-EXCEPTION LICENSES	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/pybind11	https://github.com/pybind/pybind11.git	a2e59f0e7065404b44dfe92a28aca47ba1378dc4	LICENSE	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/thorvg/thorvg	https://github.com/mbasaglia/thorvg.git	56d54c6511d18fd37d1e9137df396f38d6874332	LICENSE	-	-
+submodule	zimg/graphengine	https://github.com/sekrit-twc/graphengine.git	308d3735b05d99a1d792b82351be71b8ffc9a46b	COPYING	-	-
+submodule	zimg/graphengine/test/googletest	https://github.com/google/googletest.git	e2239ee6043f73722e7aa812a459f54a28552929	LICENSE	-	-
+submodule	zimg/test/extra/googletest	https://github.com/google/googletest.git	6910c9d9165801d8827d628cb72eb7ea9dd538c5	LICENSE	-	-

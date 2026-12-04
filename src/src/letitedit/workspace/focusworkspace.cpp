@@ -201,7 +201,10 @@ private:
             b->setDefaultAction(existing);
             // Override only this button's label, never the underlying command or shortcut.
             b->setText(text);
-            m_window->addAction(existing);
+            // A WidgetWithChildren shortcut belongs to its panel, even when the
+            // replacement toolbar also presents the action as a button.
+            if (existing->shortcutContext() == Qt::WindowShortcut || existing->shortcutContext() == Qt::ApplicationShortcut)
+                m_window->addAction(existing);
             connect(existing, &QAction::changed, b, [b, text]() { b->setText(text); });
         } else {
             b->setText(text);
@@ -536,7 +539,8 @@ private:
             for (auto a : menu->actions()) {
                 if (a->menu())
                     adopt(a->menu());
-                else if (!a->isSeparator() && !a->shortcut().isEmpty())
+                else if (!a->isSeparator() && !a->shortcut().isEmpty()
+                         && (a->shortcutContext() == Qt::WindowShortcut || a->shortcutContext() == Qt::ApplicationShortcut))
                     m_window->addAction(a);
             }
         };
@@ -849,6 +853,7 @@ private:
         spring->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         bar->addWidget(spring);
         if (auto zoom = old->findChild<QSlider *>()) {
+            zoom->setObjectName(QStringLiteral("focusTimelineZoom"));
             zoom->setMaximumWidth(145);
             zoom->setMinimumWidth(70);
             zoom->setToolTip(tr("Zoom the timeline"));
@@ -859,6 +864,21 @@ private:
         // Keep the original toolbar and its signals alive, while presenting a smaller set.
         timeline->widget()->layout()->setMenuBar(bar);
         old->hide();
+        // These navigation, selection and view commands previously depended on the hidden
+        // toolbar. Keep their keys local so text fields and other panels retain their bindings.
+        for (const char *name : {"timelineZoomInAction", "timelineZoomOutAction", "timelineTracksShorterAction",
+                                 "timelineTracksTallerAction", "timelineResetTrackHeightAction", "timelineSelectAllAction",
+                                 "timelineSelectAllOnTrackAction", "timelineSelectNoneAction", "timelineSelectNextClipAction",
+                                 "timelineSelectPrevClipAction", "timelineSelectClipAboveAction", "timelineSelectClipBelowAction",
+                                 "timelineSelectClipUnderPlayheadAction"}) {
+            auto *command = Actions[name];
+            command->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+            timeline->addAction(command);
+        }
+        // These two already work from the whole window while Markers is open (its menu hosts them): keep that,
+        // and let the timeline host them when Markers is closed.
+        timeline->addAction(Actions["timelinePrevMarkerAction"]);
+        timeline->addAction(Actions["timelineNextMarkerAction"]);
     }
 
     // The preview's tabs say what is shown in plain words.

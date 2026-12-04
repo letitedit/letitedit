@@ -25,6 +25,8 @@ from __future__ import annotations
 import os
 import re
 
+from letitedit.app import antigravity_budget
+
 SETTING = 'tool_profiles'
 ENV = 'LETITEDIT_TOOL_PROFILES'
 PROFILE_ENV = 'LETITEDIT_TOOL_PROFILE'
@@ -139,9 +141,131 @@ def _installed_tools():
     return tool_docs_v2.TOOLS | ({'letitedit_skill'} if skill_sections.enabled() else set())
 
 
+# Antigravity's own sets: Google's agy declares tools smallest first up to a size and drops the rest, so a session's
+# (thinned) declarations stay under antigravity_budget.DECLARATION_LIMIT bytes (two of the tools, in an unattended stage,
+# are the stage file tools stage_files registers). A set is AGY_SHARED and its stage's own, always; then the Look's own
+# tools, the tools of the request's extra groups (EXTRAS, in turn) and `fill` in order, each while it fits. What is left
+# out is named with what to do instead (instead, note).
+AGY_SHARED = 'guide wait status journal timeline_read timeline_apply timeline_undo skill'
+ANTIGRAVITY = {
+    # log and story: the footage read every way it can be, the opening and the plan; no cut yet
+    'antigravity-log': {
+        'own': 'footage words segments find_takes find_ranges search ask_frames looks look hear note bin hooks '
+               'check_range check_frames timing transcript log_frames log_write stills speakers sync archive library '
+               'caption_readability look_check project_new',
+        'fill': 'annotate measure code_scene versions try export export_job assets my_assets song'},
+    # the plan and the rough cut in one conversation (sub-step sessions off)
+    'antigravity-plan': {
+        'own': 'footage words segments find_takes find_ranges search ask_frames looks look hear note bin hooks '
+               'check_range check_frames try export export_job import project_new timing transcript log_frames '
+               'log_write speakers sync caption_readability look_check code_scene',
+        'fill': 'review_bundle overview annotate object graphic'},
+    # the rough cut
+    'antigravity-rough': {
+        'own': 'words footage find_takes find_ranges search ask_frames looks look hear note bin hooks check_range '
+               'check_frames try export export_job import project_new overview timing review_bundle '
+               'caption_readability look_check code_scene annotate',
+        'fill': 'soundtrack object sync caption_fit graphic effects stock match_shots measure speakers'},
+    # the fine cut
+    'antigravity-fine': {
+        'own': 'words check_range check_frames check_audio looks bin try timing caption_fit caption_readability '
+               'code_scene music_write soundtrack fit_music library annotate note match_shots fix look hear find_takes '
+               'search export export_job measure',
+        'fill': 'motion object effects assets hooks graphic look_check find_ranges review_bundle song sync'},
+    # the finish
+    'antigravity-finish': {
+        'own': 'words check_range check_frames check_audio caption_fit caption_readability annotate looks code_scene '
+               'platforms music_write soundtrack fit_music library export export_job bin match_shots hear fix graphic '
+               'assets note timing look try review_bundle',
+        'fill': 'measure object effects motion fonts versions stock track look_check music_make'},
+    # the review rounds, the final look and the hand-over
+    'antigravity-review': {
+        'own': 'review_bundle words check_range check_frames check_audio caption_fit caption_readability looks bin '
+               'hooks timing annotate export export_job platforms versions look hear fix note soundtrack music_write '
+               'code_scene library stills match_shots',
+        'fill': 'measure look_check try motion object assets effects graphic fit_music find_takes search'},
+    # the chat panel: plan, edit, check, caption, score and export in one conversation, in the person's own window
+    'antigravity-chat': {
+        'own': 'instances editor show project_new import footage words segments find_takes find_ranges search '
+               'ask_frames looks look hooks try check_range check_frames check_audio caption_fit timing soundtrack '
+               'music_write fix match_shots graphic assets code_scene stock export export_job review_bundle platforms '
+               'versions command_help review_note',
+        'fill': 'bin hear'},
+}
+
+# what a session does about a tool its set leaves out, by what the tool is for
+AGY_INSTEAD = (
+    ('footage segments find_takes find_ranges search ask_frames transcript archive library stills log_frames overview '
+     'speakers places jobs hardware',
+     'look through the footage with letitedit_words (what is said) and letitedit_look or letitedit_check_frames (what is '
+     'seen)'),
+    ('log_write note review_note', 'write it with letitedit_journal'),
+    ('music_write music_make song soundtrack fit_music separate',
+     'put a song the person has on the Music track with letitedit_timeline_apply and balance it with {op: score}; say '
+     'when the music itself is still to be made or chosen'),
+    ('stock real_picture image 3d map motion object track graphic code_scene annotate assets my_assets vfx_effects '
+     'effects fonts',
+     'use letitedit_timeline_apply (letitedit_guide("ops") lists the fx, popups, lift, adjust and title edits, the code '
+     'and effects guide sections the rest) or a file the person has; say what would still have to be made'),
+    ('dub dub_lines dub_voices voice sync', 'place audio the person has with letitedit_timeline_apply, and say what '
+     'still has to be translated, recorded or synced'),
+    ('quality_gate critic qc measure check_audio review_bundle look_check',
+     'check with letitedit_check_range and letitedit_check_frames, and say which check was not run'),
+    ('caption_fit caption_readability import_srt', 'set captions with {op: captions} and look at them with '
+     'letitedit_check_frames'),
+    ('match_shots fix reframe versions platforms timing hear hooks try looks look bin annotate',
+     'do it by hand with letitedit_timeline_apply and look at the result with letitedit_check_frames'),
+)
+AGY_CHAT_INSTEAD = ('letitedit_command_help finds the part of the app that does it, which the person can use by hand; or '
+                    "they can pick Claude or Codex, if they have one, in the chat's top row: those get every tool.")
+
+
+def instead(name, profile, offered=()):
+    """What to do about a tool an Antigravity set leaves out: for the AI to do, or to tell the person."""
+    short = name.removeprefix('letitedit_')
+    text = next((what for names, what in AGY_INSTEAD if short in names.split()), '')
+    if profile == 'antigravity-chat':
+        text = (f'Instead: {text}. Or: ' if text else 'Instead: ') + AGY_CHAT_INSTEAD + \
+            ' Tell the person which of these you did or suggest; never skip it without saying so.'
+    else:
+        text = (f'Instead: {text}.' if text else 'Instead: look for an edit that does it in letitedit_guide("ops").') + \
+            ' If nothing offered meets the brief, report what is left undone; never skip it without saying so.'
+    return text
+
+
+def always(name):
+    """The tools an Antigravity set can't do without, for agy to load at once (antigravity_tools.ALWAYS)."""
+    return {_tool(short) for short in (AGY_SHARED + ' ' + ANTIGRAVITY[name]['own']).split()}
+
+
+def _antigravity_tools(name, extras=()):
+    from letitedit.server import antigravity_tools, toolset
+    table, omitted = ANTIGRAVITY[name], toolset.without()
+    sizes = antigravity_tools.sizes()
+    files = () if name == 'antigravity-chat' else ('letitedit_stage_read', 'letitedit_stage_write')
+    out = [_tool(short) for short in (AGY_SHARED + ' ' + table['own']).split() if _tool(short) not in omitted]
+    out = list(dict.fromkeys(out))
+    used = sum(sizes.get(tool, 0) for tool in (*files, *out))
+    wanted = [_tool(extra) for extra in extras or () if extra not in EXTRAS]           # the Look's, by name
+    # one tool of each group in turn, so a request for several kinds of work gets the first tools of each
+    groups = [EXTRAS[extra] for extra in extras or () if extra in EXTRAS]
+    wanted += [group[n] for n in range(max(map(len, groups), default=0)) for group in groups if n < len(group)]
+    wanted += [_tool(short) for short in table['fill'].split()]
+    for tool in wanted:
+        size = sizes.get(tool)          # a tool the table doesn't know is not offered (its size would be a guess)
+        if tool in out or tool in omitted or size is None or len(out) + len(files) >= antigravity_budget.TOOL_LIMIT or \
+                used + size > antigravity_budget.DECLARATION_LIMIT:
+            continue
+        out.append(tool)
+        used += size
+    return tuple(out)
+
+
 def tools_for(name, extras=()):
     """The tool names of profile `name` (SHARED first, then its own, then the extras: group names or tool names, with
     or without 'letitedit_'), without repeats. An unknown profile name is an error."""
+    if name in ANTIGRAVITY:
+        return _antigravity_tools(name, extras)
     if name not in PROFILES:
         raise ValueError(f"no tool profile {name!r} (profiles: {', '.join(PROFILES)})")
     known = _installed_tools()
@@ -178,6 +302,10 @@ def active():
     name = os.environ.get(PROFILE_ENV, '').strip().lower()
     if not name:
         return None
+    if name in ANTIGRAVITY:
+        known = _installed_tools()
+        extras = [e for e in _names(os.environ.get(EXTRA_ENV)) if e in EXTRAS or _tool(e) in known]
+        return {'name': name, 'tools': tools_for(name, extras), 'extras': extras}
     if name not in PROFILES:
         import sys
         print(f"letitedit: {PROFILE_ENV}={name!r} is not a tool profile ({', '.join(PROFILES)}); every tool is offered",
@@ -219,7 +347,13 @@ def note(profile, all_tools=()):
     rest = sorted(t[len('letitedit_'):] for t in set(all_tools) - set(profile['tools']))
     text = (f"Tool profile '{profile['name']}': this tool server offers {len(shown)} of the letitedit tools as tools "
             f"({', '.join(shown)}).")
-    if rest and os.environ.get('LETITEDIT_STAGE_FILES'):
+    if profile['name'] in ANTIGRAVITY:
+        text += (' letitedit_guide gives any of them in full and the guide sections (edits, items, effects, code, '
+                 'import, engine, ops).')
+        if rest:
+            text += (f" Not in this conversation: {', '.join(rest)}. Where the skills or the person ask for one of "
+                     "these, letitedit_guide('<name>') says what to do instead; never skip it without saying so.")
+    elif rest and os.environ.get('LETITEDIT_STAGE_FILES'):
         # An unattended stage's client has no shell (stage_files.py), so the Python route below is not open to it.
         text += (" letitedit_guide is one of them: every guide section and any tool in full come from it "
                  "(letitedit_guide('<topic>')). "

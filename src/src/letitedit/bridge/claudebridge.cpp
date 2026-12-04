@@ -40,6 +40,7 @@
 #include <QPlainTextEdit>
 #include <QTabWidget>
 #include <QDialogButtonBox>
+#include <QMenu>
 #include <QMenuBar>
 #include <QDateTime>
 #include <QPixmap>
@@ -115,6 +116,27 @@ QString jsonToPropertyString(const QJsonValue &value)
     if (value.isBool())
         return value.toBool() ? QStringLiteral("1") : QStringLiteral("0");
     return value.toString();
+}
+
+// A hidden menu can still carry a live shortcut through its menu action on a visible
+// button or menu bar. Follow those associations to their actual widgets for the QA audit.
+static void collectShortcutHosts(QAction *action, QSet<QAction *> &seen, QJsonArray &hosts)
+{
+    if (seen.contains(action))
+        return;
+    seen.insert(action);
+    for (auto *object : action->associatedObjects()) {
+        auto *widget = qobject_cast<QWidget *>(object);
+        if (!widget)
+            continue;
+        const auto *dock = widget;
+        while (dock && !qobject_cast<const QDockWidget *>(dock))
+            dock = dock->parentWidget();
+        hosts.append(QJsonObject{{"class", widget->metaObject()->className()}, {"name", widget->objectName()},
+                                 {"dock", dock ? dock->objectName() : QString()}, {"visible", widget->isVisible()}});
+        if (auto *menu = qobject_cast<QMenu *>(widget))
+            collectShortcutHosts(menu->menuAction(), seen, hosts);
+    }
 }
 
 QJsonObject actionToJson(const QString &name, QAction *action)
@@ -468,6 +490,21 @@ QJsonValue ClaudeBridge::dispatch(const QString &method, const QJsonObject &para
     if (method == "add_music") return addMusic(params);
     if (method == "other_sizes") return otherSizes(params);
     if (method == "music_suggestions") return musicSuggestions(params);
+    if (method == "qa_shortcut_hosts" && qEnvironmentVariableIsSet("LETITEDIT_QA")) {
+        QJsonArray rows;
+        for (const auto &name : Actions.keys()) {
+            auto *action = Actions[name];
+            if (!action || action->shortcuts().isEmpty())
+                continue;
+            QJsonArray hosts, keys;
+            QSet<QAction *> seen;
+            collectShortcutHosts(action, seen, hosts);
+            for (const auto &key : action->shortcuts())
+                keys.append(key.toString());
+            rows.append(QJsonObject{{"name", name}, {"text", action->iconText()}, {"keys", keys}, {"hosts", hosts}});
+        }
+        return rows;
+    }
     if (method == "list_actions")
         return listActions();
     if (method == "trigger")

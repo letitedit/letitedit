@@ -1,8 +1,10 @@
 """The two VFX jobs: analyze a shot segment, and render an effect (preview or final)."""
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -73,29 +75,48 @@ def _render_blender(spec, out_dir, render_w, render_h, samples, job_id):
     job_file.write_text(json.dumps(blender_job, indent=2))
     args = [str(config.blender_exe()), "-b", "--factory-startup", "--python",
             str(config.BLENDER_SCRIPTS / "runner.py"), "--", str(job_file)]
-    log = open(out_dir / "blender.log", "w")
-    proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     status_file = out_dir / "render_status.json"
+    guard = None
+    if (config.IS_WINDOWS and spec["effect"] == "script"
+            and os.environ.get("LETITEDIT_WINDOWS_CODE_LIMITS") == "1"):
+        # The standalone worker starts with vfx/ on its path, outside the tool server.
+        bridge = str(config.LETITEDIT_ROOT / "bridge")
+        if bridge not in sys.path:
+            sys.path.append(bridge)
+        from letitedit.core import windows_job as guard
 
     def read_status(retries=1):
         # Blender swaps this file in atomically; on Windows a read can collide with the swap.
         for _ in range(retries):
             try:
+                if guard:
+                    return guard.read_json(status_file, 65536, "Blender status")
                 return json.loads(status_file.read_text())
             except (OSError, ValueError):
                 time.sleep(0.1)
         return None
 
-    while proc.poll() is None:
-        time.sleep(1)
+    def progress():
         st = read_status()
         if st and st.get("frame"):
             jobs.update(job_id, stage=f"rendering ({st.get('engine')})",
                         progress=round(0.1 + 0.7 * st["frame"] / spec["frames"], 3))
+
+    if guard:
+        proc = guard.run_blender(args, out_dir / "blender.log", timeout=6 * 3600, on_poll=progress)
+    else:
+        with (out_dir / "blender.log").open("w") as log:
+            proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            while proc.poll() is None:
+                time.sleep(1)
+                progress()
     st = read_status(retries=30) or {"state": "failed", "error": "no render status written"}
     if proc.returncode != 0 or st.get("state") != "done":
-        tail = (out_dir / "blender.log").read_text(errors="replace")[-1500:]
+        if guard:
+            tail = (proc.stdout + proc.stderr)[-6000:].decode("utf-8", "replace")[-1500:]
+        else:
+            tail = (out_dir / "blender.log").read_text(errors="replace")[-1500:]
         raise RuntimeError(f"Blender render failed: {st.get('error', '')[-2500:]}\n{tail}")
     return sorted(out_dir.glob("elem_*.png")), st.get("engine")
 

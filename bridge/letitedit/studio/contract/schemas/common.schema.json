@@ -7,7 +7,7 @@
     "contract_version": {
       "type": "string",
       "pattern": "^1\\.[0-9]+$",
-      "description": "MAJOR.MINOR. This schema set is major 1 (written now: 1.7); a minor only adds."
+      "description": "MAJOR.MINOR. This schema set is major 1 (written now: 1.8); a minor only adds."
     },
     "job_id": {
       "type": "string",
@@ -28,7 +28,8 @@
         "retext",
         "hooks",
         "conform",
-        "learn"
+        "learn",
+        "sketch"
       ]
     },
     "making_kind": {
@@ -943,6 +944,10 @@
             "$ref": "#/$defs/platform"
           },
           "description": "Absent: in every platform's file."
+        },
+        "size": {
+          "type": "string",
+          "description": "1.8: the still size whose pictures show this item (story_9x16, feed_4x5). Absent: a still made as story_9x16 alone."
         },
         "box": {
           "type": "object",

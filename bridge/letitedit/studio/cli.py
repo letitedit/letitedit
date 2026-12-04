@@ -1,7 +1,7 @@
 """The Studio's command line (CONTRACT.md section 3, 'Entry points').
 
     <python> <bridge>\\letitedit_studio.py validate|submit|run|status|cancel|retry <job folder | job.json | job id>
-    <python> <bridge>\\letitedit_studio.py capabilities
+    <python> <bridge>\\letitedit_studio.py capabilities [--contract-version 1.MINOR]
     <python> <bridge>\\letitedit_studio.py watch [--idle-s S]
 
 Prints JSON on stdout. Exit codes: 0 done (submit: queued), 1 failed, 2 invalid job, 3 cancelled, 4 couldn't start.
@@ -39,8 +39,13 @@ def main(argv=None):
     cmd, rest = argv[0], argv[1:]
     try:
         if cmd == 'capabilities':
+            try:
+                version = capabilities.contract.capabilities_version(rest)
+            except ValueError as exc:
+                _print({'exit': 2, 'message': str(exc)})
+                return 2
             service.touch(h)
-            _print(capabilities.build(h, service.entry_points(h)))
+            _print(capabilities.build(h, service.entry_points(h), reader_version=version))
             return 0
         if cmd == 'watch':
             idle = float(rest[rest.index('--idle-s') + 1]) if '--idle-s' in rest else 600.0

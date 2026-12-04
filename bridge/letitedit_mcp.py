@@ -372,6 +372,13 @@ class InstanceMCPServer(MCPServer):
         self._finish_record(recording, result)
         return result
 
+    async def list_tools(self):
+        tools = await super().list_tools()
+        if PROFILE and PROFILE['name'] in _tool_profiles.ANTIGRAVITY:      # agy drops declarations past a size
+            from letitedit.server import antigravity_tools
+            tools = antigravity_tools.thin(tools, _tool_profiles.always(PROFILE['name']))
+        return tools
+
     def tool(self, *args, **kwargs):
         decorator = super().tool(*args, **kwargs)
 
@@ -438,11 +445,34 @@ def letitedit_wait(call_id: str, wait_s: float | None = None) -> str:
     return 'letitedit_wait collects a background call by its call_id.'
 
 
+def _antigravity_guide(topic, guide_v2):
+    """The guide for a session with one of Antigravity's bounded tool sets: what it offers, in replies agy keeps whole."""
+    from letitedit.app import antigravity_reading
+    if not topic:
+        return _tool_profiles.note(PROFILE, V2_TOOLS - WITHOUT) + '\n\n' + antigravity_reading.opening()
+    ref, _, number = str(topic).strip().lower().partition('@')
+    name = 'letitedit_' + ref.removeprefix('letitedit_')
+    from letitedit.timeline import op_specs
+    if name in V2_TOOLS and name not in OFFERED - WITHOUT and ref not in op_specs.OPS:
+        return f'{name} is not in this conversation. ' + _tool_profiles.instead(name, PROFILE['name'], OFFERED)
+    if ref in antigravity_reading.GUIDES:
+        return antigravity_reading.part_text(f'guide:{ref}@{number}')
+    text = guide_v2.text(ref, LONG_DOCS, WITHOUT)
+    short = _tool_docs.SHORT.get(name, '') if name in LONG_DOCS and ref not in op_specs.OPS else ''
+    if short and short not in text:         # the session's own declaration of it is shorter than this (antigravity_tools)
+        text = f'{short}\n\n{text}'
+    if number or len(text.encode('utf-8')) > antigravity_reading.PART:
+        return antigravity_reading.page('guide:' + ref, text, number)
+    return text
+
+
 @mcp.tool()
 def letitedit_guide(topic: str | None = None) -> str:
     """One-page reference: every letitedit tool, edit command, clip type, effect form and transition, and how the
     engine behaves."""
     import letitedit.server.guide_v2 as guide_v2
+    if PROFILE and PROFILE['name'] in _tool_profiles.ANTIGRAVITY:
+        return _antigravity_guide(topic, guide_v2)
     text = guide_v2.text(topic, LONG_DOCS, WITHOUT)
     if PROFILE:     # a tool profile in use: the index, and a tool outside it, say what this server offers
         name = 'letitedit_' + str(topic or '').strip().lower().removeprefix('letitedit_')
@@ -627,6 +657,14 @@ def letitedit_skill(index: list[str] | None = None, sections: list[str] | None =
     reference file: read-only UTF-8 text, at most 256 KiB, inside the installed skills tree. Absolute paths, traversal,
     links outside that tree and non-text files are rejected. Both in one call give the index first."""
     parts = []
+    if PROFILE and PROFILE['name'] in _tool_profiles.ANTIGRAVITY:
+        from letitedit.app import antigravity_reading
+        if index:
+            parts.append(antigravity_reading.shown(_skill_sections.index(index), 'Ask for fewer skills in one call.'
+                                                   if len(index) > 1 else f'Read it whole: {antigravity_reading.call(index[0])}'))
+        if sections:
+            parts.append(antigravity_reading.bounded(sections))
+        return '\n\n'.join(parts) or 'The skills: ' + ', '.join(_skill_sections.names())
     if index:
         parts.append(_skill_sections.index(index))
     if sections:

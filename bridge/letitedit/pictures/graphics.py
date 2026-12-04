@@ -38,6 +38,7 @@ from PIL import Image, ImageDraw, ImageFilter
 import letitedit.catalogs.fonts as fonts
 import letitedit.looks.style_pack as style_pack
 import letitedit.looks.look_library as look_library
+from letitedit.core import os_sandbox
 from letitedit.core import host  # noqa: E402
 
 HERE = _paths.BRIDGE
@@ -447,6 +448,9 @@ def depth_map(img):
 # ------------------------------------------------------------------ templates
 
 def _load_module(path):
+    if os_sandbox.enabled():
+        from letitedit.pictures import graphics_sandbox
+        return graphics_sandbox.shipped_template(path, TEMPLATES)
     spec = importlib.util.spec_from_file_location(f'letitedit_ai_graphic_{Path(path).stem}', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -482,6 +486,8 @@ def template_info(kit=None, everything=False):
     """[{name, title, description, params, animated, default_len}] for the offered templates (all with everything)."""
     out = []
     for name, path in (templates(kit) if everything else offered(kit)).items():
+        if os_sandbox.enabled() and (path.parent != TEMPLATES or path.is_symlink()):
+            continue
         m = _load_module(path)
         out.append({'name': name, 'title': getattr(m, 'TITLE', name), 'description': getattr(m, 'DESCRIPTION', ''),
                     'params': getattr(m, 'PARAMS', {}), 'animated': getattr(m, 'ANIMATED', True),
@@ -565,6 +571,8 @@ def draw_frames(recipe, kit, width, height, fps, times=None):
     animated = getattr(mod, 'ANIMATED', True) if mod else recipe['params'].get('animated', True)
     n = max(1, int(round(recipe['len'] * fps))) if animated else 1
     if mod is None:
+        if os_sandbox.enabled():
+            raise ValueError('sandbox_unavailable: custom drawing requires the graphic worker')
         ns = {}
         exec(compile(recipe['params']['code'], '<custom graphic>', 'exec'), ns)  # noqa: S102 - runs in the sandbox process
         draw = ns.get('draw')
@@ -608,6 +616,12 @@ def render(recipe, width=1920, height=1080, fps=30.0, kit=None, out_dir=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     mod = _resolve_template(recipe, kit)
     animated = getattr(mod, 'ANIMATED', True) if mod else bool(recipe['params'].get('animated', True))
+    if mod is None and os_sandbox.enabled():
+        from letitedit.pictures import graphics_sandbox
+        # Source bytes take their own validated path through the stage grant.
+        digest = _digest({**recipe, 'source': None}, kit, width, height, fps)
+        return graphics_sandbox.render(recipe, drawing_kit(recipe, kit), width, height, fps, out_dir, digest,
+                                       CUSTOM_TIMEOUT + CUSTOM_SECONDS_PER_FRAME)
     name = f"{recipe['template']}-{_digest(recipe, kit, width, height, fps)}"
     opaque = bool(recipe.get('source')) and not recipe['params'].get('alpha')
     path = out_dir / (name + (('.mp4' if opaque else '.mov') if animated else '.png'))
@@ -656,21 +670,25 @@ def _encode(frames, width, height, fps, path):
 
 def _render_sandboxed(recipe, kit, width, height, fps, path, animated, frames=1):
     """Custom code runs in its own Python process (isolated mode, time limit) so a bug can't hang or crash the editor."""
+    from letitedit.core import windows_job
     limit = CUSTOM_TIMEOUT + CUSTOM_SECONDS_PER_FRAME * frames + (SOURCE_SECONDS_PER_FRAME * frames if recipe.get('source') else 0)
-    with tempfile.TemporaryDirectory() as d:
+    guarded = windows_job.enabled()
+    with tempfile.TemporaryDirectory(dir=path.parent.resolve() if guarded else None) as d:
+        target = Path(d) / path.name if guarded else path
         job = Path(d) / 'job.json'
         job.write_text(json.dumps({'recipe': recipe, 'kit': kit.source, 'width': width, 'height': height, 'fps': fps,
-                                   'out': str(path), 'animated': animated, 'kit_values': dict(kit),
+                                   'out': str(target), 'animated': animated, 'kit_values': dict(kit),
                                    'kit_root': str(kit.root) if kit.root else None,
                                    'kit_references': getattr(kit, 'references', {})}), encoding='utf-8')
         try:
-            r = subprocess.run([sys.executable, '-I', str(HERE / 'graphics_runner.py'), str(job)], cwd=d,
-                               capture_output=True, text=True, timeout=limit,
-                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            r = windows_job.capture_text('graphic', [sys.executable, '-I', str(HERE / 'graphics_runner.py'), str(job)],
+                                         cwd=d, timeout=limit)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f'custom graphic took longer than {limit:.0f}s and was stopped') from None
-        if r.returncode != 0 or not path.exists():
+        if r.returncode != 0 or not target.exists():
             raise RuntimeError('custom graphic failed:\n' + (r.stderr or r.stdout)[-1500:])
+        if guarded:
+            os.replace(target, path)
 
 
 def run_job(job_path):
@@ -681,6 +699,11 @@ def run_job(job_path):
     kit.root = Path(job['kit_root']) if job.get('kit_root') else None
     kit.references = job.get('kit_references', {})
     path = Path(job['out'])
+    if job.get('raw_frame'):
+        fonts.staged_face_index(job['fonts'])
+        _, img = next(draw_frames(job['recipe'], kit, job['width'], job['height'], job['fps'], times=[0]))
+        path.write_bytes(img.tobytes())
+        return
     frames = draw_frames(job['recipe'], kit, job['width'], job['height'], job['fps'])
     if job['animated']:
         _encode(frames, job['width'], job['height'], job['fps'], path)

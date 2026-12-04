@@ -9,8 +9,9 @@ from PIL import Image, ImageDraw
 import letitedit.catalogs.fonts as fonts
 import letitedit.catalogs.platforms as platforms
 import letitedit.studio.state as state
+import letitedit.studio.still_rules as still_rules
 
-SIZE = {'story_9x16': (1080, 1920)}
+SIZE = still_rules.SIZES
 LAYOUTS = {
     'photo': {'id': 'photo', 'name': 'Photo Story', 'photos': '1', 'motion': False,
               'fields': {'title': 'optional single short line, at most 48 characters'}},
@@ -50,6 +51,10 @@ def clear_zone(targets, width, height):
     # Conservative generic Story zone when no platform was requested.
     if not targets:
         covered = [(0, 0, width, height * .14), (0, height * .86, width, height * .14)]
+    return largest_clear(covered, width, height)
+
+
+def largest_clear(covered, width, height):
     margin = round(width * .055)
     xs = sorted({margin, width - margin, *[v for r in covered for v in (r[0], r[0] + r[2])
                                          if margin <= v <= width - margin]})
@@ -114,14 +119,15 @@ def font_family(requested):
     return 'Noto Sans'
 
 
-def text_block(text, width, family, one_line=False):
-    """Fit without clipping/truncation. At least 48 px at 1080 width = 16 px at phone width 360."""
+def text_block(text, width, family, one_line=False, most=None, largest=78):
+    """Fit without clipping/truncation. At least 48 px at 1080 width = 16 px at phone width 360. most: how many lines
+    it may take (default 1 for a one-line title, else 5); largest: the size to start from."""
     if not isinstance(text, str) or not text.strip():
         raise state.StudioError('invalid_job', 'A still text field is empty.', retry='after_change')
     if one_line and ('\n' in text or len(text) > 48):
         raise state.StudioError('invalid_job', 'A photo Story takes one short line of at most 48 characters.',
                                 retry='after_change')
-    for size in range(78, 47, -2):
+    for size in range(largest, 47, -2):
         font = fonts.pil_font(family, size, weight=700)
         draw = ImageDraw.Draw(Image.new('RGB', (1, 1)))
         lines = []
@@ -138,7 +144,7 @@ def text_block(text, width, family, one_line=False):
             lines.append(line)
         if any(draw.textlength(line, font=font) > width for line in lines):
             continue
-        if len(lines) > (1 if one_line else 5):
+        if len(lines) > (most or (1 if one_line else 5)):
             continue
         line_height = math.ceil(size * 1.42)
         return '\n'.join(lines), font, size, len(lines) * line_height, line_height
@@ -146,13 +152,19 @@ def text_block(text, width, family, one_line=False):
                             retry='after_change')
 
 
-def place_text(canvas, item, zone, faces, family, prefer='bottom', one_line=False, occupied=()):
+def place_text(canvas, item, zone, faces, family, prefer='bottom', one_line=False, occupied=(), most=None, hug=False,
+               largest=78):
+    """hug: the panel is as wide as its words, centred in the zone, rather than as wide as the zone."""
     x, y, w, h = zone
     padding = 24
-    lines, font, size, text_h, line_h = text_block(item['text'], w - 2 * padding, family, one_line)
+    lines, font, size, text_h, line_h = text_block(item['text'], w - 2 * padding, family, one_line, most, largest)
     block_h = text_h + 2 * padding
     if block_h > h:
         raise state.StudioError('invalid_job', 'The words do not fit in the clear zone.', retry='after_change')
+    if hug:
+        measure = ImageDraw.Draw(canvas)
+        wide = math.ceil(max(measure.textlength(s, font=font) for s in lines.split('\n'))) + 2 * padding
+        x, w = x + (w - wide) // 2, wide
     # A grid of valid positions, ordered by the selected top/bottom preference; all are checked geometrically.
     ys = list(range(y, y + h - block_h + 1, 12)) + [y + h - block_h]
     if prefer == 'bottom':

@@ -1,0 +1,69 @@
+{
+  "contract_version": "1.8",
+  "job_id": "idea-cards",
+  "kind": "sketch",
+  "state": "done",
+  "started": "2026-11-20T01:10:00-08:00",
+  "finished": "2026-11-20T01:40:00-08:00",
+  "attempts": 1,
+  "versions": {
+    "contract": "1.8",
+    "letitedit": "example"
+  },
+  "cost": {
+    "wall_s": 0.4,
+    "waited_s": 0,
+    "measured": true
+  },
+  "outputs": [
+    {
+      "role": "image",
+      "path": "files/001.jpg",
+      "bytes": 75432,
+      "sha256": "7efe627a5c30ee7f673c31b1c02adefd186abf65660df3e50435d323b5a2f426",
+      "location_metadata": "none"
+    },
+    {
+      "role": "video",
+      "path": "files/002.mp4",
+      "bytes": 1920000,
+      "sha256": "46056ea9134dc1b6711b801d55c4f2e2f6134803fdf33eb67bc752bee8231592",
+      "location_metadata": "none"
+    },
+    {
+      "role": "poster",
+      "path": "files/002.jpg",
+      "bytes": 38562,
+      "sha256": "3f3176f78e7fc3d3cee754c6f3ee2d59a7762f7df008e4898a0bcb35dc76f6cb",
+      "location_metadata": "none"
+    }
+  ],
+  "output": {
+    "entries": [
+      {
+        "id": "cover",
+        "status": "made",
+        "type": "picture",
+        "image": "files/001.jpg",
+        "width": 720,
+        "height": 900,
+        "duration_s": 0,
+        "shots": 1,
+        "has_sound": false
+      },
+      {
+        "id": "rough",
+        "status": "made",
+        "type": "clip",
+        "video": "files/002.mp4",
+        "poster": "files/002.jpg",
+        "width": 540,
+        "height": 960,
+        "duration_s": 18,
+        "shots": 1,
+        "has_sound": true
+      }
+    ]
+  },
+  "warnings": []
+}

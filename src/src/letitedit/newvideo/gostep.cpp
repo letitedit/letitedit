@@ -18,6 +18,7 @@
 // New video, step 6: Go (the summary, music, which AI, and the one big action).
 // (Split out of firstcut.cpp; the class is declared in newvideodialog.h.)
 
+#include "letitedit/workspace/panelwheel.h"
 #include "newvideodialog.h"
 
 namespace NewVideo {
@@ -42,7 +43,7 @@ QWidget *NewVideoDialog::musicRow(QWidget *parent)
     column->setSpacing(4);
     auto row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("Music"), holder));
-    auto music = new QComboBox(holder);
+    auto music = PanelWheel::protect(new QComboBox(holder));
     music->setObjectName(QStringLiteral("newVideoMusic"));
     // six choices (the owner, 10 Nov): what each is, when to pick it and what it needs, on hover and on keyboard focus (T176)
     struct MusicOption

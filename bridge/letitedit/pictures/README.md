@@ -31,6 +31,7 @@ Captions, graphics, motion clips, code scenes, 3D, maps, objects and reframing.
 - `caption_layout_solve`: The native caption layers and the word-caption layers, solved.  (no old name: imported as `letitedit.pictures.caption_layout_solve`)
 - `caption_layout_words`: Words and break points: what may end a line, what must stay together, words run together.  (no old name: imported as `letitedit.pictures.caption_layout_words`)
 - `caption_reuse`: What letitedit_caption_fit measured, reused for pictures and caption texts that didn't change.  (no old name: imported as `letitedit.pictures.caption_reuse`)
+- `graphics_sandbox`: Stage a still drawing, run the CPU worker and publish exactly one validated RGBA frame.  (no old name: imported as `letitedit.pictures.graphics_sandbox`)
 - `real_pictures`: Real pictures of named things (a logo or app, a person, a place, a book, a product, an animal, a food), found in open sources that need no key or sign-up and fetched into the video's own folder, each with a record of where it came from....
 - `reframe_geometry`: The settings and the geometry: boxes, the target shape and crop, the linear program, who fits where.  (no old name: imported as `letitedit.pictures.reframe_geometry`)
 - `reframe_path`: The crop path solved, and its keyframes (what renders).  (no old name: imported as `letitedit.pictures.reframe_path`)

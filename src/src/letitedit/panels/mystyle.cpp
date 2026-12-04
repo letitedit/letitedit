@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "letitedit/workspace/panelwheel.h"
 #include "letitedit/panels/mystyle.h"
 #include "letitedit/dialogs/lefeatures.h"
 #include "letitedit/newvideo/learnlooks.h"
@@ -572,7 +573,7 @@ public:
         column->addWidget(intro);
         auto top = new QHBoxLayout;
         top->addWidget(new QLabel(tr("Look"), this));
-        m_list = new QComboBox(this);
+        m_list = PanelWheel::protect(new QComboBox(this));
         m_list->setObjectName(QStringLiteral("myStyleList"));
         m_list->setMinimumWidth(220);
         top->addWidget(m_list);
@@ -617,7 +618,7 @@ public:
             ask.setComboBoxItems(labels);
             ask.setComboBoxEditable(false);
             if (auto choice = ask.findChild<QComboBox *>())
-                choice->setObjectName(QStringLiteral("myLookCopyChoice"));
+                PanelWheel::protect(choice)->setObjectName(QStringLiteral("myLookCopyChoice"));
             if (ask.exec() != QDialog::Accepted || ask.textValue().isEmpty())
                 return;
             const QString label = ask.textValue();
@@ -862,7 +863,7 @@ private:
         const QString help = f.value("help").toString();
         const QString objectName = QStringLiteral("myStyle_") + QString(field.key).replace(QLatin1Char('.'), QLatin1Char('_'));
         if (field.type == QLatin1String("choice")) {
-            auto combo = new QComboBox;
+            auto combo = PanelWheel::protect(new QComboBox);
             const QJsonArray choices = f.value("choices").toArray();
             const QJsonArray labels = f.value("choice_labels").toArray();
             for (int i = 0; i < choices.size(); ++i) {
@@ -882,7 +883,7 @@ private:
             }
             field.editor = combo;
         } else if (field.type == QLatin1String("number")) {
-            auto spin = new QDoubleSpinBox;
+            auto spin = PanelWheel::protect(new QDoubleSpinBox);
             spin->setRange(f.value("min").toDouble(0.0), f.value("max").toDouble(1000.0));
             spin->setDecimals(2);
             spin->setSingleStep(0.05);
@@ -1019,7 +1020,7 @@ private:
         line->addWidget(path, 1);
         line->addWidget(choose);
         table->setCellWidget(row, 1, holder);
-        auto where = new QComboBox(table);
+        auto where = PanelWheel::protect(new QComboBox(table));
         const QList<QPair<QString, QString>> places{{QStringLiteral("upper_right"), tr("Top right")},
                                                     {QStringLiteral("upper_left"), tr("Top left")},
                                                     {QStringLiteral("top"), tr("Top")},
@@ -1161,7 +1162,7 @@ private:
     // Music under the talking and its dip, the app's own two sound settings, in pack terms.
     void soundRows(QFormLayout *form)
     {
-        m_volume = new QComboBox(this);
+        m_volume = PanelWheel::protect(new QComboBox(this));
         m_volume->setObjectName(QStringLiteral("myStyleMusicVolume"));
         m_volume->addItem(tr("Quieter"), -22.0);
         m_volume->addItem(tr("Normal"), -18.0);

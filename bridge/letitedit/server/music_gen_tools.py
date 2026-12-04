@@ -10,14 +10,21 @@ import letitedit.sound.music_gen as music_gen
 
 DOC = """Instrumental music written on this PC by ACE-Step 1.5 (MIT; the 2B turbo model, DiT-only, 48 kHz stereo) to a
 text description, then cut and joined on its own beats and bars (av_tools.fit_music, as letitedit_fit_music) to a length
-or to hit times. Nothing is uploaded. Measured on the RTX 2070 SUPER: about 3 s per 38 s take once loaded (first load
-about 20 s), 6.5-7.3 GB of GPU memory (other local models move to RAM first).
+or to hit times. Nothing is uploaded. It runs on an NVIDIA card of 6 GB or more (letitedit_hardware says whether on this PC's); 6 GB is proven under a
+memory cap on an 8 GB card. With every model kept on the card 7.6 GB of it is used; on a card of 8 GB or less, or with
+too little of a bigger one free, the models wait in RAM between their steps: 6.1 GB at the peak with the music model
+left on the card (4-5 s per 30 s take), 3.2 GB (90 s 3.4, 180 s 4.0) with it moved in two halves (6-8 s); the same
+samples either way. The first load is 10-35 s. Up to 12 GB of the PC's RAM (19 GB committed) while it runs, all measured on an RTX 2070 SUPER.
+Other local models move to RAM first.
 
 description: what the music is (genre, instruments, mood, energy...; up to 512 characters).
 length: seconds (default: the project's length with project=, else 30). bpm (30-300), key ('E minor', ...),
 time_signature (2, 3, 4, 6): passed to the model; None = its own choice. seed (None: random, reported).
 steps (default 8), shift (default 3.0): the turbo model's diffusion steps and timestep shift. peak_db: the take's
-peak (default -1.0 dBFS). extra_s (default 8): the take is this much longer than length, for the fit to cut in.
+peak (default -1.0 dBFS). extra_s (default 8): the take is this much longer than length, for the fit to cut in. The model
+often ends a piece some seconds before the time asked for; the silence after that ending is left out, and a take with
+less music than length is made again longer, twice at most (short_by_s says what is still missing). fit=False gives the
+take up to its own ending, at least length long.
 fit (default True with a length, hits, cuts or project): hits [[output_s, 'downbeat' | 'beat' | 'section' |
 'section:<name>' | 'end' | take_s], ...], land ('cut' | 'stretch' | 'none'), crossfade_s, stretch_max, tolerance_s,
 snap, fade_in, fade_out: as letitedit_fit_music (same defaults). cuts: output times (s) or 'project' (the project's V1

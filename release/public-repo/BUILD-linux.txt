@@ -2,9 +2,12 @@ Building the Linux x86-64 .run
 
 The editor's source is in src/. release/linux/build-editor.sh builds it against the engine.
 release/linux/build-engine.sh builds FFmpeg and MLT using the editor's scripts/build-shotcut.sh.
-It applies release/source/mlt-patches/0001 through 0007 to MLT at 63218a28d21f1e64b5b9e6671b4ff9146023282c.
+It applies release/source/mlt-patches/0001 through 0008 to MLT at 63218a28d21f1e64b5b9e6671b4ff9146023282c.
 The MLT source archive is attached to this release. The Linux build also pins the FFmpeg revision and
 records the dependency revisions in its engine SOURCES.txt. Shotcut's upstream source archive is attached.
+The Ubuntu source packages of the libraries taken from Ubuntu 22.04 are attached in one tar; Qt's source is linked.
+The engine's sources at their recorded commits, with their submodules, the MLT patches and the build scripts, are
+attached in one tar.
 release/linux/stage.sh assembles the app and release/linux/package/make-package.sh builds the installer.
 See release/linux/README.md for the build environment and release/source/WRITTEN-OFFER.txt for the source offer.
 

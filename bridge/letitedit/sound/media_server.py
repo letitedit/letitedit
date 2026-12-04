@@ -8,7 +8,7 @@
     owes(paths)                       what a video owes for what came from here, as assets.credits gives it
 
 With a personal Pixabay key, stock requests go directly to Pixabay, with results cached for 24 hours. The supporter
-server remains the source for on-demand songs and other stock. With no applicable key, nothing contacts a service.
+server remains the source for on-demand songs and configured stock. Explicit Archive and Commons video requests need no key.
 What's already on this PC stays usable whatever happens to the key. Everything is
 kept under on-demand/ in the install. With no internet or the server down, nothing here raises in a search: it says so in a note and the
 tools carry on with what's on the PC. The server is told a key (when its pass runs low), search words and which song or item, and nothing else.
@@ -28,6 +28,7 @@ from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 from letitedit.core import host  # noqa: E402
+from letitedit.sound import public_stock
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 DEFAULT_SERVER = 'https://media.letitedit.app'
 USER_AGENT = 'letitedit/1.0 (+https://letitedit.app)'
@@ -45,7 +46,7 @@ STOCK_HOSTS = ('pexels.com', 'pixabay.com')     # where a stock file may come fr
 LOCAL_FILES_OK = False                          # the tests' stand-in server only
 LICENCE = {'pexels': ('Pexels License', 'https://www.pexels.com/license/'),
            'pixabay': ('Pixabay Content License', 'https://pixabay.com/service/license-summary/')}
-NOT_ACTIVE = "Stock search and on-demand songs are part of the supporter subscription and aren't active here."
+NOT_ACTIVE = "The supporter stock service and on-demand songs aren't active here. Video sources 'archive' and 'commons' need no key."
 STILL_WORKS = 'Written music, the songs on this PC, code-drawn scenes and the person\'s own files all still work.'
 
 _down_until = 0.0
@@ -527,6 +528,8 @@ def _stock_line(r):
     what = f"video, {r.get('duration_s')} s, {size}" if r.get('kind') == 'video' else f'photo, {size}'
     if r.get('ai_generated'):
         what += ', AI-made'
+    if r.get('source') in public_stock.SOURCES:
+        what += f", {r['licence']}, {r['sound_note']}"
     return f"{r.get('ref')}  |  {what}  |  {r.get('title') or ''}  |  {r.get('credit') or ''}  |  {r.get('page_url') or ''}"
 
 
@@ -535,13 +538,23 @@ def stock_search(query, kind='video', source='all', orientation=None, min_second
     if orientation:
         params['orientation'] = orientation
     try:
-        if source in ('all', 'pixabay') and _pixabay_key():
+        if source in public_stock.SOURCES:
+            if kind != 'video':
+                return {'available': False, 'results': [], 'note': 'This source supplies video through stock search.'}
+            rows = public_stock.search(source, query, page, limit)
+            if orientation:
+                direction = {'horizontal': 'landscape', 'vertical': 'portrait'}.get(orientation, orientation)
+                rows = [r for r in rows if direction == ('square' if r['width'] == r['height'] else
+                        'landscape' if r['width'] > r['height'] else 'portrait')]
+            name, url = public_stock.SOURCES[source]
+            status, data = 200, {'query': query, 'results': rows, 'sources': [{'line': name, 'url': url}]}
+        elif source in ('all', 'pixabay') and _pixabay_key():
             status, data = _pixabay_search(query, kind, orientation, page, limit)
         else:
             status, data = _ask_json('/v1/stock/search', params)
     except NotActive:
         return {'available': False, 'results': [], 'note': NOT_ACTIVE}
-    except Unavailable as ex:
+    except (Unavailable, public_stock.http.Unavailable) as ex:
         return {'available': False, 'results': [], 'note': f'{ex} Nothing was searched. {STILL_WORKS}'}
     if status != 200:
         return {'available': False, 'results': [], 'note': f"{data.get('message') or 'Stock search said no.'} {STILL_WORKS}"}
@@ -554,6 +567,8 @@ def stock_search(query, kind='video', source='all', orientation=None, min_second
         return {'available': False, 'results': [], 'note': f'Stock search has nothing to ask just now. {STILL_WORKS}'}
     out = {'available': True, 'query': data.get('query'), 'kind': kind, 'page': page, 'results': [_stock_line(r) for r in rows],
            'provided_by': [{'line': s.get('line'), 'url': s.get('url')} for s in sources if s.get('line')]}
+    if source in public_stock.SOURCES:
+        out['items'] = [public_stock.public_fields(r) for r in rows]
     said = _sources_note(sources)
     if said:
         out['note'] = said + ('' if rows else f'. {STILL_WORKS}')
@@ -589,6 +604,8 @@ def _pick_file(files, short_side):
 def stock_fetch(ref, short_side=1080):
     """One stock item on this PC, once: {path, credit, ...}. A dict with available False and a note when it can't be had."""
     try:
+        if str(ref).startswith(('archive:video:', 'commons:video:')):
+            return public_stock.store(ref, home(), short_side)
         m = STOCK_REF.match(str(ref or ''))
         if not m:
             raise ValueError('A stock item is named as letitedit_stock lists it: pixabay:video:123')
@@ -615,12 +632,32 @@ def stock_fetch(ref, short_side=1080):
         return {**row, 'path': str(target), 'downloaded_bytes': got, 'download_note': f'This came down once ({got / 1e6:.1f} MB) straight from its source and stays on this PC.'}
     except NotActive:
         return {'available': False, 'ref': ref, 'note': NOT_ACTIVE}
+    except (public_stock.http.Unavailable, OSError) as ex:
+        return {'available': False, 'ref': ref, 'note': str(ex)}
     except Unavailable as ex:
         return {'available': False, 'ref': ref, 'note': f'{ex} {STILL_WORKS}'}
 
 
 def stock_preview(refs):
     """The small pictures of these items, on this PC, to look at before choosing: {ref: path}, and a note for any that couldn't be had."""
+    refs = (refs or [])[:12]
+    public = [r for r in refs if str(r).startswith(('archive:video:', 'commons:video:'))]
+    if not public:
+        return _configured_previews(refs)
+    other = [r for r in refs if r not in public]
+    reply = _configured_previews(other) if other else {'previews': {}}
+    notes = [reply['note']] if reply.get('note') else []
+    for ref in public:
+        try:
+            reply['previews'][ref] = public_stock.store(ref, home(), preview=True)
+        except (public_stock.http.Unavailable, OSError) as ex:
+            notes.append(f'{ref}: {ex}')
+    if notes:
+        reply['note'] = ' '.join(notes)
+    return reply
+
+
+def _configured_previews(refs):
     try:
         if not _pixabay_key():
             _pass()
@@ -660,7 +697,9 @@ def owes(paths):
         row = _read_json(car)
         if not row or not row.get('ref'):
             continue
-        if row.get('kind') == 'song':
+        if row.get('source') in public_stock.SOURCES and row.get('credit_line'):
+            line = row['credit_line']
+        elif row.get('kind') == 'song':
             line = f"Music: {row.get('title')} by {row.get('artist')}, {row.get('licence')}: no credit required ({row.get('origin_url')})"
         else:
             line = f"{row.get('credit')}, {row.get('licence')}: credit not required, appreciated ({row.get('page_url')})"
@@ -670,31 +709,39 @@ def owes(paths):
 
 # ---------------------------------------------------------------- the tool
 
-DOC = """Search and download stock video and photos. Works with an active supporter key; without one, each action returns available False and a note, and contacts nothing.
+DOC = """Search, preview and fetch stock video and photos. source 'archive' and 'commons' supply video without a key or account.
+Archive has selected Prelinger films (to 1963 where dated) and Universal newsreels (1929–1967). Old film is often black and white, 4:3 and standard definition.
+Commons has contributors' own recordings and US federal agency footage (NASA, NOAA, the services), in varied formats and resolutions. source 'all' (default) uses the configured stock service
+or personal Pixabay key. source 'pixabay' asks for Pixabay. Personal Pixabay search replies are cached for 24 hours.
 
 action:
-- search: query (words), kind ('video' or 'photo'), orientation ('landscape', 'portrait', 'square'), min_seconds and max_seconds (video, applied to this page), page,
+- search: query (words; Archive and Commons match items holding every one), kind ('video' or 'photo'), orientation ('landscape', 'portrait', 'square'), min_seconds and max_seconds (video, applied to this page), page,
   limit (up to 40). Each line: ref, kind with length and size ('AI-made' when the source marks it so), words about it, credit, its page.
-  provided_by names the sources shown. note says when a source is resting or can't be asked; available False means nothing was searched.
+  provided_by names the sources shown. Archive and Commons also return items with dimensions, duration_s, bytes (estimated_bytes for a transcode),
+  licence, credit, page_url, has_sound (null when unknown) and sound_note. Results can be sparse after rights, duration and orientation checks.
 - preview: refs (up to 12). The small picture of each on this PC, for letitedit_look or reading.
 - fetch: ref, short_side (pixels on the short side, default 1080: the smallest file at least that big, else the largest). The file comes down once,
   straight from the source, and stays on this PC. Returns path (usable as a clip), credit, licence, page_url. available False and a note when it can't be had.
 
-Licence facts. Free for commercial use inside an edited work; credit isn't required. Not allowed: selling or giving the file away unaltered, or implying that a person or
-brand shown endorses something. letitedit_export_job and letitedit_review_bundle list what a video used."""
+Archive and Commons recheck each item on fetch. Complete files up to 192 MiB are supported. Commons includes public domain, CC0, CC BY and
+CC BY-SA. BY requires attribution and an indication of changes. BY-SA adds share-alike terms for adaptations. A public-domain newsreel's
+audio may include music and trigger automatic Content ID matches. Source sound can be muted. A copyright licence does not grant endorsement,
+likeness or trademark rights. Configured commercial stock allows use inside an edited work without a required credit. Its terms prohibit
+redistributing the unaltered file and implying endorsement. letitedit_export_job and letitedit_review_bundle list the credits."""
 
 
 def register(mcp):
-    @mcp.tool()
     def letitedit_stock(action: str = 'search', query: str = '', kind: str = 'video', orientation: str | None = None,
                         min_seconds: float | None = None, max_seconds: float | None = None, page: int = 1, limit: int = 15,
-                        ref: str | None = None, refs: list[str] | None = None, short_side: int = 1080) -> dict:
+                        ref: str | None = None, refs: list[str] | None = None, short_side: int = 1080, source: str = 'all') -> dict:
         if action == 'search':
             if kind not in ('video', 'photo'):
                 raise ValueError("kind is 'video' or 'photo'")
             if not query.strip():
                 raise ValueError('Say what to search for (query)')
-            return stock_search(query, kind, 'all', orientation, min_seconds, max_seconds, page, limit)
+            if source not in ('all', 'pixabay', *public_stock.SOURCES):
+                raise ValueError("source is 'all', 'pixabay', 'archive' or 'commons'")
+            return stock_search(query, kind, source, orientation, min_seconds, max_seconds, page, limit)
         if action == 'preview':
             return stock_preview(refs or ([ref] if ref else []))
         if action == 'fetch':
@@ -702,3 +749,4 @@ def register(mcp):
         raise ValueError("action is 'search', 'preview' or 'fetch'")
 
     letitedit_stock.__doc__ = DOC
+    mcp.tool()(letitedit_stock)

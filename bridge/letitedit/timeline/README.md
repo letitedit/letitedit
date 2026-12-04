@@ -42,6 +42,7 @@ A project's timeline: reading, editing and exporting it.
 - `episodes`: An old managed episode folder opened as a project: its timeline file, found through its episode.json.  (no old name: imported as `letitedit.timeline.episodes`)
 - `multicam`: {op: multicam}: a camera-switched cut of several synced angles of one talk, as one change.
 - `playback_preview`: Rendered playback previews: the timeline drawn once at a light size, in cached chunks, for smooth playback.
+- `speaker_record`: Project speaker identities live on spoken lines in the log, in source seconds.  (no old name: imported as `letitedit.timeline.speaker_record`)
 - `text_fonts`: Fonts for text that FFmpeg draws (libass for .ass layers and the ass and subtitles filters; drawtext): the bundled library, Google Fonts families (fetched when named) and this PC's own fonts, by the family and weight asked for.  (no old name: imported as `letitedit.timeline.text_fonts`)
 
 Each module here also answers to its old name in `bridge\` (a small alias file: one module object under both names); inside the package, import the real name. What the other jobs may use from here: `IMPORTS.md`. The whole map: `CODEMAP.md` at the top of the repository.

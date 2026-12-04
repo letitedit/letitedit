@@ -58,7 +58,7 @@ def check_transfer(streams):
     return base
 
 
-def decode(source, destination, at=None):
+def decode(source, destination, at=None, *, threads=4, heavy=True):
     """(upright width, height, notes) after a decode and sRGB conversion. Source is read only."""
     source, destination = Path(source), Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -81,9 +81,9 @@ def decode(source, destination, at=None):
                                     'copy.', retry='after_change')
         intermediate = destination.with_name(destination.stem + '-decoded.png')
         # No -vf here: auto assembly handles the tiles and rotation, then we convert colour separately.
-        delivery._run([media.ffmpeg(), '-v', 'error', '-nostdin', '-y', '-threads', '4', '-filter_threads', '4',
-                       '-filter_complex_threads', '4', '-i', source, '-frames:v', '1', '-threads', '4', intermediate],
-                      'the HEIC SDR image', timeout=120)
+        delivery._run([media.ffmpeg(), '-v', 'error', '-nostdin', '-y', '-threads', str(threads), '-filter_threads', str(threads),
+                       '-filter_complex_threads', str(threads), '-i', source, '-frames:v', '1', '-threads', str(threads), intermediate],
+                      'the HEIC SDR image', timeout=120, heavy=heavy)
         if profiles:
             with Image.open(intermediate) as image:
                 image.save(intermediate.with_suffix('.icc.png'), icc_profile=profiles[0])
@@ -91,9 +91,9 @@ def decode(source, destination, at=None):
             privacy.copy_clean(tagged, destination)
             tagged.unlink()
         elif base.get('color_primaries') == 'bt709':
-            delivery._run([media.ffmpeg(), '-v', 'error', '-nostdin', '-y', '-threads', '4', '-i', intermediate,
+            delivery._run([media.ffmpeg(), '-v', 'error', '-nostdin', '-y', '-threads', str(threads), '-filter_threads', str(threads), '-i', intermediate,
                            '-vf', 'zscale=pin=bt709:tin=bt709:min=gbr:p=bt709:t=iec61966-2-1:m=gbr,format=rgb24',
-                           '-frames:v', '1', '-threads', '4', destination], 'the sRGB photo', timeout=120)
+                           '-frames:v', '1', '-threads', str(threads), destination], 'the sRGB photo', timeout=120, heavy=heavy)
             privacy.make_clean(destination)
         else:
             raise state.StudioError('hdr_not_supported', 'The HEIC colour profile is missing or unknown. Send '

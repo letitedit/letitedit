@@ -41,6 +41,8 @@ The tool server: the tools by family, their texts, the guide and the tool set.
 - `tool_docs_v2`: Short tool descriptions for the v2 tool set (toolset.txt 'v2'): what goes in and what comes out, in a line or two.
 - `toolset`: Which letitedit tools a run gets, from toolset.txt next to bridge\ (read when a server or script starts; the one switch: LETITEDIT_TOOLS is not read):
 - `v2_tools`: MCP tools added by the v2 redesign (toolset.txt 'v2'): import the agent's own edit and export it back, views, scratch versions, music fitting, sync, tracking, shared markers and bin, sound separation and description, search, speakers...
+- `antigravity_sizes`: The bytes of each tool's thinned declaration in an Antigravity session (tools/antigravity_sizes.py writes this).  (no old name: imported as `letitedit.server.antigravity_sizes`)
+- `antigravity_tools`: The tool declarations as Antigravity can take them: smaller, saying the same calls.  (no old name: imported as `letitedit.server.antigravity_tools`)
 - `books`: The rest of New video's bookkeeping in code: the beat, loop and cut markers, the licence notes of library files, and markers that follow their clips through an edit.  (no old name: imported as `letitedit.server.books`)
 - `caption_follow`: Captions that follow their fit through an edit.  (no old name: imported as `letitedit.server.caption_follow`)
 - `compact_reply`: Compact check replies with the full evidence on disk.  (no old name: imported as `letitedit.server.compact_reply`)

@@ -3,8 +3,9 @@
 letitedit combines a Shotcut-based video editor, tools your AI can call, and editing skills. AI edits land on an
 editable timeline, with one Undo per change. You can edit by hand, use the chat, or start with **New video**.
 
-This guide describes the Windows beta `{tag}`. For the download and release status, see
-[README.md](README.md). The Windows Studio CLI uses Claude Code for windowless edits.
+This guide uses the paths of the Windows beta `{tag}`. For the downloads and release status, see
+[README.md](README.md). On Linux the default folder is `~/.local/share/letitedit`, its Python is `env/bin/python`, and
+projects are in `~/Documents/letitedit/Projects`. There are 89 tools and 18 Looks on both systems.
 
 ## In your installation
 
@@ -29,15 +30,17 @@ Your source footage stays where you put it.
 
 Bring a signed-in Claude Code, Codex or Antigravity and your own AI plan. The AI uses its provider's service;
 speech recognition, media analysis, effects and rendering use your PC. Free local models and their environments
-download when a feature first needs them. Performance depends on your hardware and the feature.
+download when a feature first needs them. Performance depends on your hardware and the feature. Without an NVIDIA card of
+at least 6 GB, speech recognition is English only and slower; below 8 GB your AI looks at frames itself. The local music model needs an
+NVIDIA card with about 6 GB and a PC with 24 GB of memory, and runs only when you ask for AI-made music.
 
 **Learn sharing is on by default.** Saving a learned Look can send its cleaned settings and recipe to letitedit,
 with an install identifier and version information. It does not send your footage or reference videos. Use
 **Settings > Share learned Looks...** to turn sharing off or remove what you shared.
 
 Motion graphics use your installed Edge or Chrome; without either, motion items fall back to graphics. Blender is
-a separate requirement for Blender-based 3D work. Online stock search needs a configured key; the app offers a
-personal Pixabay key. These are optional features, not requirements for ordinary editing.
+a separate requirement for Blender-based 3D work. Clips from the Internet Archive and Wikimedia Commons need no key;
+Pixabay needs your own free key. These are optional features, not requirements for ordinary editing.
 
 ## Tools and automation
 
@@ -47,8 +50,13 @@ Python edit lists onto a timeline; `letitedit_export_edit` writes those edit des
 has limits: inspect the returned notes and check the result.
 
 The [Studio contract](bridge/letitedit/studio/contract/CONTRACT.md) describes JSON jobs, capabilities and results.
-In this beta, windowless AI editing uses Claude Code. Codex jobs can use the editor window; Antigravity has no
-headless runner. The [README examples](README.md#3-automate-it) use the installed Windows layout.
+Studio edits run with Claude Code or Codex, without an editor window, on Windows and Linux. `sketch` jobs draw idea
+cards and rough clips without an AI. Ask `capabilities` which kinds of job your install runs. Antigravity works in the
+Windows app's chat and New video only.
+
+When New video or Studio runs without a window, the AI's own file tools can open only what the job needs. The chat and
+Studio's hidden-window fallback don't have that limit. Code the AI writes for
+graphics, scenes and edits runs with your own permissions; there is no sandbox for it yet. The [README examples](README.md#3-automate-it) use the installed Windows layout.
 
 ## In the source repository
 

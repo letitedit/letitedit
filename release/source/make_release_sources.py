@@ -15,6 +15,8 @@ What it writes (nothing is uploaded, pushed or published):
   mlt-63218a28-src.tar.gz, mlt-patches/
                                     upstream MLT at 63218a28 (the bundled 7.41.0) and letitedit's eight patches, the
                                     source of app/libmlt-7.dll and the three patched modules
+  shotcut-patches/                  the two patches that make Shotcut's source archive the exact source of the bigsh0t
+                                    and LADSPA effects
   msys2-sources.tsv, app-binaries-manifest.tsv
                                     the MSYS2 source archives of the bundled MSYS2 DLLs; every program file's origin
   WRITTEN-OFFER.txt, SOURCES.txt (including both original commit hashes), SHA256SUMS.txt
@@ -43,6 +45,7 @@ MLT_PATCHES = (
     "0004-mlt-chain-normalizer-ref.patch", "0005-mlt-cache-held-item.patch", "0006-mlt-resample-close.patch",
     "0007-mlt-cache-item-close.patch", "0008-mlt-sdl2-audio-reopen.patch",
 )
+SHOTCUT_PATCHES = ("bigsh0t-710e7345.patch", "ladspa-swh-0bde1056.patch")
 SOURCE_FILES = ("msys2-sources.tsv", "app-binaries-manifest.tsv", "WRITTEN-OFFER.txt")
 AUTHOR = {"GIT_AUTHOR_NAME": "letitedit", "GIT_AUTHOR_EMAIL": "teamletitedit@gmail.com",
           "GIT_COMMITTER_NAME": "letitedit", "GIT_COMMITTER_EMAIL": "teamletitedit@gmail.com"}
@@ -132,6 +135,8 @@ def main(argv=None):
             binary_manifest = binaries.check_release_manifest(
                 Path(HERE, 'app-binaries-manifest.tsv'), Path(a.tools_repo, 'engine-patches/modules/libmlt-7.dll'),
                 ('0004', '0005', '0007'))
+            binaries.check_installer(binaries.table(Path(HERE, 'app-binaries-manifest.tsv')),
+                                     binaries.installer_files(Path(a.tools_repo, 'release', 'installer')))
         except (OSError, ValueError) as exc:
             raise SystemExit(str(exc)) from None
     editor_commit = snap.resolve_commit(a.editor_repo, a.editor_ref)
@@ -141,7 +146,8 @@ def main(argv=None):
     snap.check_build_root(a.tools_repo, snap.linked_files())
     mlt_commit = snap.resolve_commit(a.mlt_repo, MLT_COMMIT)
     source_files = (SOURCE_FILES if windows else ()) + (("WRITTEN-OFFER-linux.txt",) if linux else ())
-    for name in (*source_files, *(os.path.join("mlt-patches", p) for p in MLT_PATCHES)):
+    shotcut_patches = [os.path.join("shotcut-patches", p) for p in (SHOTCUT_PATCHES if windows else ())]
+    for name in (*source_files, *(os.path.join("mlt-patches", p) for p in MLT_PATCHES), *shotcut_patches):
         snap.require_file(os.path.join(HERE, name), "Restore the release source inputs in the tooling checkout.")
     snap.require_file(os.path.join(ROOT, "release", "installer", "letitedit.iss"),
                       "Restore the installer definition from the release tooling checkout.")
@@ -156,6 +162,10 @@ def main(argv=None):
     run(["git", "-C", a.mlt_repo, "archive", "--format=tar.gz", "--prefix=mlt-63218a28/", "-o",
          os.path.join(out, "mlt-63218a28-src.tar.gz"), mlt_commit])
     shutil.copytree(os.path.join(HERE, "mlt-patches"), os.path.join(out, "mlt-patches"))
+    for name in shotcut_patches:       # with Unix line ends, as they apply
+        path = Path(out, name)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(Path(HERE, name).read_bytes().replace(b"\r\n", b"\n"))
     for name in source_files:
         if name == 'app-binaries-manifest.tsv':
             Path(out, name).write_bytes(binary_manifest)
@@ -194,12 +204,19 @@ mlt-patches/                      letitedit's eight MLT patches: 0001-0003 build
                                   libmltplus.dll, 0004, 0005 and 0007 libmlt-7.dll, 0006
                                   lib/mlt/libmltresample.dll; 0008 changes no Windows code
                                   (the build scripts: engine-patches/ in the tools source)
-msys2-sources.tsv                 the MSYS2 source archives of the MSYS2-built DLLs the app bundles (Qt, x264,
-                                  x265, ...): name, version, licence, address, size, SHA-256
-app-binaries-manifest.tsv         where each program file in app/ comes from
+shotcut-patches/                  two patches to Shotcut's source archive: bigsh0t-710e7345.patch (the bigsh0t effects)
+                                  and ladspa-swh-0bde1056.patch (the LADSPA effects)
+msys2-sources.tsv                 the MSYS2 source archives of the MSYS2 DLLs the app bundles (Qt, x264, x265, SoX,
+                                  Rubber Band, libmad, ...) and of Eigen, compiled into two others: name, version,
+                                  licence, address, size, SHA-256
+app-binaries-manifest.tsv         where each program file the installer puts on a PC comes from, and so where its
+                                  source is
 
-Everything else in app/ is the official Shotcut 26.9.27 Windows build, unchanged; its own dependency source
-(FFmpeg, frei0r, movit, OpenCV, rubberband, whisper.cpp ...) is Shotcut's shotcut-src-26.9.27.txz.
+Every other program file in app/ is from the official Shotcut 26.9.27 Windows build, unchanged, but for
+WebView2Loader.dll (Microsoft's) and libCuteLogger.dll (from the editor's source). What Shotcut's build
+compiled itself (FFmpeg, frei0r, movit, OpenCV, whisper.cpp ...) has its source in Shotcut's shotcut-src-26.9.27.txz,
+with the two patches above; what Shotcut took from MSYS2 has its source in the MSYS2 archives. The manifest says which
+is which.
 """)
 
     sums = []

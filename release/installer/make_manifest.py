@@ -67,25 +67,18 @@ ENTRIES = [
              path=DF_LINUX.rsplit('/', 1)[-1], url=DF_LINUX, bytes=36417296,
              sha256='70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da',
              hash_source='downloaded 2026-11-28 (T392)', executable=True)])),
-    dict(id='ffmpeg-vidstab', record='models/ffmpeg-vidstab/SOURCE.md', layout='single', dest='models/ffmpeg-vidstab',
+    dict(id='ffmpeg-vidstab', record='release/installer/records/ffmpeg-vidstab-SOURCE.md', layout='single', dest='models/ffmpeg-vidstab',
          title='FFmpeg 8.1 with vid.stab',
          features=['shake fix (letitedit_fix stabilise)', 'text layers ({ass}, drawtext and subtitles filters)'],
          tiers=['gpu8', 'gpu4', 'cpu'], env=None, extract='extracted',
-         # BtbN's 'latest' file is rebuilt every day: the manifest pins the dated autobuild of the same FFmpeg commit
-         # (n8.1.3-18-g46d899d7a0, built 2026-10-19; size and SHA-256 from GitHub's release asset digest) and falls
-         # back to 'latest', checked by size range + zip contents, when BtbN has removed the dated build.
-         rename={'ffmpeg-n8.1-latest-win64-gpl-8.1.zip': 'ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip'},
-         file_overrides={'ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip': dict(
-             url='https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-19-13-06/'
-                 'ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip',
-             bytes=193047496, sha256='5dc774c80fca5b63803ce052cbb1c7fc82aaccf3908b32e34f8842b367573c37',
-             hash_source='GitHub release asset digest (autobuild-2026-10-19-13-06)',
-             accept_existing=['ffmpeg-n8.1-latest-win64-gpl-8.1.zip'],
-             fallback_urls=['https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/'
-                            'ffmpeg-n8.1-latest-win64-gpl-8.1.zip'],
-             check=dict(rule='rolling', bytes_min=150 << 20, bytes_max=260 << 20, format='zip',
-                        zip_has=['*/bin/ffmpeg.exe', '*/bin/ffprobe.exe'],
-                        why="BtbN rebuilds 'latest' daily and removes dated builds after some weeks"))}),
+         # one exact build and no other address: 'latest' is rebuilt every day, so a network error must never bring it in.
+         # Downloads made by earlier letitedits keep their own names, and count by size range + zip contents.
+         file_overrides={'ffmpeg-n8.1.3-27-g8dca1586f4-win64-gpl-8.1.zip': dict(
+             hash_source='GitHub release asset digest (autobuild-2026-10-31-12-59), checked on the downloaded file',
+             fallback_urls=[], unpacked='ffmpeg-*/bin/ffmpeg.exe',
+             accept_existing=['ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip', 'ffmpeg-n8.1-latest-win64-gpl-8.1.zip'],
+             check=dict(rule='earlier', bytes_min=150 << 20, bytes_max=260 << 20, format='zip',
+                        zip_has=['*/bin/ffmpeg.exe', '*/bin/ffprobe.exe'], why='an earlier download'))}),
     dict(id='geonames', record='models/geo/SOURCE.md', layout='files', dest='models/geo', title='GeoNames world places',
          features=['place names from GPS (letitedit_places, footage place: line)'], tiers=['gpu8', 'gpu4', 'cpu'],
          env=None, url_base='https://download.geonames.org/export/dump/',

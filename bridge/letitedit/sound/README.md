@@ -14,6 +14,8 @@ Music, songs, voices, stems, sound sync and dubbing.
 - `soundtrack`: Soundtrack assembler: one song arranged around a project as a deliberate score (letitedit).
 - `tonal_check`: Sustained narrow tones in sound: howls, whines, feedback, whistle-like or theremin-like leads.
 - `written_music`: Music written as a score and performed in code: the tool letitedit_music_write around written-music\written-music.mjs.
+- `public_stock`: Item-level rights, representations and receipts for keyless stock video.  (no old name: imported as `letitedit.sound.public_stock`)
+- `public_stock_http`: Bounded, anonymous reads from the two public stock sources.  (no old name: imported as `letitedit.sound.public_stock_http`)
 - `soundtrack_arrange`: The arrangement: the skeleton of runs and fixed points, the beam search over bar slots, and the clips laid out in whole frames.  (no old name: imported as `letitedit.sound.soundtrack_arrange`)
 - `soundtrack_base`: The settings and the small helpers (times, decoding).  (no old name: imported as `letitedit.sound.soundtrack_base`)
 - `soundtrack_mix`: The gain envelope, the edit ops and the preview (a picture of the plan, a listen).  (no old name: imported as `letitedit.sound.soundtrack_mix`)

@@ -184,7 +184,7 @@ def _sei_filters(src):
     return out
 
 
-def strip_location(src, dst):
+def strip_location(src, dst, *, faststart=False):
     """Write dst: src without its metadata, location or not. Pictures losslessly; video and sound by stream copy with
     picture and sound streams only (phones' timed metadata tracks, which can carry location, are left out), the
     picture stream's SEI units dropped on the way (H.264 and HEVC; other video codecs are refused)."""
@@ -211,7 +211,7 @@ def strip_location(src, dst):
                                 detail=str(ffmpeg))
     cmd = [str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-y', '-i', str(src), '-map', '0:v?', '-map', '0:a?',
            '-c', 'copy', *_sei_filters(src), '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1',
-           '-fflags', '+bitexact', '-dn', '-sn', str(dst)]
+           '-fflags', '+bitexact', '-dn', '-sn', *(['-movflags', '+faststart'] if faststart else []), str(dst)]
     run = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=3600,
                          creationflags=_flags())
     if run.returncode != 0 or not dst.is_file():
@@ -343,8 +343,8 @@ def _blank_metadata_boxes(path):
                                     f'metadata boxes ({e}).', retry='no') from e
 
 
-def _verified(path, name):
-    problems = location_check.verify_clean(path)
+def _verified(path, name, **options):
+    problems = location_check.verify_clean(path, **options)
     if problems:
         raise state.StudioError('location_not_removed', f'{name} could not be proved free of location metadata after '
                                 f'it was removed ({"; ".join(problems[:3])}), so it was not delivered.', retry='no',
@@ -376,13 +376,13 @@ def ensure_clean(path):
         raise
 
 
-def copy_clean(src, dst):
+def copy_clean(src, dst, *, faststart=False):
     """Copy a file into a job folder without its metadata (the Studio's one way of delivering a file it didn't render
     itself); the copy is verified, src is never changed."""
     dst = Path(dst)
     try:
-        strip_location(src, dst)
-        _verified(dst, Path(src).name)
+        strip_location(src, dst, **({'faststart': True} if faststart else {}))
+        _verified(dst, Path(src).name, **({'threads': 4} if faststart else {}))
     except BaseException:
         dst.unlink(missing_ok=True)
         raise

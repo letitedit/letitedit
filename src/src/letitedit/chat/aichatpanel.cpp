@@ -9,6 +9,8 @@
  * folder, C:/LetItEdit on the build PC.
  */
 
+#include "letitedit/workspace/panelwheel.h"
+#include <QComboBox>
 #include "letitedit/chat/aichatpanel.h"
 #include "letitedit/panels/mystyle.h"
 #include "letitedit/chat/aichatsettings.h"

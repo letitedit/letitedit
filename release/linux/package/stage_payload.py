@@ -11,10 +11,11 @@ tools checkout; nothing outside --out is changed.
 From letitedit.iss: every [Files] line, its source under this checkout ({#Src}) or release/installer (files\\...),
 copied to its DestDir under the payload ({app} = the payload's top), its Excludes and recursesubdirs honoured.
 Left out (Windows only): the editor and engine (app\\*: the Linux app folder from --app instead), the engine's patched
-Windows modules, the WebView2 licence, the .vbs/.ps1 launchers and helpers, the Microsoft C++ runtime, uv.exe, node.exe.
+Windows modules, the WebView2 licence and the Windows libraries' notices, the .vbs/.ps1 launchers and helpers, the Microsoft C++ runtime, uv.exe, node.exe.
 In their place: app/ (T390's layout, plus the versioned link app/letitedit-<build>.sh), setup/uv/uv,
 motion/node/bin/node, the tool server's package lists for Linux (onnxruntime in place of onnxruntime-directml),
-install.sh, uninstall.sh, setup/install_env.sh, the desktop entry and icon, and setup/letitedit-install.json.
+install.sh, uninstall.sh, setup/install_env.sh, the desktop entry and icon, the Linux WRITTEN-OFFER.txt, and
+setup/letitedit-install.json.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ WINDOWS_ONLY = (
     r'{#Src}\src\third_party\webview2', r'{#Src}\bridge\*.ps1',
     r'out\stage\node\node.exe', r'tools\uv\uv.exe', r'tools\vcredist', r'out\stage\install-marker.json',
     r'{#Src}\release\env\requirements-bridge.txt', r'{#Src}\release\env\requirements-bridge-nodeps.txt',
-    r'files\README-LETITEDIT.txt',
+    r'files\README-LETITEDIT.txt', r'files\licences-windows', r'{#Src}\release\source\WRITTEN-OFFER.txt',
 )
 SKIP_SUFFIXES = {'.ps1', '.vbs', '.cmd', '.bat', '.exe', '.dll'}     # inside folders copied whole (setup, ...)
 SKIP_TREES = ('skills', 'codex')            # product files kept as they are, whatever their kind
@@ -175,6 +176,7 @@ def main(argv):
         copy(HERE / n, out / 'setup' / n)
     for n in ('install.sh', 'uninstall.sh', 'README-LINUX.txt'):
         copy(HERE / n, out / n)
+    copy(ROOT / 'release' / 'source' / 'WRITTEN-OFFER-linux.txt', out / 'WRITTEN-OFFER.txt')
     copy(HERE / 'letitedit.desktop', out / 'setup' / 'letitedit.desktop')
     copy(Path(a.icon), out / 'setup' / 'letitedit.png')
     # motion clips' Node

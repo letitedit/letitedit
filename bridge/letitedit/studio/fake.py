@@ -41,6 +41,7 @@ import letitedit.studio.files as files                 # noqa: E402
 import letitedit.studio.licences as licences           # noqa: E402
 import letitedit.studio.overlays as overlays           # noqa: E402
 import letitedit.studio.state as state                 # noqa: E402
+import letitedit.studio.still_rules as still_rules     # noqa: E402
 import letitedit.studio.validate as validate           # noqa: E402
 
 LANE_RANK = {'urgent': 0, 'normal': 1, 'dev': 2}
@@ -56,7 +57,7 @@ def _example_platforms():
 
 PLATFORMS = _example_platforms()
 STAGES = {
-    'capabilities': ['read'], 'index': ['files', 'transcripts', 'moments', 'photos', 'flags', 'write'],
+    'sketch': ['entries'], 'capabilities': ['read'], 'index': ['files', 'transcripts', 'moments', 'photos', 'flags', 'write'],
     'match': ['fingerprint', 'search', 'write'], 'inspect': ['probe', 'transcript', 'pictures', 'sound', 'write'],
     'short.preview': ['log', 'story', 'rough', 'proxy'], 'short.final': ['fine', 'finish', 'review', 'export', 'proxy'],
     'batch_shorts': ['log', 'story', 'items'], 'still': ['layout', 'draw', 'check', 'export'],
@@ -149,8 +150,16 @@ def validate_id(ref):
     return bool(re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$', ref))
 
 
+def _still_problems(inp, version=None):
+    """A still's input problems without opening a file. An older reader's catalogue here lists the example's proposed
+    sizes, and the fake makes them for it; from 1.8 both are the real ones."""
+    sizes = still_rules.size_problems(inp, version) if contract.sketch_reader(version) else []
+    return still_rules.text_problems(inp) + still_rules.picture_problems(inp) + sizes
+
+
 def knowledge(h):
     return {'kinds': {k: True for k in contract.kinds()}, 'looks': None, 'platforms': PLATFORMS, 'layouts': None,
+            'still_problems': _still_problems,
             'ai_available': None, 'install_root': None, 'find_job': lambda ref: find(h, ref), 'side': 'fake',
             'home': str(h),
             'owns': lambda job_id, d: _owns(h, job_id, d)}
@@ -670,7 +679,7 @@ def _index_counts(stage):
 
 
 def _cost(job, t0):
-    if job['kind'] in ('capabilities', 'index', 'match', 'retext', 'conform', 'inspect'):
+    if job['kind'] in ('capabilities', 'index', 'match', 'retext', 'conform', 'inspect', 'sketch'):
         return state.cost_line(t0, measured=True)
     return state.cost_line(t0, ai=ran_with(job), measured=True,
                            tokens={'input': 0, 'cache_write': 0, 'cache_read': 0, 'output': 0, 'total': 0})
@@ -938,6 +947,8 @@ def make_result(h, job, job_dir, item=None):
                           'result': f'items/{idea["idea_id"]}/result.json'})
         output = {'shared': {'log': 'shared/log.json', 'story_plan': 'shared/story_plan.json'}, 'items': items}
         shared = {}
+    if kind == 'sketch':
+        return _sketch_result(job, job_dir)
     if kind == 'capabilities':
         output['letitedit_version'] = 'fake'
         engines = contract.ai_engines(job.get('contract_version'))
@@ -945,6 +956,7 @@ def make_result(h, job, job_dir, item=None):
             output['ai']['available'].append('antigravity')
         output['typical'] = fake_typical((job.get('inputs') or {}).get('ai') or output['ai']['default'], engines)
         output['kinds'] = {k: {'available': True} for k in contract.kinds()}
+        _version_caps(output, job.get('contract_version'))
         output['platforms'] = [p for p in output.get('platforms', [])]
     # every file the result names is written as a placeholder and listed with its hash
     paths = set()
@@ -1010,13 +1022,55 @@ def rule_results(rules, preview=False):
     return out
 
 
-def capabilities_output(h, entry=None):
+def _version_caps(caps, version):
+    if contract.sketch_reader(version):
+        # The reference example lists proposed sizes (older readers keep it); 1.8 offers the ones that are made.
+        made = still_rules.sizes(version)
+        caps['still_sizes'] = [size for size in caps['still_sizes'] if size['id'] in made]
+        caps['stills_layouts'] = [{**one, 'sizes': made} for one in caps['stills_layouts']]
+        caps['contract_version'] = contract.CONTRACT_VERSION
+        caps['kinds']['sketch'] = {'available': True, 'uses_ai': False, 'heavy': True, **contract.sketch_options()}
+    else:
+        caps['kinds'].pop('sketch', None)
+
+
+def _sketch_result(job, folder):
+    from letitedit.studio import sketch_batch
+
+    def make(index, entry):
+        outputs = []
+        kind = entry['type']
+        width, height = contract.SKETCH_SIZES[kind][entry['size']]
+        row = dict(id=entry['id'], type=kind, status='made', width=width, height=height,
+                   shots=1, duration_s=0, has_sound=False)
+        roles = [('image', 'jpg')]
+        if kind == 'clip':
+            spans = [r['out'] - r['in'] for r in entry['sources']]
+            if min(spans) <= 0:
+                return dict(id=entry['id'], status='refused', reason='range_outside_source',
+                            field=f'inputs.entries.{index}.sources', message='The range must have a positive length.'), []
+            row.update(duration_s=min(entry['target_s'], sum(spans)), shots=len(spans), has_sound=True)
+            roles = [('video', 'mp4'), ('poster', 'jpg')]
+        for role, ext in roles:
+            rel = f'files/{index + 1:03d}.{ext}'
+            _placeholder(folder, rel)
+            outputs.append(files.output_entry(folder, rel, role, location_metadata='none'))
+            row[role] = rel
+        return row, outputs
+
+    return sketch_batch.run(job, folder, make, lambda: _sleep(folder, 0.001))
+
+
+def capabilities_output(h, entry=None, reader_version=None):
     ex = _example('capabilities')['output']
-    ex['typical'] = fake_typical(ex['ai']['default'], contract.ai_engines(None))
+    ex['typical'] = fake_typical(ex['ai']['default'], contract.ai_engines(reader_version))
     ex['letitedit_version'] = 'fake'
     ex['fake'] = True
     ex['kinds'] = {k: {'available': True, 'uses_ai': k in ('short', 'batch_shorts', 'still', 'revise', 'hooks', 'learn'),
                        'heavy': k != 'capabilities'} for k in contract.kinds()}
+    _version_caps(ex, reader_version)
+    if 'antigravity' in contract.ai_engines(reader_version):
+        ex['ai']['available'].append('antigravity')
     cli = f'"{sys.executable}" "{entry}"' if entry else f'"{sys.executable}" "{Path(__file__).resolve()}" --home "{h}"'
     ex['entry_points'] = {'cli': cli,
                           'inbox': str(Path(h) / 'inbox'), 'studio_folder': str(h)}
@@ -1047,7 +1101,12 @@ def main(argv=None, entry=None):
         worker(h)
         return 0
     if cmd == 'capabilities':
-        show(capabilities_output(h, entry))
+        try:
+            version = contract.capabilities_version(rest)
+        except ValueError as exc:
+            show({'exit': 2, 'message': str(exc)})
+            return 2
+        show(capabilities_output(h, entry, version))
         return 0
     if cmd == 'watch':
         t_end = time.monotonic() + IDLE_S

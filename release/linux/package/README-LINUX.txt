@@ -21,7 +21,8 @@ Starting
 Connect it to Claude Code or Codex (the installer offers to): <install folder>/letitedit-setup
 
 The first time a feature needs an AI model (speech to text, for instance), letitedit downloads it and says how big it
-is. Without an NVIDIA graphics card the models run on the processor: slower, the same results.
+is. Without an NVIDIA graphics card of at least 6 GB, speech to text is English only and slower, and AI-made music
+isn't available; below 8 GB your AI looks at frames itself. NVIDIA cards are untested on Linux.
 
 Removing
   <install folder>/uninstall.sh

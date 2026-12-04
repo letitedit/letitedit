@@ -229,7 +229,7 @@ class StudioWindow:
                  QSG_RHI_BACKEND='d3d11', LETITEDIT_PROJECTS_FOLDER=str(self.projects),
                  LETITEDIT_PROGRESS_DIR=str(self.base / 'progress'), LETITEDIT_LEARN_JOBS=str(self.base / 'learning'),
                  LETITEDIT_SHARE_URL='off', LETITEDIT_SHARING_DIR=str(self.base / 'sharing'),
-                 LETITEDIT_QA_REVIEW_NO_OFFER='1', LETITEDIT_LOCK_PRIORITY=self.lane,
+                 LETITEDIT_QA_REVIEW_NO_OFFER='1', LETITEDIT_LOCK_PRIORITY=self.lane, LETITEDIT_STOCK_CREDIT_FREE='1',
                  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-features=CalculateNativeWinOcclusion '
                  '--disable-backgrounding-occluded-windows --disable-renderer-backgrounding '
                  '--disable-background-timer-throttling')

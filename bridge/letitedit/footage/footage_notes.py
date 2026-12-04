@@ -11,7 +11,6 @@ from __future__ import annotations
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
-import hashlib
 import json
 import os
 import time
@@ -19,18 +18,7 @@ from pathlib import Path
 
 CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache')))
 NOTES = CACHE / 'notes'
-_KEYS = {}
-
-
-def key(path):
-    st = os.stat(path)
-    memo = (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
-    if memo not in _KEYS:
-        h = hashlib.sha1()
-        with open(path, 'rb') as fh:
-            h.update(fh.read(2 * 1024 * 1024))
-        _KEYS[memo] = f'{st.st_size}-{h.hexdigest()[:16]}'
-    return _KEYS[memo]
+key = _paths.media_content_key
 
 
 def _file(path):
