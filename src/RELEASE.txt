@@ -1,2 +1,2 @@
-letitedit 1.0.0-beta-20261203.1, based on Shotcut 26.9.27
+letitedit 1.0.0-beta-20261203.2, based on Shotcut 26.9.27
 Source snapshot: one tree, no history.

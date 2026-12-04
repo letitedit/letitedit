@@ -2,7 +2,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\LetItEdit\release\installer\build.ps1 [-Version 1.0.0]
 #
-# 1. models-manifest.json from every SOURCE.md (make_manifest.py; stops when a record does not check out).
+# 1. The model list from every SOURCE.md (make_manifest.py; stops when a record does not check out), which must be the
+#    committed models-manifest.json but for its date (check_manifest.py); the committed file is what ships.
 # 2. The editor = the build named in app\ai-assist-executable.txt (the promoted one; older builds are left out), or with
 #    -Exe letitedit-YYYYMMDD.N.exe a staged build in app\ (a candidate installer; nothing is promoted); the engine's
 #    two patched modules come from engine-patches\modules (checked against its SHA256SUMS.txt); the motion engine's
@@ -29,8 +30,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $src "app\$exe"))) { throw "editor b
 if (-not $Version) { $Version = '1.0.0-' + ($exe -replace '^letitedit-(\d{8})\.(\d+)\.exe$', '$1.$2') }
 
 Write-Host "1/3 model manifest"
-& python -I (Join-Path $here 'make_manifest.py') --root $src --out (Join-Path $here 'models-manifest.json')
+# made beside, never over the committed list: the installer ships git's copy, and a list that differs stops the build
+$made = Join-Path $here 'out\models-manifest.made.json'
+New-Item -ItemType Directory -Force (Join-Path $here 'out') | Out-Null
+if (Test-Path -LiteralPath $made) { Remove-Item -LiteralPath $made -Force }
+& python -I (Join-Path $here 'make_manifest.py') --root $src --out $made
 if ($LASTEXITCODE -ne 0) { throw 'make_manifest.py reported a problem (see CHECK lines)' }
+& python -I (Join-Path $here 'check_manifest.py') --root $src --made $made
+if ($LASTEXITCODE -ne 0) { throw 'The model list made from this PC''s records is not the committed one (CHECK lines above); nothing was staged or compiled.' }
 & python -I (Join-Path $here 'check_assets.py') --root $src
 if ($LASTEXITCODE -ne 0) { throw 'the asset library names files this source folder lacks; nothing was staged or compiled.' }
 

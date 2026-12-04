@@ -34,6 +34,9 @@ sed -i 's/^  MAKEJ=\$(( \$CPUS + 1 ))$/  MAKEJ=${JOBS:-4}/' build-shotcut.sh
 grep -q '^  MAKEJ=${JOBS:-4}$' build-shotcut.sh || { echo "build-engine: MAKEJ line not found" >&2; exit 1; }
 sed -i 's/ -D GGML_VULKAN=1"/"/' build-shotcut.sh
 ! grep -q 'GGML_VULKAN=1' build-shotcut.sh || { echo "build-engine: GGML_VULKAN edit failed" >&2; exit 1; }
+# OpenCV without Intel's IPP (closed source, statically linked into libopencv_core by default).
+sed -i 's/ -D WITH_LAPACK=OFF / -D WITH_LAPACK=OFF -D WITH_IPP=OFF /' build-shotcut.sh
+grep -q -- '-D WITH_LAPACK=OFF -D WITH_IPP=OFF ' build-shotcut.sh || { echo "build-engine: WITH_IPP edit failed" >&2; exit 1; }
 
 # The subprojects upstream's set_globals picks on Linux, in its order, without shotcut (and glaxnimate, off upstream).
 SUBDIRS="rnnoise OpenBLAS whisper.cpp libspatialaudio libwebp opencv opencv_contrib vmaf SVT-AV1 aom dav1d zimg"
@@ -119,7 +122,13 @@ fi
 touch "$ENGINE/build-in-progress"
 if [ -z "${FROM:-}${ONLY:-}" ]; then
   rm -rf -- "$PREFIX"
-elif [[ " $SUBDIRS " == *" FFmpeg "* ]]; then
+fi
+if [ -n "${FROM:-}${ONLY:-}" ] && [[ " $SUBDIRS " == *" opencv "* ]]; then
+  # a fresh build folder and none of the old install (its IPP licence files included); downloads in src/opencv/.cache stay
+  rm -rf -- "$SRC/opencv/build" "$PREFIX"/lib/libopencv_* "$PREFIX"/{include,share,lib/cmake}/opencv4 \
+    "$PREFIX/share/licenses/opencv4" "$PREFIX/lib/pkgconfig/opencv4.pc" "$PREFIX"/bin/{opencv_version,setup_vars_opencv4.sh}
+fi
+if [ -n "${FROM:-}${ONLY:-}" ] && [[ " $SUBDIRS " == *" FFmpeg "* ]]; then
   for lib in avcodec avdevice avfilter avformat avutil swresample swscale postproc; do
     rm -f -- "$PREFIX/lib/lib$lib.so" "$PREFIX/lib/lib$lib.so."*
   done
