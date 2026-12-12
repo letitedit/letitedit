@@ -90,12 +90,11 @@ def tool_dir():
 
 
 def pin():
-    """The pinned release for this system: the Windows build, or off Windows the pin's 'linux' entry over it."""
+    """The pinned release for this system: the Windows build, or off Windows the pin's 'linux' or 'macos' entry over it
+    (the Windows one when the system has none: nothing downloads it there)."""
     p = json.loads(PIN_FILE.read_text(encoding='utf-8-sig'))
-    if not host.WINDOWS and isinstance(p.get('linux'), dict):
-        p = {**p, **p['linux']}
-    p.pop('linux', None)
-    return p
+    p = host.for_system(p) or p
+    return {k: v for k, v in p.items() if k not in host.SYSTEM_BLOCKS}
 
 
 def _sha256(path):
@@ -258,7 +257,7 @@ def _node():
 def _base_args(exe):
     args = [str(exe), '--ignore-config', '--no-plugin-dirs', '--no-cookies-from-browser', '--no-playlist',
             '--use-extractors', 'default,-generic', '--no-warnings', '--no-color', '--socket-timeout', '30', '--retries', '3',
-            '--ffmpeg-location', str(Path(_paths.install_root()) / 'app')]
+            '--ffmpeg-location', str(host.program_folder(Path(_paths.install_root()) / 'app'))]
     node = _node()
     if node:
         args += ['--js-runtimes', f'node:{node}']

@@ -92,7 +92,14 @@ SpeechDialog::SpeechDialog(QWidget *parent)
         Mlt::Producer p(MLT.profile(), filename.toLocal8Bit().constData());
         if (m_consumer && m_consumer->is_valid())
             m_consumer->stop();
+#ifdef Q_OS_MAC
+        // letitedit: the engine's SDL output, which doesn't make macOS ask for the microphone
+        // on a headset (letitedit/mac/previewplayer.h); RtAudio plays straight to the device
+        // and does
+        m_consumer.reset(new Mlt::Consumer(MLT.profile(), "sdl2_audio"));
+#else
         m_consumer.reset(new Mlt::Consumer(MLT.profile(), "rtaudio"));
+#endif
         if (!m_consumer || !m_consumer->is_valid()) {
             m_consumer.reset();
             return;

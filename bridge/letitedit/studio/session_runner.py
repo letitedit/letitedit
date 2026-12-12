@@ -71,6 +71,12 @@ Its receipt maps the runner UUID to Codex's thread UUID; its native rollout conf
   so the profile's tools come with the session's opening (its tool-search mode function returns "standard" for a
   false value: `Cie()` in the program, beside "Invalid ENABLE_TOOL_SEARCH value ... expected auto:N"). Codex: UP_FRONT
   holds no setting for it (no deferral setting is known for Codex).
+**Web research** (letitedit.app.web_research, switch `web_research`, on by default; Claude and Codex): once a run,
+before the first planning unit (log_plan, or plan_rough with sub-steps off), a session of its own (`_research`) with
+web search and page reading, the `research` tool set (the guide, the skills, the footage's words: nothing that edits,
+never widened), no native Write or Edit (Claude) and no shell (Codex), writing only into an empty folder of its own.
+The runner copies its research.md into the stage files, capped (web_research.adopt); later units' first messages
+carry it. Capped in time and tokens (web_research.limits); it never stops the run. Every other session has web off.
 The open project at the end needs nothing here: a run with no window opens nothing (core_tools.show says so) and the
 editor's Home page opens the finished project (studio/first_cut.py, step 5).
 
@@ -133,6 +139,10 @@ CODE_CHECKS_PHASE = 'review_export'
 HANDOFF_GAP = 'handoff_incomplete'
 ROUND_UNIT = 'review_rounds'      # T363's cut 3: the sub-step whose critic rounds take a session each
 CODE_CHECKS_FILE = 'code-checks.md'
+RESEARCH_UNIT = 'research'        # the web research step before the log and plan (web_research.py); not a phase
+RESEARCH_BEFORE = ('log_plan', 'plan_rough')   # the first planning unit, with sub-step sessions on or off
+# Windows readers may briefly deny deletion (and therefore replacement). Five waits, 1.15 s total.
+JSON_REPLACE_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.4)
 CODE_CHECKS_HEAD = ("# The review's measured checks, run by letitedit before this phase\n\n"
                     "letitedit_review_bundle(project, render='preview') with no critic: no review round was used. "
                     "Its reply, as the tool gives it:\n\n")
@@ -278,7 +288,22 @@ def _atomic_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + f'.{os.getpid()}.tmp')
     temp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
-    os.replace(temp, path)
+    try:
+        for attempt in range(len(JSON_REPLACE_DELAYS) + 1):
+            try:
+                os.replace(temp, path)
+                return
+            except OSError as error:
+                # Access denied, sharing violation, lock violation: retry only the completed file's rename.
+                # Never delete the previous record or repeat a stage to work around a blocked save.
+                if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == len(JSON_REPLACE_DELAYS):
+                    raise
+                time.sleep(JSON_REPLACE_DELAYS[attempt])
+    finally:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass  # A blocked cleanup must not hide the replacement error.
 
 
 def _stamp(pid):
@@ -490,6 +515,9 @@ class Runner:
         return self.sub.ORDER if self.sub is not None else self.phases.AI_PHASES
 
     def _spec(self, unit):
+        if unit == RESEARCH_UNIT:
+            from letitedit.app import web_research
+            return web_research.UNIT
         if self.sub is not None and unit in self.sub.SUBSTEPS:
             return self.sub.SUBSTEPS[unit]
         return self.phases.PHASES[unit]
@@ -1158,7 +1186,9 @@ class Runner:
         if self.rounds and phase == ROUND_UNIT:      # T363: the bundle's reply says the round's conversation ends
             from letitedit.review import review_bundle
             env[review_bundle.ROUND_SESSIONS_ENV] = '1'
-        if self.engine == 'antigravity':
+        if phase == RESEARCH_UNIT:              # always its own profile, never widened: nothing in it edits
+            env.update(tool_profiles.mcp_env(self._spec(phase)['tools']))
+        elif self.engine == 'antigravity':
             from letitedit.app import antigravity_budget
             env.update(antigravity_budget.environment(phase, self._tool_extras()))
         elif tool_profiles.enabled():
@@ -1196,7 +1226,10 @@ class Runner:
         ledger.mkdir(parents=True, exist_ok=True)
         return ledger
 
-    def _stage_files(self, session_id):
+    def _research_out(self, session_id):
+        return self.work_dir / 'research-out' / session_id
+
+    def _stage_files(self, session_id, research=False):
         from letitedit.app import ai_clis, stage_files
         base = self.work_dir / (self.engine + '-sessions') / session_id
         workspaces = self.work_dir / (self.engine + '-work')
@@ -1230,6 +1263,18 @@ class Runner:
             claude_projects = claude_home / 'projects'
         # Resume each provider in its original working directory. A working directory is not itself a grant.
         cwd = {'claude': self.work_dir, 'codex': base, 'antigravity': scratch}[self.engine]
+        if research:
+            # the research step reads the web: it may write only into an empty folder of its own (research.md, which
+            # the runner then copies into the stage files); it reads the skills and the chosen clips, nothing else
+            out = self._research_out(session_id)
+            out.mkdir(parents=True, exist_ok=True)
+            policy = stage_files.StageFiles(cwd, artifacts=(out,), folders=(pictures, *manuals),
+                                            files=tuple(self.source_files), private=private,
+                                            results=base / 'server-calls', grants=grants,
+                                            claude_projects=claude_projects, claude_session=session_id)
+            policy.save(path)
+            return policy, {stage_files.ENV: str(path), 'LETITEDIT_STAGE_PICTURES': str(pictures),
+                            'LETITEDIT_STAGE_OUTPUT_GRANTS': str(grants)}
         review_grants = self._review_grants()
         policy = stage_files.StageFiles(cwd, artifacts=(self.work, scratch), folders=(pictures, *manuals, *previous),
             files=(self.project, *self.source_files), private=private, results=base / 'server-calls', grants=grants,
@@ -1239,7 +1284,10 @@ class Runner:
         return policy, {stage_files.ENV: str(path), 'LETITEDIT_STAGE_PICTURES': str(pictures),
                         'LETITEDIT_STAGE_OUTPUT_GRANTS': str(grants), 'LETITEDIT_STAGE_REVIEW_GRANTS': str(review_grants)}
 
-    def _launch(self, phase, session_id, resume, tool_args, role=None):
+    def _launch(self, phase, session_id, resume, tool_args, role=None, watch=None):
+        """One session of a unit. Web search and page reading only for the research step (RESEARCH_UNIT); watch:
+        also called with every message the program writes."""
+        web = phase == RESEARCH_UNIT
         if self.engine == 'antigravity':
             return self._launch_antigravity(phase, session_id, resume, role)
         from letitedit.app import claude_session
@@ -1247,7 +1295,7 @@ class Runner:
         root = install_root()
         folder = self.work_dir / phase
         folder.mkdir(parents=True, exist_ok=True)
-        policy, file_env = self._stage_files(session_id)
+        policy, file_env = self._stage_files(session_id, research=web)
         # named here as for the other engines: the tool server must not depend on the program passing its own variables on
         server_env = {'LETITEDIT_INSTANCE': self.instance(), **self._mcp_env(phase), **file_env}
         if self.engine == 'codex':
@@ -1271,7 +1319,7 @@ class Runner:
         provider = transport.provider_id(self._session_log(session_id)) if resume and codex else session_id
         args = transport.command(self.exe, provider, resume=resume, mcp_config=config, tool_args=tool_args,
                                       model=model, effort=effort, prompt_file=root / 'chat' / 'panel-prompt.md',
-                                      settings=settings, **codex)
+                                      settings=settings, web=web, **codex)
         # as the job's window starts its AI: no marker of a session it sits inside (a CLAUDE* or T3CODE* variable,
         # the configuration folder aside), the install it runs from, the caller's own variables
         base = {k: v for k, v in os.environ.items()
@@ -1292,6 +1340,8 @@ class Runner:
         def record(message):
             with open(log, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(message, ensure_ascii=False)[:20000] + '\n')
+            if watch:
+                watch(message)
         spawn = self._spawn
         if spawn is None:
             if self._desktop is None:
@@ -1303,7 +1353,7 @@ class Runner:
                                              homes=self.homes, policy=policy, spawn=spawn, on_event=record)
             return session, model, effort
         session = claude_session.ClaudeSession(args, env, policy.cwd, policy=policy, spawn=spawn,
-                                               on_event=record)
+                                               on_event=record, web=web)
         return session, model, effort
 
     def _transport(self):
@@ -1997,6 +2047,8 @@ class Runner:
                         state['status'] = 'running'
                         self._save(state)
                     from letitedit.app import antigravity_budget
+                    if phase in RESEARCH_BEFORE:
+                        self._research(state, tool_args)
                     try:
                         self._run_phase(state, phase, tool_args)
                     except antigravity_budget.PromptTooLarge as error:
@@ -2014,6 +2066,126 @@ class Runner:
                 self._desktop.close()
                 self._desktop = None
             self._drop_lease()
+
+    # ---------------------------------------------------------------- the web research step
+
+    def _research_request(self):
+        if isinstance(self.request, dict):
+            return json.dumps(self.request, ensure_ascii=False, indent=1)
+        return str(self.request or '')
+
+    def _research(self, state, tool_args):
+        """The web research step (web_research.py), once a run, before the log and plan: a session of its own with
+        web search and page reading, the research tool profile (nothing that edits) and a cap in time and tokens. It
+        saves research.md among the stage files, which the later sub-steps' first messages carry. It never stops the
+        run: whatever it found, or nothing, goes on to the log and plan. A cancel still stops it. Recorded in the
+        state's `research`: state (done | none | capped | failed), seconds, tokens, searches, pages, found."""
+        from letitedit.app import web_research
+        env = {**os.environ, **self.env}
+        if self.engine not in ('claude', 'codex') or not web_research.enabled(env):
+            return
+        if (state.get('research') or {}).get('state') in ('done', 'none', 'capped', 'failed'):
+            return
+        if (self.work / web_research.FILE).is_file():
+            state['research'] = {'state': 'done', 'found_on_files': True, 'at': _now()}
+            self._save(state)
+            return
+        caps = web_research.limits(env)
+        session_id = str(uuid.uuid4())
+        record = {'state': 'launching', 'session_id': session_id, 'started': _now(), 'caps': caps}
+        state['research'] = record
+        self._save(state)
+        used = {'by_message': {}, 'searches': 0, 'pages': 0}
+
+        def watch(message):
+            if message.get('type') != 'assistant':
+                return
+            body = message.get('message') or {}
+            if body.get('id') and isinstance(body.get('usage'), dict):
+                used['by_message'][body['id']] = web_research.tokens(body['usage'])
+            for part in body.get('content') or []:
+                if isinstance(part, dict) and part.get('type') == 'tool_use':
+                    if part.get('name') == 'WebSearch':
+                        used['searches'] += 1
+                    elif part.get('name') == 'WebFetch':
+                        used['pages'] += 1
+
+        cancelled = []
+        codex = {'log': None, 'read': 0.0, 'tokens': 0}
+
+        class Capped(Exception):
+            pass
+
+        def check():
+            try:
+                self.check()
+            except BaseException:
+                cancelled.append(True)
+                raise
+            if self.engine == 'codex' and time.monotonic() - codex['read'] > 5:
+                # Codex's exec reports usage only when its turn ends: its own log has it as the turn goes
+                codex['read'] = time.monotonic()
+                codex['log'] = codex['log'] or self._session_log(session_id)
+                if codex['log']:
+                    codex['tokens'], used['searches'], used['pages'] = web_research.codex_usage(codex['log'])
+            if max(sum(used['by_message'].values()), codex['tokens']) > caps['tokens']:
+                raise Capped()
+
+        began = time.monotonic()
+        session, outcome = None, {}
+        try:
+            session, model, effort = self._launch(RESEARCH_UNIT, session_id, False, tool_args, watch=watch)
+            row = self._session_row(state, RESEARCH_UNIT, session_id, False, model, effort)
+            state.setdefault('processes', []).append({'pid': session.pid, 'stamp': _stamp(session.pid)})
+            record.update(state='started', model=model, effort=effort)
+            self._save(state)
+            text = web_research.message(self._research_request(), self.source_files,
+                                        today=time.strftime('%Y-%m-%d'), seconds=caps['seconds'])
+            if session.send(text) is None:
+                raise RuntimeError('the research session ended before it took its message')
+            outcome = session.turn(caps['seconds'], check=check)
+            record['state'] = 'capped' if outcome.get('ended') == 'limit' else 'ended'
+            if outcome.get('ended') == 'limit':
+                record['why'] = 'time'
+            row['ended'] = _now()
+        except Capped:
+            record.update(state='capped', why='tokens')
+        except Exception as error:  # noqa: BLE001 - research never stops the run; a cancel does
+            if cancelled:
+                raise
+            record.update(state='failed', error=f'{type(error).__name__}: {error}'[:400])
+        finally:
+            if session is not None:
+                try:            # a step past its cap is ended at once, not left to finish its turn
+                    session.close(wait_s=None if record['state'] == 'ended' else 3)
+                except Exception:  # noqa: BLE001 - its process tree is ended by close() itself
+                    pass
+                # Cancellation leaves this method before the normal research receipt is saved. Persist the
+                # clean-up here too, as the cut sessions do; retain the identity if close could not end it.
+                if _stamp(session.pid) is None:
+                    state['processes'] = [p for p in state.get('processes') or [] if p.get('pid') != session.pid]
+                self._save(state)
+        if self.engine == 'codex':
+            codex['log'] = codex['log'] or self._session_log(session_id)
+            if codex['log']:
+                codex['tokens'], used['searches'], used['pages'] = web_research.codex_usage(codex['log'])
+        # only research.md leaves the step's own folder, capped in size, into the stage files
+        found = None
+        if web_research.adopt(self._research_out(session_id) / web_research.FILE, self.work):
+            found = web_research.load(self.work)
+        counted = max(sum(used['by_message'].values()), codex['tokens'])
+        record.update(seconds=round(time.monotonic() - began, 1),
+                      tokens=max(counted, web_research.tokens(outcome.get('usage'))),
+                      searches=used['searches'], pages=used['pages'], ended=_now())
+        if found is not None:
+            record['found'] = {k: len(v) for k, v in found.items()}
+            if record['state'] == 'ended':
+                record['state'] = 'done'
+        elif record['state'] == 'ended':
+            record['state'] = 'none'
+        # recorded in the run's state only: the window's progress line shows no new words for it
+        state['research'] = record
+        self._save(state)
 
     def sessions(self):
         """Every session id of every attempt (for run_cost.measure(..., sessions=...))."""

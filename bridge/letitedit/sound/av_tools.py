@@ -799,6 +799,13 @@ def _frames(path, start, dur, fps, w, h):
         proc.wait()
 
 
+def need_tracking_models():
+    """Fetch the face and tracker models (YuNet, SFace, VitTrack) on first use: a new install has none, and OpenCV
+    can't read a missing file. Fetches nothing when they are here; the model download setting decides the rest."""
+    import letitedit.core.first_use as first_use
+    first_use.need(models=['opencv-zoo-faces-tracking'], feature='object and face tracking')
+
+
 def _faces(img, min_score):
     import cv2
     h, w = img.shape[:2]
@@ -920,6 +927,7 @@ def track(file, start, end, target, every_s=None, size=None, out_dir=None, analy
         end = dur_file
     if not (0 <= start < end):
         raise ValueError(f'start/end must satisfy 0 <= start < end <= {dur_file:.3f}')
+    need_tracking_models()
     src_fps = float(info.get('fps') or 30.0)
     fps = float(analysis_fps or min(src_fps, TRACK_DEFAULTS['max_fps']))
     if every_s and not analysis_fps:              # analyse on a rate that has a frame at every sample time

@@ -43,7 +43,7 @@ def _reap_cancelled_io():
         _winapi.CloseHandle(handle)
 
 PIPE_PATH = r"\\.\pipe\letitedit-bridge"
-SHOTCUT_EXE = os.path.join(_SAI_ROOT, 'app', host.exe('letitedit'))
+SHOTCUT_EXE = str(host.editor_program(os.path.join(_SAI_ROOT, 'app')))
 SHOTCUT_APPDATA = os.path.join(_SAI_ROOT, 'appdata')
 
 
@@ -86,10 +86,14 @@ class ShotcutBridge:
     def _connect_socket(self):
         """connect(), off Windows: the window's Unix socket."""
         link = None
+        path = instances.socket_path()
+        too_long = host.socket_too_long(path)
+        if too_long:
+            raise BridgeUnavailable(f"Could not connect to letitedit window '{instances.current()}': {too_long}")
         try:
             link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             link.settimeout(self.timeout)
-            link.connect(instances.socket_path())
+            link.connect(path)
         except (FileNotFoundError, ConnectionRefusedError) as exc:
             link.close()
             raise BridgeUnavailable(

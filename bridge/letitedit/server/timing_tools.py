@@ -86,6 +86,11 @@ def timing(source, view='map', start_s=None, end_s=None, items=None, cuts=None, 
         opts['refresh'] = True
     res = timing_views.run(view, source, start_s, end_s, items, cuts, opts, detail)
     res['result_file'] = save_result(res)
+    # The pictures the reply names (more than come back inline) open in an unattended stage too: in T444's Antigravity
+    # Short a speech view's picture was refused as private when the session opened it by its path (#21).
+    pictures = [p.get('path') if isinstance(p, dict) else p
+                for key in ('images', 'preview_artifacts') for p in res.get(key) or ()]
+    _paths.record_stage_outputs(*dict.fromkeys(p for p in pictures if isinstance(p, str)))
     return res
 
 

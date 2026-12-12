@@ -827,8 +827,8 @@ SAMPLE_PARAMS = {
     'big_number': {'value': 1240, 'prefix': '$', 'label': 'spent so far'},
     'text_pop': {'text': 'NO WAY'},
     'asset_sticker': {'asset': 'emoji:fire'},
-    'depth_parallax': {'image': str(Path(_SAI_ROOT) / 'app/share/shotcut/elements/graphics/Depth Parallax Source.png'),
-                       'depth_mask': str(Path(_SAI_ROOT) / 'app/share/shotcut/elements/graphics/Depth Parallax Mask.png')},
+    'depth_parallax': {'image': str(host.editor_data(Path(_SAI_ROOT) / 'app') / 'elements/graphics/Depth Parallax Source.png'),
+                       'depth_mask': str(host.editor_data(Path(_SAI_ROOT) / 'app') / 'elements/graphics/Depth Parallax Mask.png')},
 }
 
 

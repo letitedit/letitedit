@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
 
 import letitedit.timeline.edit_script as es  # noqa: E402
 import letitedit.timeline.made as made  # noqa: E402
+import letitedit.core.host as host  # noqa: E402
 import letitedit.timeline.text_fonts as text_fonts  # noqa: E402
 from letitedit.core import media  # noqa: E402
 
@@ -80,7 +81,7 @@ from letitedit.timeline.edit_import_ffmpeg import (  # noqa: E402,F401
     _FFImport, _layout, _NeedRender, _ff_path
 )
 
-RENDER_LOCK = Path(os.environ.get('LETITEDIT_RENDER_LOCK', str(Path.home() / 'Videos' / 'render.lock')))
+RENDER_LOCK = Path(os.environ.get('LETITEDIT_RENDER_LOCK', str(host.videos_folder() / 'render.lock')))
 
 
 def _detect(data, path):

@@ -108,6 +108,43 @@ Each one's exact source is the MSYS2 archive of the version named, attached to t
 
 `app\LICENSE` (Apache-2.0 text) is shipped by upstream Shotcut 26.9.27 without naming its component; `app\COPYING.txt` is GPL-3.0.
 
+### The Mac package (Apple chips; macOS 14 or newer)
+The Mac app (letitedit.app) is the same editor and engine, built natively for arm64 by `release/macos` (its README).
+Every part and library below is built from source at the commit or release tarball recorded in
+`release/macos/mac-sources.tsv`; their sources, with the MLT patches and build scripts, are attached to each Mac release
+in one tar (`release/macos/mac_sources.py`), and their own licence and copyright files ship in
+`licences/macos-libraries-NOTICES.txt`. Licence texts: `licences/GPL-2.0.txt`, `LGPL-2.1.txt`, `LGPL-3.0.txt` and the
+app's `Contents/Resources/COPYING` (GPL-3). The written offer: `WRITTEN-OFFER.txt` (`release/source/WRITTEN-OFFER-mac.txt`).
+
+| Component | Version | Licence | Copyright | Where in letitedit.app/Contents |
+|---|---|---|---|---|
+| The editor, MLT (with the eight patches), FFmpeg, x264, x265, frei0r, movit, LADSPA (swh), bigsh0t, Glaxnimate, gopro2gpx, whisper.cpp, OpenCV + contrib, libvpx, aom, dav1d, SVT-AV1, opus, libwebp, vmaf, zimg, Rubber Band, vid.stab, libspatialaudio, RNNoise | the commits in mac-sources.tsv (MLT 63218a28, FFmpeg c867e135, the rest as the editor's scripts/build-shotcut.sh pins them) | as in section 1's rows for the same projects (FFmpeg GPL-3.0 as built) | respective authors | MacOS, Frameworks, PlugIns |
+| Qt | 6.11.2, the Qt Project's own build for macOS (download.qt.io), unchanged | LGPL-3.0 (some tools GPL-3.0) | The Qt Company Ltd. and contributors | Frameworks/Qt*.dylib, PlugIns/qt, Resources/qml; source: https://download.qt.io/archive/qt/6.11/6.11.2/single/ |
+| LLVM OpenMP runtime (libomp) | 19.1.7 | Apache-2.0 WITH LLVM-exception | the LLVM Project | Frameworks/libomp.dylib |
+| SDL2 | 2.32.10 | Zlib | Sam Lantinga | Frameworks/libSDL2-2.0.0.dylib |
+| GLib | 2.84.4 | LGPL-2.1-or-later | the GLib authors | Frameworks/libglib-2.0.0.dylib |
+| proxy-libintl (glib's) | 33934de0 | LGPL-2.1-or-later | the proxy-libintl authors | Frameworks/libintl.8.dylib |
+| PCRE2 | 10.45 | BSD-3-Clause with the PCRE2 exception | University of Cambridge, Philip Hazel, Zoltan Herczeg | Frameworks/libpcre2-8.0.dylib |
+| Cairo | 1.18.2 | LGPL-2.1 or MPL-1.1 | the Cairo authors | Frameworks/libcairo.2.dylib |
+| pixman | 0.44.2 | MIT | the pixman authors | Frameworks/libpixman-1.0.dylib |
+| libpng | 1.6.47 | libpng-2.0 | Cosmin Truta and the PNG Reference Library Authors | Frameworks/libpng16.16.dylib |
+| FreeType | 2.13.3 | FreeType License (FTL); portions of this software are copyright The FreeType Project (www.freetype.org) | David Turner, Robert Wilhelm, Werner Lemberg | Frameworks/libfreetype.6.dylib |
+| HarfBuzz | 10.1.0 | MIT (Old MIT) | Google, Red Hat, Behdad Esfahbod and others | Frameworks/libharfbuzz.0.dylib |
+| FriBidi | 1.0.16 | LGPL-2.1-or-later | the FriBidi authors | Frameworks/libfribidi.0.dylib |
+| Fontconfig | 2.15.0 | MIT-style (HPND) | Keith Packard and others | Frameworks/libfontconfig.1.dylib |
+| libass | 0.17.3 | ISC | the libass authors | Frameworks/libass.9.dylib |
+| libepoxy | 1.5.10 | MIT | Intel Corporation and others | Frameworks/libepoxy.0.dylib |
+| FFTW | 3.3.10 | GPL-2.0-or-later | Matteo Frigo, Massachusetts Institute of Technology | Frameworks/libfftw3*.3.dylib |
+| libsamplerate | 0.2.2 | BSD-2-Clause | Erik de Castro Lopo | Frameworks/libsamplerate.0.dylib |
+| libexif | 0.6.25 | LGPL-2.1-or-later | the libexif authors | Frameworks/libexif.12.dylib |
+| SoX | 14.4.2 | library LGPL-2.1-or-later (GPL-2.0-or-later parts) | Chris Bagwell and the SoX contributors | Frameworks/libsox.3.dylib |
+| LAME | 3.100 | LGPL-2.0-or-later | the LAME authors | Frameworks/libmp3lame.0.dylib |
+| libogg, libvorbis, libtheora | 1.3.6, 1.3.7, 1.2.0 | BSD-3-Clause | Xiph.Org Foundation | Frameworks/libogg, libvorbis*, libtheora* |
+| Eigen (compiled in) | 3.4.0 | MPL-2.0 (parts BSD-3-Clause and Minpack) | the Eigen authors | inside libmovit and OpenCV |
+| Node.js for Apple chips (motion clips) | 22.15.1 (nodejs.org's darwin-arm64 release, signed by its makers) | as section 5's Node.js row | Node.js contributors | Resources/payload/motion/node/bin/node, with its LICENSE |
+| uv for Apple chips (sets up letitedit's Python) | 0.12.5 (aarch64-apple-darwin) | MIT OR Apache-2.0 | Astral Software Inc. | Resources/payload/setup/uv/uv, with both licence texts |
+| chrome-headless-shell for Apple chips (not shipped: downloaded from Google's own storage by the first motion clip on a Mac with no Chrome or Edge) | 152.0.7977.30 | BSD-3-Clause (Chromium) with its bundled third-party licences, in the download | The Chromium Authors and others | models/chrome-headless-shell in the tools folder |
+
 ## 2. Tool server (bridge) Python environment - envs\bridge-clean (release\env\requirements-bridge*.txt)
 Python 3.14 (PSF-2.0). Packages (full list with licences: envs\bridge-clean\licences.tsv, 78 packages):
 mcp 2.3.0 (MIT), numpy 2.5.2 (BSD-3), scipy 1.18.1 (BSD-3), pillow 12.3.0 (MIT-CMU), pillow_heif 1.8.0 (BSD-3; bundles
@@ -150,6 +187,8 @@ permissive dependencies. No AGPL package.
 | DeepFilterNet (deep-filter exe) | 0.5.6 | MIT OR Apache-2.0 | Hendrik Schroeter | https://github.com/Rikorose/DeepFilterNet | models\deepfilternet |
 | FFmpeg 8.1 GPL build with vid.stab, libass and drawtext (FFmpeg-Builds; Windows, text layers and shake fix, a separate program run by command line; 185 MB on first use) | n8.1.3-27-g8dca1586f4, `autobuild-2026-10-31-12-59`, zip SHA-256 `401dffcf14c301082e1fc03b0bc876b92ea676bfc521fc56e80a1537d137034f` | GPL-3.0-or-later as built (`--enable-gpl --enable-version3`; LICENSE.txt in the zip); build scripts MIT | the FFmpeg developers, the authors of the libraries compiled in (among them x264, x265, vid.stab, libass, FreeType, HarfBuzz, OpenSSL, libdvdread/libdvdnav with libdvdcss) and FFmpeg-Builds (BtbN) | https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-10-31-12-59 ; https://github.com/FFmpeg/FFmpeg/tree/8dca1586f4 ; the libraries by `scripts.d` at https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/5031c6f1082414e53688d39e521849905071070d | models\ffmpeg-vidstab (`release/installer/records/ffmpeg-vidstab-SOURCE.md`) |
 | ACE-Step 1.5 (music) + code ca1e85fe | 19671f40 | MIT (embedded Qwen3-Embedding-0.6B Apache-2.0) | ACE Studio / StepFun | https://huggingface.co/ACE-Step/Ace-Step1.5 | models\ace-step-1.5, ace-step-1.5-code |
+| audio.cpp sound engine (runs ACE-Step 1.5 with its planner on the processor for made music; a separate program; 36 MB on first use) | v0.9.7: `audio-v0.9.7-bin-windows-x64-cpu-portable.zip` sha256 d6eb194a..., and that release's Linux and Mac archives | Apache-2.0 (LICENSE in the archive); ggml inside: MIT | the audio.cpp authors | https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.7 | models\audiocpp-v0.9.7 (`release/installer/records/audiocpp-engine-SOURCE.md`) |
+| ACE-Step 1.5 turbo with its 1.7B planner, audio.cpp's GGUF (Q8_0; 5.8 GB on first use) | audio-cpp/audio.cpp-gguf 680397a5, `ace-step-1.5-turbo-q8_0.gguf` sha256 1f0015f8... | MIT (ACE-Step 1.5 code and weights); Qwen3-Embedding-0.6B inside: Apache-2.0 | ACE Studio / StepFun; the conversion: the audio.cpp project | https://huggingface.co/audio-cpp/audio.cpp-gguf ; https://huggingface.co/ACE-Music/Ace-Step1.5 | models\audiocpp-models (`release/installer/records/audiocpp-ace-step-SOURCE.md`) |
 | dots.tts-soar | 2f9b3e18 | Apache-2.0 | dots studio | https://huggingface.co/dots-studio/dots.tts-soar | models\dots-tts-soar |
 | Qwen3-TTS 12Hz 1.7B Base | fd4b2543 | Apache-2.0 | Alibaba Cloud (Qwen) | https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base | models\qwen3-tts-1.7b-base |
 | VoxCPM2 | 32279eff | Apache-2.0 | OpenBMB | https://huggingface.co/openbmb/VoxCPM2 | models\voxcpm2 |

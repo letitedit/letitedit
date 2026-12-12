@@ -68,12 +68,14 @@ as search words). Section 2's rules hold here too.
 
 ## 2c. Music made on this PC
 **Which engine, for music that is to be made (`Music: made`, or your own choice to have some made):** a score (2a).
-`letitedit_music_make` only when the person's own words ask for AI-made or generated music, or name it. This line is the
-one place that sets it.
-**Where it runs:** `letitedit_hardware`'s line "music made here" says `local GPU`. It gives a whole instrumental production
-(played instruments, drums, a mix) from a description, seconds per take. A score (2a) runs on every PC, and is the fallback when
-the line says anything else or the call answers that it can't run here. When the line says only the files are missing, a
-call would first download about 10 GB: write the score, unless the person asked for that download.
+`letitedit_music_make` only when the person's own words ask for AI-made or generated music, or name it, or when
+`letitedit_hardware`'s line "music made here" says `first choice: yes` (the person's setting). This line and that setting
+are the only places that set it.
+**Where it runs:** the line "music made here" says `local GPU` (seconds per take) or `local CPU (slower)` (with its planner,
+the minutes per 30 s it gives: one take, and say how long before it starts). It gives a whole instrumental production
+(played instruments, drums, a mix) from a description. A score (2a) runs on every PC, and is the fallback when the line says
+`not on this PC` or the call answers that it can't run here. When the line says its files download on first use, a call
+would first download them (the size it gives): write the score, unless the person asked for made music.
 **A score suits better** where the notes have to do something: hits on exact beats or frames (6a), a stinger, a cue of a few
 seconds, a motif answering named words, a change by one line. Not `letitedit_music_make`: a request that names the music it
 allows and leaves this out (a job's `music only from ...`, `No AI-made music`). **Do:** read references/music-choice.md

@@ -43,11 +43,14 @@ def register(mcp, Image):
         model Qwen/Qwen3.5-4B on gpu8, Qwen/Qwen3.5-2B on gpu4 when its weights are on this PC, otherwise 'llm' =
         written by the agent with letitedit_log_frames / letitedit_log_write), speech to text (GPU whisper large-v3-turbo
         when the GPU has >= whisper_gpu_mb MB, default 6000, else CPU faster-whisper medium.en), stems, sound labels
-        and voice (GPU or CPU, with the GPU MB each needs), music made here (letitedit_music_make: 'local GPU' when an
-        NVIDIA card has the GPU MB it needs and its files are on this PC, else why not). Engines come from C:\\LetItEdit\\settings.json (created
+        and voice (GPU or CPU, with the GPU MB each needs), music made here (letitedit_music_make: 'local GPU' for the
+        Python engine on a PC already set up for it, else 'local CPU (slower)' for the native engine with its planner,
+        with minutes per 30 s, the memory it needs and whether its files still download; 'first choice': whether made
+        music comes first or only when the person asks). Engines come from C:\\LetItEdit\\settings.json (created
         with the defaults on first use, never rewritten): footage_log_engine 'auto'|'local'|'llm', vision_model
         'auto' or a repo id, vision_models {tier: repo}, speech_engine 'auto'|'gpu'|'cpu', whisper_gpu_mb,
-        tier_gpu8_mb, tier_gpu4_mb, hardware_ttl_s (a reading is reused this many seconds, default 300; refresh=True
+        tier_gpu8_mb, tier_gpu4_mb, music_engine 'auto'|'native'|'python', made_music 'asked'|'first',
+        audiocpp_backend 'cpu', audiocpp_threads, hardware_ttl_s (a reading is reused this many seconds, default 300; refresh=True
         reads again). torch=True also asks torch in the models environment whether it sees CUDA (a few seconds)."""
         return '\n'.join(hardware.text(hardware.check(refresh=refresh, torch=torch, gpu8_mb=gpu8_mb, gpu4_mb=gpu4_mb)))
 
@@ -62,6 +65,9 @@ def register(mcp, Image):
         (None after the last batch), how many stretches are described already and whether the log is stored.
         letitedit_log_write stores entries for these ids."""
         rep = llm_log.frames(file, start=start, batch=batch, frames=frames, width=width)
+        # The sheets the text names open by their paths in an unattended stage too (#21).
+        from letitedit.core import paths
+        paths.record_stage_outputs(*(st['sheet'] for st in rep['stretches']))
         out = []
         for st in rep['stretches']:
             if st['sheet']:

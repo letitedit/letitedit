@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import plistlib
 from pathlib import Path
 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
@@ -41,7 +42,20 @@ def windows_is_english():
         return True
 
 
+def _mac_language():
+    """The first of the languages the Mac shows itself in ('es-ES'), '' when unknown."""
+    try:
+        with open(Path.home() / 'Library' / 'Preferences' / '.GlobalPreferences.plist', 'rb') as fh:
+            return str(plistlib.load(fh)['AppleLanguages'][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, plistlib.InvalidFileException):
+        return ''
+
+
 def _locale_name():
+    if host.MAC and not host.WINDOWS:
+        name = _mac_language()      # a program opened from Finder has no LANG: the person's first language
+        if name:
+            return name
     if not host.WINDOWS:           # the session's language ('es_ES.UTF-8'); none set, or the plain C locale: unknown
         name = next((v for v in (os.environ.get(k) for k in ('LC_ALL', 'LC_MESSAGES', 'LANG')) if v), '')
         name = name.split('.')[0].split('@')[0]

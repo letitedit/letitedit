@@ -18,6 +18,8 @@
 #ifndef STICKERSPANEL_H
 #define STICKERSPANEL_H
 
+#include "letitedit/mac/previewplayer.h"
+
 #include <QDockWidget>
 #include <QJsonObject>
 #include <QPoint>
@@ -32,7 +34,6 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
-class QMediaPlayer;
 class QMovie;
 class QPushButton;
 class QTimer;
@@ -83,7 +84,7 @@ private:
     LeToolRun *m_searchRun = nullptr;
     LeToolRun *m_placeRun = nullptr;
     LeToolRun *m_previewRun = nullptr;
-    QMediaPlayer *m_player = nullptr;
+    PreviewPlayer *m_player = nullptr;
     QAudioOutput *m_output = nullptr;
     QPoint m_pressAt;
     QString m_resultsFor; // the search the list shows ("words|kind")

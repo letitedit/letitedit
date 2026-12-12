@@ -15,17 +15,21 @@ Blocking (exit 1, the build stops):
   test-footage/, dev-history/, style-references/, shared-looks-inbox/, the legacy style packs, a person's own
   Looks, the private Looks this PC lists in settings.local.json, the chat panel's own settings (chat/panel.json).
 Text files are read whole; programs and other binary files are searched for the owner's terms and user folder, in
-plain and UTF-16 text. Reviewed exceptions: private-allow.txt beside this file ("file-glob | text | why").
+plain and UTF-16 text.
+On a Mac (T486) also: the name of the user running the check blocks like the owner's terms, and a program inside a Mac
+app bundle (<x>.app/Contents/..., or Contents/... when the folder scanned is the bundle; not its payload of
+third-party programs) blocks when it names any /Users/<name>/ folder. Reviewed exceptions: private-allow.txt beside this file ("file-glob | text | why").
 E-mail addresses are counted, not blocking (upstream packages carry their authors' addresses).
 """
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import getpass
 import importlib.util
 import json
 import os
-
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +40,10 @@ ALLOW = HERE / 'private-allow.txt'
 CHUNK = 32 * 1024 * 1024
 PATH_HINTS = ('users', 'drive', '/home/', '/srv')
 EXTRA = ['/srv/storage/', 'my drive']   # in programs too: the home server's storage, a Google Drive folder
+# in a lower-cased program: any /Users/<name>/ but macOS's shared folder and the Qt Project's own build folder
+# (Qt's binaries from download.qt.io), each skipped only at the match itself, never as an excuse for text nearby
+MAC_USER_FOLDER = re.compile(rb'/users/(?!shared/|qt/work/)[a-z0-9._-]+/')
+GENERIC_USERS = {'root', 'runner', 'admin', 'builder', 'user', 'shared', 'nobody'}
 NEVER_SHIP = [  # (folder glob relative to the source root, why)
     ('looks-library/**', "other people's repositories, no licences kept"),
     ('**/looks-library/**', "other people's repositories, no licences kept"),
@@ -111,18 +119,46 @@ def _variants(term):
     return {term, term.replace(chr(92), '/')}
 
 
-def never_ship(rel, private=()):
+def tools_paths(rel):
+    """The file's path as the rules name it: itself, and in a Mac app's payload (T486) also its path in the tools
+    folder (the payload is the tools folder: Contents/Resources/payload/<path>)."""
     low = rel.lower()
-    for glob, why in [*NEVER_SHIP, *private]:
-        if fnmatch.fnmatchcase(low, glob) or fnmatch.fnmatchcase(low, glob.replace('/**', '')):
-            return why
+    mark = 'contents/resources/payload/'
+    return [low, low.split(mark, 1)[1]] if mark in low else [low]
+
+
+def never_ship(rel, private=()):
+    for low in tools_paths(rel):
+        for glob, why in [*NEVER_SHIP, *private]:
+            if fnmatch.fnmatchcase(low, glob) or fnmatch.fnmatchcase(low, glob.replace('/**', '')):
+                return why
     return None
+
+
+def build_user_terms(personal=()):
+    """On a Mac: the name of the user running the check, as a blocking term (a build Mac's own user folder)."""
+    if sys.platform != 'darwin':
+        return []
+    try:
+        user = getpass.getuser()
+    except Exception:
+        return []
+    if len(user) < 4 or user.lower() in GENERIC_USERS or any(user.lower() == t.lower() for t in personal):
+        return []
+    return [user]
+
+
+def mac_app_program(rel):
+    """A file inside a Mac app bundle, outside its payload of third-party programs (uv, Node, npm packages)."""
+    low = rel.lower()
+    return (low.startswith('contents/') or '.app/contents/' in low) and 'contents/resources/payload/' not in low
 
 
 def _scan_binary(fh, rel, personal, brand, allowed, prefix=b""):
     """A program or data file: the terms as plain text, and as UTF-16 text (found in the file's even and odd bytes,
     which is where UTF-16 keeps ASCII letters)."""
     out = []
+    user_folders = mac_app_program(rel)
     words = [(w.encode('utf-8'), 'block') for t in personal + EXTRA for w in _variants(t)] + \
             [(t.lower().encode('utf-8'), 'review') for t in brand]
     found = set()
@@ -151,6 +187,10 @@ def _scan_binary(fh, rel, personal, brand, allowed, prefix=b""):
                         found.add((w, 'temporary'))
                         out.append(('temporary', rel, 0, what))
                     i = view.find(w, i + 1)
+            if user_folders and 'mac-user-folder' not in found:
+                if MAC_USER_FOLDER.search(view):    # no reviewed exception excuses it
+                    found.add('mac-user-folder')
+                    out.append(('block', rel, 0, 'a program in the Mac app names a user folder (/Users/...)'))
         tail = block[-1024:]
     return out
 
@@ -171,7 +211,8 @@ def scan_stream(fh, rel, personal, brand, allow, private=()):
     for term in personal:
         if term.lower() in low_rel:
             out.append(('block', rel, 0, 'the file name contains a private term (%s...)' % term[:3]))
-    allowed = [(rule[1].lower(), len(rule) > 2 and rule[2]) for rule in allow if fnmatch.fnmatchcase(low_rel, rule[0])]
+    allowed = [(rule[1].lower(), len(rule) > 2 and rule[2]) for rule in allow
+               if any(fnmatch.fnmatchcase(path, rule[0]) for path in tools_paths(rel))]
     prefix = fh.read(8192)
     if not snapshot.is_text(prefix):
         return out + _scan_binary(fh, rel, personal, brand, allowed, prefix)
@@ -237,6 +278,8 @@ def folder_files(folder):
 
 def scan(files, term_lists=None, allow=None, private=None):
     personal, brand = terms() if term_lists is None else term_lists
+    if term_lists is None:
+        personal = personal + build_user_terms(personal)
     allow = allow_rules() if allow is None else allow
     private = private_look_rules() if private is None else private
     findings = []

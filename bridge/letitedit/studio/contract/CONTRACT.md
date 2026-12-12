@@ -232,8 +232,12 @@ set LETITEDIT_STUDIO_FAKE_HOME=<a folder of the test's own>
   contract's examples. The fake decides `overlay_text` and returns a still's revise as section 6 describes; on a real
   letitedit those land with each making kind. A sketch in the fake waits in its one queue, opens no source (so it never
   answers `source_missing` and the like; it refuses only a range without length) and gives placeholder files.
-- The contract's own test suite runs against either: `"<python>"
-  "<install>\bridge\letitedit\studio\contract\tests\contract_tests.py" --target fake` (or `--target real`).
+- The contract's own test suite runs from the source release (an installed letitedit leaves out the examples it
+  reads). From the source release's top folder, on any Python 3.10 or later with `jsonschema` 4.18 or later:
+  `python bridge/letitedit/studio/contract/tests/contract_tests.py --target fake` (about three minutes; add
+  `-k capabilities` for a first check of a few seconds). `--cli "<command>"` points it at another implementation's
+  command line (that also needs `Pillow`); `--target real` is for letitedit's own builds. A few checks skip there:
+  those only for a real letitedit, and one whose fixtures are internal.
 
 ## 4. Priority and the PC
 

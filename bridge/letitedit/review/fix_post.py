@@ -51,7 +51,8 @@ MODELS = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'm
 APP = Path(os.environ.get('LETITEDIT_APP', os.path.join(_SAI_ROOT, 'app')))
 VIDSTAB_FFMPEG = media.fetched_ffmpeg()      # may not exist yet (_vidstab fetches it)
 DEEP_FILTER = Path(os.environ.get('LETITEDIT_DEEP_FILTER', MODELS / 'deepfilternet' / (
-    'deep-filter-0.5.6-x86_64-pc-windows-msvc.exe' if host.WINDOWS else 'deep-filter-0.5.6-x86_64-unknown-linux-musl')))
+    'deep-filter-0.5.6-x86_64-pc-windows-msvc.exe' if host.WINDOWS else
+    'deep-filter-0.5.6-aarch64-apple-darwin' if host.MAC else 'deep-filter-0.5.6-x86_64-unknown-linux-musl')))
 WORKER = HERE / 'fix_worker.py'
 ENGINE_VERSION = 1
 KINDS = ('night', 'shake', 'punch', 'voice')

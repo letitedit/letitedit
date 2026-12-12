@@ -5,14 +5,15 @@
 #ifndef PROGRESSSTATE_H
 #define PROGRESSSTATE_H
 
+#include "letitedit/mac/macwords.h"
 #include <QDateTime>
 #include <QFile>
-#include <QRegularExpression>
-#include <QJsonObject>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QList>
 #include <QPair>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -88,7 +89,8 @@ inline QString progressNow(const QJsonObject &feed)
         else if (state == QLatin1String("rendering") || state == QLatin1String("joining"))
             now = QStringLiteral("Saving your video: %1%").arg(percent);
         else if (state == QLatin1String("waiting") || state == QLatin1String("queued"))
-            now = QStringLiteral("Saving your video: waiting for the PC to be free");
+            now = letitedit::onThisComputer(
+                QStringLiteral("Saving your video: waiting for the PC to be free"));
     }
     return now;
 }

@@ -146,6 +146,38 @@ def _model(mid, feature):
           'result': 'downloaded', 'seconds': round(time.monotonic() - t0, 1)})
 
 
+def downloads_allowed():
+    """settings.json model_downloads is 'auto' (the default): what a first use needs may be downloaded now."""
+    import letitedit.core.model_fetch as mf
+    return mf._setting() == 'auto'
+
+
+def program_zip(pin, into, feature):
+    """A pinned program that comes as a zip (macOS: motion graphics' browser), fetched on first use as a model is:
+    pin = {'id', 'title', 'url', 'bytes', 'sha256', 'origin', 'licence'}. 'ask' and 'never' refuse with the size."""
+    import letitedit.core.model_fetch as mf
+    size = mf.human(pin['bytes'])
+    if not downloads_allowed():
+        raise mf.ModelMissing(f"{pin['title']} ({size} to download) is not on this computer, and downloads are turned off "
+                              f"(settings.json model_downloads is '{mf._setting()}'). It comes from {pin['origin']} "
+                              f"({pin['licence']}).")
+    with _lock:
+        _say(f"{feature}: {pin['title']}: {size} to download")
+        _tell(feature, size)
+        t0 = time.monotonic()
+        try:
+            got = mf.fetch_zip(pin['url'], into, pin['bytes'], pin['sha256'], pin['id'], pin['origin'], pin['title'])
+        except Exception as ex:
+            _card(None)
+            _log({'kind': 'program', 'id': pin['title'], 'feature': feature, 'download_bytes': pin['bytes'],
+                  'result': f'{type(ex).__name__}: {ex}'})
+            raise
+        _card(None)
+        _log({'kind': 'program', 'id': pin['title'], 'feature': feature, 'download_bytes': got['bytes'],
+              'sha256': got['sha256'], 'result': 'downloaded', 'seconds': round(time.monotonic() - t0, 1)})
+    return got
+
+
 def forget(model):
     """Look for this model again at its next use."""
     _ok.discard(('model', model))

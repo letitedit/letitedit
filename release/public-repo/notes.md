@@ -6,19 +6,17 @@ letitedit {version} is a free video editor for creators, built on Shotcut 26.9.2
 
 SHA-256 `{installer_sha256}` (every file's checksum is in `SHA256SUMS.txt` below)
 
+**Use the suggested folder, or a new, empty one.** Don't choose a folder that already holds your own files: setup and uninstall delete folders named `env`, `envs`, `python`, `cache`, `jobs`, `instances` and `temp` inside the folder you choose, even if they aren't letitedit's. (To update, use the folder letitedit is already in.)
+
 ### New since the last Windows beta
 
-- **Three new Looks:** Podcast clip, Kinetic Typography Manifesto, and SaaS / App Launch Teaser. That makes 18.
-- **Codex edits without a window.** New video and Studio can now run Codex in the background, as they do with Claude Code. Codex also spends fewer steps waiting for long jobs.
-- **Safer unattended edits.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. Sign-in files, keys and browser profiles are refused.
-- **Antigravity offers your account's own models,** Gemini 4 Neon by default. It works in the chat and in New video.
-- **Better motion in drawn scenes:** moving cameras, 3D layers and scene changes such as whip pans and zooms through a letter.
-- **Text layers and text effects use the font you asked for.** If that font can't be found, they use Inter and say so.
-- **Free clips without a key.** Your AI can search the Internet Archive and Wikimedia Commons, with each clip's licence and credit shown.
-- **Better reviews.** The review can catch a caption word that doesn't match what was said, says problems in plain words, and no longer brings back a note that was already fixed.
-- **Easier timeline editing.** Delete and Backspace remove a selected clip and close the gap; Z removes it and leaves the gap. The mouse wheel scrolls panels instead of changing a value by accident.
-- **More varied songs.** When songs fit equally well, the song search now lists them from different albums in turn.
-- **Clearer stops.** If your AI plan runs out or needs a sign-in, letitedit says so.
+- **Your PC can make music now, with no graphics card.** Ask for AI-made music and letitedit runs ACE-Step 1.5 on the processor: about 4 to 9 minutes for 30 seconds of music on a PC with 16 GB of memory, after a one-time 5.8 GB download. It says how long it will take before it starts. If the processor or the free memory can't do it, your AI uses a song or writes a score instead and says why.
+- **Facts from the web.** When a video needs facts (a place, a product, a date), the planning AI and the chat can look them up and keep where each one came from.
+- **Connect Your AI is simpler:** one card per AI, and each card's list of models updates itself.
+- **Antigravity can finish a whole New video.** letitedit now fits within its tool limit.
+- **Cleaner endings.** New video no longer ends on a split second of another shot.
+- **Fewer stopped edits.** When a save meets a file that is busy for a moment, letitedit tries again instead of stopping.
+- **Object and face tracking works on a fresh install.** It downloads its small model (38 MB) the first time.
 
 ### Update from the last beta
 
@@ -49,14 +47,16 @@ letitedit downloads models from their makers when you first use a feature. It sa
 | A voice copied from a sample (dots.tts) | doesn't run; your AI can use Chatterbox | 4.8 GB plus 3.5 GB of packages |
 | Local picture model | doesn't run; your AI looks at the frames | 8 GB card: 8.7 GB |
 | Text layers and shake fix | 185 MB | 185 MB |
-| AI-made music (ACE-Step 1.5) | doesn't run; your AI writes a score or uses a song | about 10 GB |
+| AI-made music (ACE-Step 1.5) | 5.8 GB, on the processor: about 4 to 9 minutes per 30 s of music | the same: 5.8 GB, on the processor |
 
-Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night and sharper-zoom fixes use simpler methods. AI-made music needs about 6 GB on the card and a PC with 24 GB of memory. **letitedit makes music with that model only when you ask for AI-made music.**
+Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night and sharper-zoom fixes use simpler methods. AI-made music runs on the processor and needs about 9 GB of free memory while it runs. **letitedit makes music with that model only when you ask for AI-made music.**
 
 ### Known limits in this beta
 
-- **The first open after a restart is slow.** On a slow PC the window took 20 to 24 seconds to answer. Later opens take about 2 seconds.
+- **The first open after a restart is slow.** On a slow PC the window took 20 to 30 seconds to answer. Later opens take 2 to 3 seconds.
 - **A finished Short can take an hour or more.** On a small test PC without a graphics card it took over two hours. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
+- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue the edit** if it isn't finished.
+- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or picture.
 - **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions.
 - **Some edits can read more of your files.** The limit above covers New video and Studio runs without a window. New video runs in the chat instead for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, with Antigravity, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
 - **Antigravity uses Google's own connector.** Google's terms say that using other software to reach Antigravity can put an account at risk, and people at Google may read what you send. letitedit shows the details before first use. On a free plan the allowance can run out partway through a video.

@@ -31,8 +31,8 @@ Your source footage stays where you put it.
 Bring a signed-in Claude Code, Codex or Antigravity and your own AI plan. The AI uses its provider's service;
 speech recognition, media analysis, effects and rendering use your PC. Free local models and their environments
 download when a feature first needs them. Performance depends on your hardware and the feature. Without an NVIDIA card of
-at least 6 GB, speech recognition is English only and slower; below 8 GB your AI looks at frames itself. The local music model needs an
-NVIDIA card with about 6 GB and a PC with 24 GB of memory, and runs only when you ask for AI-made music.
+at least 6 GB, speech recognition is English only and slower; below 8 GB your AI looks at frames itself. The local music model runs on the
+processor with about 9 GB of free memory, and only when you ask for AI-made music.
 
 **Learn sharing is on by default.** Saving a learned Look can send its cleaned settings and recipe to letitedit,
 with an install identifier and version information. It does not send your footage or reference videos. Use

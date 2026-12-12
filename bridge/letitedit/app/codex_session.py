@@ -22,7 +22,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from letitedit.app import ai_clis, claude_session, stage_files
+from letitedit.app import ai_clis, claude_session, stage_files, web_research
 from letitedit.core import call_records, hardware
 
 # T407: exec stdin carries the start before the model works. Keep room for the stage
@@ -200,8 +200,10 @@ def write_mcp_config(path, python, server, env=None):
 
 
 def command(exe, session_id, *, resume=False, mcp_config=None, model=None, effort=None, prompt_file=None,
-            cwd, roots=(), policy=None, cli=None, **unused):
-    """exec's per-invocation overrides. stdin carries the complete prompt, including large stage attachments."""
+            cwd, roots=(), policy=None, cli=None, web=False, **unused):
+    """exec's per-invocation overrides. stdin carries the complete prompt, including large stage attachments.
+    web: the research step's session, with Codex's own web search (web_research.CODEX_SEARCH); every other session
+    has it disabled. The shell's network stays off either way (editing_policy)."""
     config = json.loads(Path(mcp_config).read_text(encoding='utf-8-sig')) if mcp_config else {}
     # Claude's strict MCP config has only our tools. Match it without editing the person's saved configuration.
     try:
@@ -213,7 +215,7 @@ def command(exe, session_id, *, resume=False, mcp_config=None, model=None, effor
                              **config.get('mcp_servers', {})}
     config['plugins'] = {key: {'enabled': False} for key in saved.get('plugins', {})}
     instructions = Path(prompt_file).read_text(encoding='utf-8-sig') if prompt_file else ''
-    instructions += ("\nThis is a headless editing run. " + stage_files.GUIDANCE +
+    instructions += ("\nThis is a headless editing run. " + stage_files.GUIDANCE + " " + web_research.RULE +
                      " Save stage text with letitedit_stage_write, including when a native command is refused. "
                      "Attached skills need no re-read. Never edit originals. Do not push Git, install "
                      "software or change saved settings. Before ending a turn, collect every tool call that "
@@ -243,8 +245,11 @@ def command(exe, session_id, *, resume=False, mcp_config=None, model=None, effor
     config.update({'model_reasoning_effort': effort or ai_clis.DEFAULT_CHOICE['codex'][1],
                    'approval_policy': 'never',
                    'developer_instructions': instructions, 'project_doc_max_bytes': 0,
-                   'web_search': 'disabled', 'notify': [], 'features': {'multi_agent': False, 'apps': False,
-                   'view_image': False, 'memories': False}})
+                   'web_search': web_research.CODEX_SEARCH if web else 'disabled', 'notify': [],
+                   'features': {'multi_agent': False, 'apps': False, 'view_image': False, 'memories': False,
+                                # the research step reads the web: no shell for a page to steer (its tools are the
+                                # research set's, called from code mode, and nothing that edits)
+                                **({'shell_tool': False, 'unified_exec': False} if web else {})}})
     # Override this invocation only. Do not use exec's --ignore-user-config: on Codex 0.167.0-alpha.3.2 it also drops
     # the sandbox and MCP overrides (proved by native turn_context with an invalid model, no allowance used).
     # A desktop Codex may already have a shared server with different tools/permissions. This run owns its MCP
@@ -350,6 +355,21 @@ def _write_work(path, work):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(work), encoding='utf-8')
     os.replace(temp, path)
+
+
+def _write_receipt(path, thread_id):
+    """Retry only the atomic swap when a Windows reader briefly blocks deletion of the old receipt."""
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps({'thread_id': thread_id}), encoding='utf-8')
+    delays = (0.05, 0.1, 0.2, 0.4, 0.4)  # Six attempts, at most 1.15 s of waits; never repeat a provider turn.
+    for attempt in range(len(delays) + 1):
+        try:
+            os.replace(temp, path)
+            return
+        except OSError as error:
+            if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == len(delays):
+                raise
+            time.sleep(delays[attempt])
 
 
 def unresolved(folder, session_id, *, namespace='codex-sessions'):
@@ -562,9 +582,7 @@ class CodexSession(claude_session.ClaudeSession):
                         self._emit({'type': 'system', 'subtype': 'init', 'session_id': row.get('thread_id')})
                         continue
                     self.native_id = row.get('thread_id')
-                    temp = self.receipt_dir / 'receipt.tmp'
-                    temp.write_text(json.dumps({'thread_id': self.native_id}), encoding='utf-8')
-                    os.replace(temp, self.receipt_dir / 'receipt.json')
+                    _write_receipt(self.receipt_dir / 'receipt.json', self.native_id)
                     self._emit({'type': 'system', 'subtype': 'init', 'session_id': self.logical_id})
                 elif kind in ('error', 'turn.failed'):
                     error = row.get('error') or row

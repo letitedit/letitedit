@@ -68,7 +68,8 @@ def local_path(path):
                     part.lower().startswith('onedrive - ') for part in path.parts)
         if drive_type != 3 or cloud:
             raise ValueError('Playback copies require a local fixed disk outside cloud folders')
-    elif host.on_network(path):
+    elif host.on_network(path) or host.MAC and any(path.is_relative_to(Path.home() / 'Library' / name)
+                                                   for name in ('CloudStorage', 'Mobile Documents')):
         raise ValueError('Playback copies require a local fixed disk outside cloud folders')
     return path
 

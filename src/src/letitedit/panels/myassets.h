@@ -25,7 +25,8 @@
 class MainWindow;
 
 // letitedit "My assets" (T69): the person's own logo, intro, outro, colours, clips, sounds, pictures and fonts, in one
-// folder that is the same for every video (Documents\letitedit\My assets, or my_assets_dir in settings.json) and stays
+// folder that is the same for every video (Documents\letitedit\My assets, on a Mac Movies/letitedit/My assets, or
+// my_assets_dir in settings.json) and stays
 // when letitedit is reinstalled. The panel lists them, takes files dropped on it or added with a button, keeps a
 // one-line note per item and lets the person take one out. All of it goes through bridge\my_assets.py, the code the
 // AI's letitedit_my_assets tool uses, so both see the same folder, notes and measurements. The person's files are only

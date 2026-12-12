@@ -329,19 +329,24 @@ void LookPreview::ensurePlayer()
     if (m_player)
         return;
     m_sink = new QVideoSink(this);
-    m_player = new QMediaPlayer(this);
+    m_player = new PreviewPlayer(this);
     m_player->setVideoSink(m_sink);
     m_player->setLoops(QMediaPlayer::Infinite);
     m_player->setSource(QUrl::fromLocalFile(m_clip));
     if (m_startMs > 0) {
         // the first play starts where the poster was taken; later loops run from the start
-        connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-            if (m_startMs > 0 && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)) {
-                if (m_startMs < m_player->duration())
-                    m_player->setPosition(m_startMs);
-                m_startMs = 0;
-            }
-        });
+        connect(m_player,
+                &PreviewPlayer::mediaStatusChanged,
+                this,
+                [this](QMediaPlayer::MediaStatus status) {
+                    if (m_startMs > 0
+                        && (status == QMediaPlayer::LoadedMedia
+                            || status == QMediaPlayer::BufferedMedia)) {
+                        if (m_startMs < m_player->duration())
+                            m_player->setPosition(m_startMs);
+                        m_startMs = 0;
+                    }
+                });
     }
     connect(m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
         if (!playing())

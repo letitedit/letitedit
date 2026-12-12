@@ -256,7 +256,8 @@ def code_failures(checks, findings):
     for f in findings:
         if f.get('severity') not in HOLDING or f.get('owner') == 'person':
             continue
-        if f.get('check') in ('captions_present', 'caption_words', 'covered_areas', 'cut_words', 'sliver_shot'):
+        if f.get('check') in ('captions_present', 'caption_words', 'covered_areas', 'cut_words', 'sliver_shot',
+                                'ending_flash'):
             out.append({'check': f['check'], 'what': f['what'], 'at': f.get('at_s')})
         elif f.get('source') == 'freshness':
             out.append({'check': 'freshness', 'what': f['what'], 'at': None})

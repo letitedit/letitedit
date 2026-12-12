@@ -4,8 +4,9 @@
  * and the model, effort and speed choices each AI offers. The chat panel itself is aichatpanel.cpp.
  */
 
-#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/chat/aichatsettings.h"
+#include "letitedit/chat/aichatpanel.h"
+#include "letitedit/mac/macwords.h"
 
 // The chat's settings file: <root>/chat/panel.json, or the file LETITEDIT_CHAT_SETTINGS names (a test window's own
 // copy, so a test never changes what the person's own windows use).
@@ -55,20 +56,43 @@ static const QList<QJsonObject> &aiListRows()
     static const QList<QJsonObject> rows = []() {
         QList<QJsonObject> out;
         const QString own = qEnvironmentVariable("LETITEDIT_AI_LIST");
-        QFile f(own.isEmpty() ? aiRootPath(QStringLiteral("bridge/ai_list.json")) : own);
+        QFile f(own.isEmpty() ? aiRootOrPayload(QStringLiteral("bridge/ai_list.json")) : own);
         if (f.open(QIODevice::ReadOnly)) {
             for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value("ais").toArray()) {
                 if (!v.toObject().value("id").toString().isEmpty())
                     out << v.toObject();
             }
         }
+#ifdef Q_OS_MAC
+        // An AI whose connector is only a Windows program (Antigravity's .exe) has no Mac version: not offered here.
+        out.removeIf([](const QJsonObject &row) {
+            return row.value("program").toString().endsWith(QStringLiteral(".exe"),
+                                                            Qt::CaseInsensitive);
+        });
+#endif
         if (out.isEmpty()) {
-            const auto row = [](const char *id, const char *name, const char *shortName, const char *label, const char *button,
-                                const char *tip, const char *model, const char *effort, const QJsonArray &status) {
-                return QJsonObject{{"id", id}, {"name", name}, {"short", shortName}, {"protocol", id},
-                                   {"picker", QJsonObject{{"label", label}, {"button", button}, {"tip", tip}}},
-                                   {"model_key", model}, {"effort_key", effort}, {"status_args", status},
-                                   {"can", QJsonObject{{"chat", true}, {"terminal", true}, {"background", true}}}};
+            const auto row = [](const char *id,
+                                const char *name,
+                                const char *shortName,
+                                const char *label,
+                                const char *button,
+                                const char *tip,
+                                const char *model,
+                                const char *effort,
+                                const QJsonArray &status) {
+                return QJsonObject{
+                    {"id", id},
+                    {"name", name},
+                    {"short", shortName},
+                    {"protocol", id},
+                    {"picker",
+                     QJsonObject{{"label", label},
+                                 {"button", button},
+                                 {"tip", letitedit::onThisComputer(QString::fromUtf8(tip))}}},
+                    {"model_key", model},
+                    {"effort_key", effort},
+                    {"status_args", status},
+                    {"can", QJsonObject{{"chat", true}, {"terminal", true}, {"background", true}}}};
             };
             out << row("claude", "Claude Code", "Claude", "Claude", "Claude", "Runs Claude Code on this PC, on your own plan", "model",
                        "effort", QJsonArray{"auth", "status"})
@@ -148,10 +172,12 @@ bool aiConnectorSignedIn(const QJsonObject &settings, const QString &id)
     return false;
 }
 
-// On this PC and able to answer: a connector AI that isn't signed in isn't offered.
+// On this PC and able to answer: a connector AI that isn't signed in isn't offered, nor an AI the person chose "Stop using in
+// letitedit" for in Connect Your AI (panel.json "ais_off").
 bool aiEngineHere(const QJsonObject &settings, const QString &engine)
 {
-    if (!QFileInfo(settings.value(engine).toString()).isFile())
+    if (!QFileInfo(settings.value(engine).toString()).isFile()
+        || settings.value("ais_off").toArray().contains(engine))
         return false;
     return !aiEngineIsConnector(engine) || aiConnectorSignedIn(settings, engine);
 }
@@ -237,15 +263,18 @@ static QJsonObject aiRoutingRow(const QString &engine, const QString &role, bool
 QJsonObject aiResolvedChoice(const QJsonObject &settings)
 {
     QJsonObject s = settings;
-    for (const QString &engine : {QStringLiteral("claude"), QStringLiteral("codex")}) {
+    for (const QString &engine : aiEngineIds()) {
         const QString modelKey = aiChatModelKeyOf(engine), effortKey = aiChatEffortKeyOf(engine);
         if (!aiModelIsAuto(s.value(modelKey).toString()))
             continue;
         const bool max = s.value(QStringLiteral("routing_max")).toBool(false);
         const QJsonObject row = aiRoutingRow(engine, QStringLiteral("plan"), max);
         // a list without a usable row: the app's default model for the AI (as bridge ai_clis.DEFAULT_CHOICE)
-        s[modelKey] = row.value(QStringLiteral("model")).toString(engine == QLatin1String("codex") ? QStringLiteral("gpt-6.1-sol")
-                                                                                                 : QStringLiteral("opus"));
+        s[modelKey] = row.value(QStringLiteral("model"))
+                          .toString(engine == QLatin1String("codex") ? QStringLiteral("gpt-6.1-sol")
+                                    : engine == QLatin1String("claude")
+                                        ? QStringLiteral("opus")
+                                        : aiEntry(engine).value("default_model").toString());
         const QString saved = s.value(effortKey).toString().trimmed();
         if (max || saved.isEmpty())
             s[effortKey] = row.value(QStringLiteral("effort")).toString(saved.isEmpty() ? QStringLiteral("medium") : saved);
@@ -324,6 +353,12 @@ QJsonObject aiChatSettings()
                                                   {QDir::homePath() + QStringLiteral("/.local/bin"),
                                                    QDir::homePath() + QStringLiteral("/.npm-global/bin")});
 #endif
+#ifdef Q_OS_MAC
+        if (best.isEmpty()) // Homebrew's, and the folder other installers use; an app opened from Finder has neither on PATH
+            best = QStandardPaths::findExecutable(QStringLiteral("codex"),
+                                                  {QStringLiteral("/opt/homebrew/bin"),
+                                                   QStringLiteral("/usr/local/bin")});
+#endif
         s["codex"] = best;
     }
     for (const QString &id : aiConnectorIds()) {
@@ -331,10 +366,22 @@ QJsonObject aiChatSettings()
         if (!QFileInfo(s.value(id).toString()).isFile())
             s[id] = entry.value("program").toString().replace(QStringLiteral("{ai_home}"), aiConnectorHome(s, id));
         const QString model = entry.value("model_key").toString(), effort = entry.value("effort_key").toString();
+        // Auto by default here too, where the list routes this AI (#158)
         if (s.value(model).toString().isEmpty())
-            s[model] = s.value(QStringLiteral("default_%1_model").arg(id)).toString(entry.value("default_model").toString());
+            s[model] = s.value(QStringLiteral("default_%1_model").arg(id))
+                           .toString(autoFirst && !aiRouting(id).isEmpty()
+                                         ? QStringLiteral("auto")
+                                         : entry.value("default_model").toString());
         if (s.value(effort).toString().isEmpty())
-            s[effort] = entry.value("default_effort").toString();
+            s[effort] = aiModelIsAuto(s.value(model).toString())
+                            ? aiRouting(id)
+                                  .value("roles")
+                                  .toObject()
+                                  .value("plan")
+                                  .toObject()
+                                  .value("effort")
+                                  .toString(entry.value("default_effort").toString())
+                            : entry.value("default_effort").toString();
     }
     // The saved AI while its program is here, else the first AI that is: nobody starts on a dead default. The saved choice
     // itself stays in panel.json, so it comes back with the program.
@@ -486,10 +533,26 @@ QList<AiChatChoice> aiChatEngineChoicesHere(const QJsonObject &settings)
     return here;
 }
 
-// Claude Code's model names: each is the newest model of that family (Claude Code 2.1.304: fable = claude-fable-5-1,
-// opus = claude-opus-5-5, sonnet = claude-sonnet-5-5, haiku = claude-haiku-5-5). Every one takes every effort.
+// Claude Code's own model menu, as its program last gave it (ConnectAi::savedStatus: its initialize handshake, read again
+// in the background), so a new model shows up without an update of letitedit. Before that, or when it can't be read, its
+// model names as of Claude Code 2.1.304: each is the newest model of that family (fable = claude-fable-5-1, opus =
+// claude-opus-5-5, sonnet = claude-sonnet-5-5, haiku = claude-haiku-5-5), every one taking every effort.
+static QJsonArray aiClaudeLiveModels()
+{
+    return ConnectAi::savedStatus(QStringLiteral("claude")).value("models").toArray();
+}
+
 static QList<AiChatChoice> aiClaudeModels()
 {
+    QList<AiChatChoice> live;
+    for (const QJsonValue &v : aiClaudeLiveModels()) {
+        const QJsonObject m = v.toObject();
+        const QString value = m.value("value").toString(), label = m.value("label").toString(value);
+        if (!value.isEmpty())
+            live.append({value, label, label, m.value("tip").toString()});
+    }
+    if (!live.isEmpty())
+        return live;
     return {{QStringLiteral("fable"), QStringLiteral("Fable (most capable)"), QStringLiteral("Fable"),
              QStringLiteral("Claude Fable, its newest version (Fable 5.1 now): the most capable, for the hardest "
                             "edits. Slower, and uses the most of your plan.")},
@@ -735,7 +798,19 @@ QList<AiChatChoice> aiChatEffortChoices(const QJsonObject &s)
             model = aiCodexConfigValue(QStringLiteral("model"));
         list += aiCodexEffortChoicesFor(model);
     } else {
-        list += aiClaudeEfforts();
+        // the efforts this model takes, as Claude Code last said; all of them for Auto or a model it didn't list
+        const QString model = s.value(QStringLiteral("model")).toString();
+        QStringList takes;
+        for (const QJsonValue &v : aiClaudeLiveModels()) {
+            if (v.toObject().value("value").toString() == model) {
+                for (const QJsonValue &e : v.toObject().value("efforts").toArray())
+                    takes << e.toString();
+            }
+        }
+        for (const AiChatChoice &e : aiClaudeEfforts()) {
+            if (takes.isEmpty() || takes.contains(e.value))
+                list += e;
+        }
     }
     const QString current = s.value(aiChatEffortKeyOf(engine)).toString().trimmed();
     if (!current.isEmpty() && !aiChatHasChoice(list, current))

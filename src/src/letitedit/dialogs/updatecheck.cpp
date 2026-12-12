@@ -19,6 +19,9 @@
 
 #include "Logger.h"
 #include "letitedit/dialogs/problemreport.h"
+#ifdef Q_OS_MAC
+#include "letitedit/mac/macletitedit.h"
+#endif
 #include "mainwindow.h"
 #include "settings.h"
 #include "util.h"
@@ -38,7 +41,7 @@ static constexpr qint64 kDayMs = 24LL * 3600 * 1000;
 
 static QPointer<QAction> g_checkAction;
 static QPointer<QAction> g_automaticAction;
-#ifndef Q_OS_LINUX
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_MAC)
 static QString g_readyUrl;
 #endif
 
@@ -114,7 +117,8 @@ bool isNewer(const QString &latest, const QString &mine)
     return latestDay > mineDay || (latestDay == mineDay && latestNumber > mineNumber);
 }
 
-#ifdef Q_OS_LINUX
+// Linux and macOS have their own object in the feed and their own notice; the names say "linux" for both.
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
 static QString linuxBuild(const QString &value)
 {
     // The package marker and the feed can name the build directly or as part of the package version.
@@ -125,6 +129,26 @@ static QString linuxBuild(const QString &value)
     return ok ? match.captured(1) + QLatin1Char('.') + QString::number(number) : QString();
 }
 
+#ifdef Q_OS_MAC
+static QString installedLinuxBuild()
+{
+    return linuxBuild(MacLetitedit::build()); // the marker of the tool files inside this app
+}
+
+// The disk image: on letitedit.app, or among the public releases on GitHub.
+static bool downloadAddress(const QString &url)
+{
+    const QUrl target(url, QUrl::StrictMode);
+    if (!target.isValid() || target.scheme() != QLatin1String("https")
+        || !target.userInfo().isEmpty() || target.port(443) != 443)
+        return false;
+    return target.host() == QLatin1String("letitedit.app")
+           || (target.host() == QLatin1String("github.com")
+               && target.path(QUrl::FullyEncoded)
+                      .startsWith(QLatin1String("/letitedit/letitedit/releases/"))
+               && !target.path().contains(QLatin1String("/..")));
+}
+#else
 static QString installedLinuxBuild()
 {
     // app/bin/letitedit belongs to one installed version. The install prefix's "current" link can change
@@ -136,16 +160,22 @@ static QString installedLinuxBuild()
     return linuxBuild(package.value(QStringLiteral("build")).toString());
 }
 
+static bool downloadAddress(const QString &url)
+{
+    const QUrl target(url, QUrl::StrictMode);
+    return Util::isHttpsOnHost(url, QStringLiteral("letitedit.app"))
+           && target.host() == QLatin1String("letitedit.app") && target.port(443) == 443;
+}
+#endif
+
 static bool validLinuxRelease(const QJsonObject &latest)
 {
     const auto build = linuxBuild(latest.value(QStringLiteral("build")).toString());
-    const auto url = latest.value(QStringLiteral("url")).toString();
-    const QUrl target(url, QUrl::StrictMode);
-    return !build.isEmpty() && Util::isHttpsOnHost(url, QStringLiteral("letitedit.app"))
-           && target.host() == QLatin1String("letitedit.app") && target.port(443) == 443
+    return !build.isEmpty() && downloadAddress(latest.value(QStringLiteral("url")).toString())
            && (!latest.contains(QStringLiteral("version"))
                || linuxBuild(latest.value(QStringLiteral("version")).toString()) == build)
-           && (!latest.contains(QStringLiteral("notes")) || latest.value(QStringLiteral("notes")).isString());
+           && (!latest.contains(QStringLiteral("notes"))
+               || latest.value(QStringLiteral("notes")).isString());
 }
 
 // Forgets a ready notice. The status bar is left alone: its note times out by itself, and clearing it here could
@@ -168,22 +198,48 @@ static void showLinuxDetails()
     const auto build = linuxBuild(latest.value(QStringLiteral("build")).toString());
     auto box = new QMessageBox(&MAIN);
     box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setTextFormat(Qt::PlainText);
+    const QString notes = latest.value(QStringLiteral("notes")).toString().simplified().left(240);
+#ifdef Q_OS_MAC
+    box->setObjectName(QStringLiteral("macUpdateNotice"));
+    box->setWindowTitle(QObject::tr("Mac update"));
+    box->setText(QObject::tr("letitedit %1 is ready for Mac")
+                     .arg(latest.value(QStringLiteral("version")).toString(build)));
+    const QString install = QObject::tr(
+        "Open the downloaded disk image, drag letitedit into Applications and choose "
+        "Replace. Your videos and settings stay.");
+#else
     box->setObjectName(QStringLiteral("linuxUpdateNotice"));
     box->setWindowTitle(QObject::tr("Linux update"));
-    box->setTextFormat(Qt::PlainText);
-    box->setText(QObject::tr("letitedit %1 is ready for Linux.").arg(latest.value(QStringLiteral("version")).toString(build)));
-    const QString notes = latest.value(QStringLiteral("notes")).toString().simplified().left(240);
+    box->setText(QObject::tr("letitedit %1 is ready for Linux.")
+                     .arg(latest.value(QStringLiteral("version")).toString(build)));
     const QString install = QObject::tr("Run the new .run file to update. It prepares the new version beside the current one "
                                         "and keeps the previous version.");
+#endif
     box->setInformativeText(notes.isEmpty() ? install : notes + QStringLiteral("\n\n") + install);
+#ifdef Q_OS_MAC
+    auto download = box->addButton(QObject::tr("Download"), QMessageBox::ActionRole);
+    auto dismiss = box->addButton(QObject::tr("Don't show again for this version"),
+                                  QMessageBox::ActionRole);
+    download->setObjectName(QStringLiteral("macUpdateDownload"));
+    dismiss->setObjectName(QStringLiteral("macUpdateDismiss"));
+#else
     auto download = box->addButton(QObject::tr("Open download page"), QMessageBox::ActionRole);
     auto dismiss = box->addButton(QObject::tr("Don't show again for this version"), QMessageBox::ActionRole);
     download->setObjectName(QStringLiteral("linuxUpdateDownload"));
     dismiss->setObjectName(QStringLiteral("linuxUpdateDismiss"));
+#endif
     box->setDefaultButton(box->addButton(QMessageBox::Close));
-    QObject::connect(download, &QPushButton::clicked, box, [url = latest.value(QStringLiteral("url")).toString()]() {
+    QObject::connect(download,
+                     &QPushButton::clicked,
+                     box,
+                     [url = latest.value(QStringLiteral("url")).toString()]() {
+#ifdef Q_OS_MAC
+                         MacLetitedit::openForPerson(QUrl(url));
+#else
         Util::startDetached(QStringLiteral("xdg-open"), {url});
-    });
+#endif
+                     });
     QObject::connect(dismiss, &QPushButton::clicked, box, [build, latest]() {
         saveSettings({{QStringLiteral("dismissed_build"), build}});
         if (g_checkAction && g_checkAction->data().toJsonObject() == latest)
@@ -197,7 +253,12 @@ static void showReady(const QJsonObject &latest)
     if (!g_checkAction)
         return;
     g_checkAction->setData(latest);
+#ifdef Q_OS_MAC
+    const auto title = QObject::tr("Mac update %1 is ready")
+                           .arg(linuxBuild(latest.value(QStringLiteral("build")).toString()));
+#else
     const auto title = QObject::tr("Linux update %1 is ready").arg(linuxBuild(latest.value(QStringLiteral("build")).toString()));
+#endif
     g_checkAction->setText(title + QStringLiteral("..."));
     auto action = new QAction(QObject::tr("%1. See update details.").arg(title), &MAIN);
     action->setObjectName(QStringLiteral("updateReadyAction"));
@@ -224,7 +285,7 @@ static void showReady(const QJsonObject &latest)
 // quiet: the daily check (says nothing unless a new version is ready)
 static void checkNow(bool quiet)
 {
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
     // Without the installed package's own number there is nothing to compare with: no request at all.
     const QString address = installedLinuxBuild().isEmpty() ? QString() : updateUrl();
 #else
@@ -250,8 +311,12 @@ static void checkNow(bool quiet)
         const QJsonObject feed = reply->error() == QNetworkReply::NoError
                                        ? QJsonDocument::fromJson(reply->read(64 * 1024)).object()
                                        : QJsonObject();
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
+#ifdef Q_OS_MAC
+        const QJsonObject latest = feed.value(QStringLiteral("mac")).toObject();
+#else
         const QJsonObject latest = feed.value(QStringLiteral("linux")).toObject();
+#endif
         const auto mine = installedLinuxBuild();
         const QString build = validLinuxRelease(latest) && !mine.isEmpty()
                                   ? linuxBuild(latest.value(QStringLiteral("build")).toString()) : QString();
@@ -267,12 +332,12 @@ static void checkNow(bool quiet)
             return;
         }
         saveSettings({{QStringLiteral("latest"), latest}});
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
         // A good answer replaces what an earlier one said; offline or a bad answer keeps it.
         clearLinuxNotice();
 #endif
         if (isNewer(build, mine)) {
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
             // "Don't show again" silences the daily check; asking from the Help menu still shows it.
             if (quiet && readSettings().value(QStringLiteral("dismissed_build")).toString() == build)
                 return;
@@ -290,7 +355,7 @@ void addMenuItems(QWidget *window, QMenu *help)
     auto check = new QAction(QObject::tr("Check for updates"), window);
     check->setObjectName(QStringLiteral("actionCheckUpdates"));
     QObject::connect(check, &QAction::triggered, window, []() {
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MAC)
         if (g_checkAction->data().isValid())
             showLinuxDetails();
 #else

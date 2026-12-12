@@ -1205,7 +1205,8 @@ def fingerprint(y, t, sr=SR):
 def library_fingerprints(root=None):
     """(ids, categories, kinds, matrix) for every sound of the CC0 library, made once and kept."""
     import json as _json
-    root = Path(root or os.environ.get('LETITEDIT_ROOT') or Path(__file__).resolve().parents[3])
+    from letitedit.core import paths as _paths      # the tools folder (an installed copy's, not its release copy's)
+    root = Path(root or _paths.install_root())
     cache = Path(LIBRARY_CACHE) if LIBRARY_CACHE else root / 'cache' / 'sfx-library-fingerprints.npz'
     items = []
     for m in LIBRARY_MANIFESTS:

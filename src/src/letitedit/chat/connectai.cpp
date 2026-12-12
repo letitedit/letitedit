@@ -17,40 +17,42 @@
 
 #include "letitedit/chat/connectai.h"
 
-#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/airoot.h"
+#include "letitedit/chat/aichatpanel.h"
+#include "letitedit/chat/aichatsettings.h"
 #include "letitedit/letitedit.h"
 #include "mainwindow.h"
 #include "util.h"
 
 #include <QAction>
-#include <QButtonGroup>
 #include <QCheckBox>
-#include <QHBoxLayout>
-#include <QMap>
-#include <QProcess>
-#include <QProcessEnvironment>
-#include <QSet>
-#include <QTimer>
-#include <QMenu>
-#include <QMenuBar>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocale>
-#include <QSettings>
 #include <QLabel>
+#include <QLocale>
+#include <QMap>
+#include <QMenu>
+#include <QMenuBar>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QProgressDialog>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -111,8 +113,9 @@ QString workDir()
 
 QString privacyLine()
 {
-    return QObject::tr("Editing and media processing happen on this PC. Your requests, and the transcript text and "
-                       "preview pictures your AI looks at, go to the AI service you chose.");
+    return QObject::tr("Editing happens on this PC. Requests, transcript text and preview pictures "
+                       "your AI uses go to the "
+                       "service you choose.");
 }
 
 bool anyAi()
@@ -359,6 +362,10 @@ QString claudeExe()
             QStringLiteral("node_modules/@anthropic-ai/claude-code/bin/claude.exe"));
     else if (!onPath.isEmpty())
         candidates << onPath;
+#ifdef Q_OS_MAC
+    candidates << QStringLiteral("/opt/homebrew/bin/claude")
+               << QStringLiteral("/usr/local/bin/claude");
+#endif
     for (const auto &candidate : candidates) {
         if (QFileInfo(candidate).isFile())
             return QDir::fromNativeSeparators(candidate);
@@ -650,190 +657,310 @@ static Result runTest(const QString &engine, QProgressDialog *progress)
     return result;
 }
 
+// ------------------------------------------------------------------ each AI's own answer (bridge app_tools ai-status)
+
+static QString statusFile(const QString &engine)
+{
+    return QFileInfo(aiChatHistoryPath()).absolutePath()
+           + QStringLiteral("/ai-status/%1.json").arg(engine);
+}
+
+QJsonObject savedStatus(const QString &engine)
+{
+    QFile file(statusFile(engine));
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object()
+                                          : QJsonObject();
+}
+
+void refreshStatus(const QString &engine,
+                   QObject *context,
+                   bool models,
+                   const std::function<void(const QJsonObject &)> &done)
+{
+    auto *process = new QProcess(context);
+    process->setProcessChannelMode(QProcess::SeparateChannels);
+    process->setWorkingDirectory(workDir());
+    // the answer goes where savedStatus reads it, on every system
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString folder = QFileInfo(aiChatHistoryPath()).absolutePath();
+    env.insert(QStringLiteral("LETITEDIT_AI_STATUS_DIR"), QDir::toNativeSeparators(folder));
+    process->setProcessEnvironment(env);
+    QObject::connect(process, &QProcess::finished, context, [process, done]() {
+        QJsonObject answer;
+        for (const QByteArray &line : process->readAllStandardOutput().split('\n')) {
+            const QJsonObject said = QJsonDocument::fromJson(line).object();
+            if (said.value("result").isObject())
+                answer = said.value("result").toObject();
+        }
+        process->deleteLater();
+        done(answer);
+    });
+    QObject::connect(process,
+                     &QProcess::errorOccurred,
+                     context,
+                     [process, done](QProcess::ProcessError error) {
+                         if (error == QProcess::FailedToStart) {
+                             process->deleteLater();
+                             done(QJsonObject());
+                         }
+                     });
+    QTimer::singleShot(models ? 180000 : 90000, process, [process]() { process->kill(); });
+    QStringList args{aiRootPath(QStringLiteral("bridge/app_tools.py")),
+                     QStringLiteral("ai-status"),
+                     QStringLiteral("--ai"),
+                     engine};
+    if (models)
+        args << QStringLiteral("--models");
+    process->start(python(), args);
+    process->closeWriteChannel();
+}
+
+void refreshModelsIfOld(const QString &engine, QObject *context, const std::function<void()> &done)
+{
+    // Codex keeps its own list (the chat asks its app-server), and a connector AI's list is saved by every chat start
+    // (acp_host.save_choices) and by Connect Your AI once a day; Claude Code answers in about a second.
+    static QSet<QString> asking;
+    if (engine != QLatin1String("claude") || asking.contains(engine)
+        || !aiEngineHere(aiChatSettings(), engine)
+        || !qEnvironmentVariable("LETITEDIT_QA_MOCK_AI").isEmpty())
+        return;
+    const QDateTime last = QDateTime::fromSecsSinceEpoch(
+        qint64(savedStatus(engine).value("fetched_at").toDouble()));
+    if (last.secsTo(QDateTime::currentDateTime()) < 3600)
+        return;
+    asking.insert(engine);
+    refreshStatus(engine, context, false, [engine, done](const QJsonObject &answer) {
+        asking.remove(engine);
+        if (!answer.value("models").toArray().isEmpty())
+            done();
+    });
+}
+
+bool switchedOff(const QString &engine)
+{
+    return aiChatRawSettings().value("ais_off").toArray().contains(engine);
+}
+
+// Takes the letitedit tools block Connect Your AI added out of Codex's config.toml (its comment, [mcp_servers.letitedit]
+// and its sub-tables, or the older [mcp_servers.shotcut]); everything else stays as it is.
+static QString removeToolsFromCodex()
+{
+    QFile file(codexHome() + QStringLiteral("/config.toml"));
+    if (!file.exists())
+        return QString();
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QObject::tr("Could not read %1.").arg(QDir::toNativeSeparators(file.fileName()));
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    file.close();
+    static const QRegularExpression header(
+        QStringLiteral("^\\s*\\[\\[?\\s*([^\\]]+?)\\s*\\]\\]?\\s*(#.*)?$"));
+    static const QRegularExpression ours(
+        QStringLiteral("^mcp_servers\\.(letitedit|shotcut)(\\..*)?$"));
+    QStringList kept;
+    bool skipping = false;
+    for (const QString &line : lines) {
+        const auto table = header.match(line);
+        if (table.hasMatch())
+            skipping = ours.match(table.captured(1)).hasMatch();
+        if (skipping || line.startsWith(QLatin1String("# letitedit's video editing tools")))
+            continue;
+        kept << line;
+    }
+    if (kept == lines)
+        return QString();
+    QSaveFile out(file.fileName());
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text))
+        return QObject::tr("Could not change %1.").arg(QDir::toNativeSeparators(file.fileName()));
+    out.write(kept.join(QLatin1Char('\n')).toUtf8());
+    return out.commit()
+               ? QString()
+               : QObject::tr("Could not change %1.").arg(QDir::toNativeSeparators(file.fileName()));
+}
+
 namespace {
 
-QString mark(bool ok)
+// The approved design's colours and sizes (design/connect-your-ai, 5 Dec 2026).
+const char *kSheet = R"(
+QDialog#connectAiDialog { background: #161A1D; }
+QDialog#connectAiDialog QLabel { color: #F4EFE6; background: transparent; font-size: 14px; }
+QDialog#connectAiDialog QCheckBox { color: #F4EFE6; spacing: 7px; }
+QDialog#connectAiDialog QLabel#connectHeading { font-size: 25px; font-weight: 700; }
+QDialog#connectAiDialog QLabel[connectMuted="true"] { color: #b8c0c0; }
+QDialog#connectAiDialog QLabel[connectSmall="true"] { font-size: 12px; }
+QDialog#connectAiDialog QLabel[connectName="true"] { font-size: 17px; font-weight: 700; }
+QDialog#connectAiDialog QLabel[connectBadge="true"] { font-size: 11px; background: #213d42; color: #abe4ed; border-radius: 4px; padding: 2px 6px; }
+QDialog#connectAiDialog QLabel[connectH4="true"] { font-size: 14px; font-weight: 700; }
+QDialog#connectAiDialog QLabel[connectGood="true"] { color: #b9d9c1; }
+QDialog#connectAiDialog QLabel[connectBad="true"] { color: #e8b48c; }
+QDialog#connectAiDialog QFrame[connectCard="true"] { background: #21272a; border: 1px solid #41494b; border-radius: 7px; }
+QDialog#connectAiDialog QFrame[connectCard="true"][chatDefault="true"] { border-left: 3px solid #2A8597; }
+QDialog#connectAiDialog QFrame[connectRule="true"] { background: transparent; border: none; border-top: 1px solid #41494b; border-radius: 0; }
+QDialog#connectAiDialog QFrame[connectBox="true"] { background: #2c2925; border: 1px solid #554b40; border-radius: 6px; }
+QDialog#connectAiDialog QPushButton { color: #F4EFE6; border: 1px solid #535d61; border-radius: 5px; background: #30373a; padding: 6px 11px; font-size: 14px; }
+QDialog#connectAiDialog QPushButton:hover { background: #384044; }
+QDialog#connectAiDialog QPushButton:disabled { color: #858a89; border-color: #3d4447; background: #282e31; }
+QDialog#connectAiDialog QPushButton[primary="true"] { background: #C8653B; color: #17191a; border-color: #C8653B; font-weight: 600; }
+QDialog#connectAiDialog QPushButton[primary="true"]:hover { background: #d4744b; }
+QDialog#connectAiDialog QPushButton[primary="true"]:disabled { background: #6b4232; border-color: #6b4232; color: #2a2522; }
+QDialog#connectAiDialog QPushButton[connectGear="true"] { font-size: 16px; padding: 4px 9px; }
+QDialog#connectAiDialog QPushButton[connectGear="true"][open="true"] { background: #203d43; border-color: #2A8597; }
+QDialog#connectAiDialog QPushButton[connectLink="true"] { border: none; background: transparent; color: #c3d1d3; padding: 0; font-size: 12px; text-align: left; text-decoration: underline; }
+QDialog#connectAiDialog QPushButton[connectOption="true"] { text-align: left; }
+QDialog#connectAiDialog QWidget#connectFooter { background: #202628; border-top: 1px solid #41494b; }
+QDialog#connectAiDialog QWidget#connectFooter QCheckBox { font-size: 13px; }
+)";
+
+void restyle(QWidget *w, const char *property, const QVariant &value)
 {
-    return ok ? QStringLiteral("<span style='color:#5ec8b4'>✓</span>")
-              : QStringLiteral("<span style='color:#ffb347'>✗</span>");
+    if (w->property(property) == value)
+        return;
+    w->setProperty(property, value);
+    w->style()->unpolish(w);
+    w->style()->polish(w);
 }
 
-// installed, not tested yet: a neutral dot; ready: a tick; not found or failing: a cross
-QString markFor(const Status &st)
+QLabel *label(const QString &text, std::initializer_list<const char *> looks = {})
 {
-    return st.state == QLatin1String("untested") ? QStringLiteral("<span style='color:#AFA9A0'>●</span>")
-                                                 : mark(st.state == QLatin1String("ready"));
+    auto *l = new QLabel(text);
+    l->setWordWrap(true);
+    for (const char *look : looks)
+        l->setProperty(look, true);
+    return l;
 }
 
-// Each connector AI in the list: its own line, one button (Get it, then Sign in, then Sign out), and its notice.
-struct ConnectorRow {
+// A panel under a card's top row: inset 16 px, a rule above, 15 px above and below.
+QWidget *panelShell(QFrame *card, QVBoxLayout **inner)
+{
+    auto *shell = new QWidget;
+    auto *outer = new QVBoxLayout(shell);
+    outer->setContentsMargins(16, 0, 16, 0);
+    auto *rule = new QFrame;
+    rule->setProperty("connectRule", true);
+    outer->addWidget(rule);
+    *inner = new QVBoxLayout(rule);
+    (*inner)->setContentsMargins(0, 15, 0, 15);
+    (*inner)->setSpacing(6);
+    card->layout()->addWidget(shell);
+    shell->hide();
+    return shell;
+}
+
+// One AI's card: its top row (name, status, what it can do, one button and the gear) and the panels under it.
+struct Card
+{
     QString id;
-    QLabel *line = nullptr;
-    QPushButton *button = nullptr;
-    QLabel *about = nullptr;
-    QRadioButton *use = nullptr;
-    QProcess *running = nullptr;
-    QString said;     // what its last step said, kept until the next one
-    bool aboutHeld = false; // Google's verify message is showing: the notice steps aside for it
+    QFrame *frame = nullptr;
+    QLabel *badge = nullptr, *status = nullptr, *sub = nullptr;
+    QPushButton *main = nullptr, *gear = nullptr, *noticeLink = nullptr;
+    QWidget *settings = nullptr, *notice = nullptr, *confirm = nullptr, *feedback = nullptr;
+    QLabel *version = nullptr, *tools = nullptr, *lastTest = nullptr, *lastHint = nullptr,
+           *said = nullptr;
+    QPushButton *reconnect = nullptr, *stopUsing = nullptr, *signOut = nullptr;
+    QCheckBox *accept = nullptr;
+    QPushButton *goOn = nullptr;
+    QJsonObject st;         // the AI's last answer
+    bool known = false;     // an answer has come this time
+    bool installed = false; // as last shown
+    bool asking = false;    // one is on its way
+    QProcess *busy = nullptr;
+    QString action;    // what the main button does now
+    QString noticeFor; // "install" or "signin": what the notice's Continue does
 };
 
-// Connect Your AI while it is open: its lines, buttons and choices, and what the person has asked for so far.
+// Connect Your AI while it is open.
 struct ConnectWindow
 {
     explicit ConnectWindow(QDialog &d) : dialog(d) {}
 
     QDialog &dialog;
-    QVBoxLayout *layout = nullptr;
-    QGridLayout *grid = nullptr;
-    QLabel *claudeLine = nullptr;
-    QLabel *codexLine = nullptr;
-    QLabel *pythonLine = nullptr;
-    QLabel *ownLine = nullptr;
-    QPushButton *getClaude = nullptr;
-    QPushButton *getCodex = nullptr;
-    QPushButton *addAnother = nullptr;
-    QPushButton *addOwn = nullptr;
-    QRadioButton *useClaude = nullptr;
-    QRadioButton *useCodex = nullptr;
-    QLabel *notice = nullptr;
-    QLabel *result = nullptr;
-    QPushButton *test = nullptr;
-    QList<ConnectorRow *> connectorRows;
-    bool showBoth = false;
-    QSet<QString> signedOut;
+    QList<Card *> cards;
+    QCheckBox *background = nullptr;
 
-    void buildIntro();
-    void buildLines();
-    void buildChoice();
-    void buildFooter();
+    void build();
+    Card *buildCard(const QString &id);
+    void buildSettings(Card *c);
+    void buildNotice(Card *c);
+    void buildConfirm(Card *c);
+    void show(Card *c, QWidget *panel);
+    void fitHeight();
+    void say(Card *c, const QString &words);
+    void ask(Card *c, bool models = false);
     void refresh();
-    void refreshConnectors(const QJsonObject &settingsNow, bool hideOthers);
-    void refreshOwn(const QString &claude, const QString &codex);
-    void showChosen(const QString &claude, const QString &codex, bool someHere);
-    void runStep(ConnectorRow *row, const QString &step);
-    void heardStep(ConnectorRow *row, const QJsonObject &said);
-    void connectRows();
-    void addOwnTools();
-    void testConnection();
+    void refreshCard(Card *c);
+    QString name(Card *c) const { return programName(c->id); }
+    bool connector(Card *c) const { return aiEngineIsConnector(c->id); }
+    int signedIn(Card *c) const;
+    QString update(Card *c) const;
+    void pressMain(Card *c);
+    void install(Card *c);
+    void signIn(Card *c);
+    void signOut(Card *c);
+    void updateProgram(Card *c);
+    void stopUsing(Card *c);
+    void reconnect(Card *c);
+    void testCard(Card *c);
+    void runProgram(
+        Card *c, const QStringList &args, const QString &waiting, int limitMs, const QString &done);
+    void runStep(Card *c, const QString &step);
+    void heardStep(Card *c, const QJsonObject &said);
     void closed();
 };
 
-void ConnectWindow::buildIntro()
+int ConnectWindow::signedIn(Card *c) const
 {
-    layout = new QVBoxLayout(&dialog);
-    auto *intro = new QLabel(QObject::tr("letitedit runs your own AI program on this PC, on the plan you already have. "
-                                         "Nothing else to sign up for."));
-    intro->setWordWrap(true);
+    const QJsonValue v = c->st.value("signed_in");
+    return v.isBool() ? (v.toBool() ? 1 : 0) : -1;
+}
+
+// "needed" (letitedit needs a newer program: Codex for New video, a connector's pinned version), "available", or "".
+QString ConnectWindow::update(Card *c) const
+{
+    if (!c->known || programOf(c->id).isEmpty())
+        return QString();
+    if (c->st.value("update").toString() == QLatin1String("needed")
+        || !newVideoTooOldWords(c->id).isEmpty())
+        return QStringLiteral("needed");
+    return c->st.value("update").toString();
+}
+
+void ConnectWindow::build()
+{
+    dialog.setStyleSheet(QString::fromUtf8(kSheet));
+    auto *page = new QVBoxLayout(&dialog);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->setSpacing(0);
+    auto *body = new QWidget;
+    auto *layout = new QVBoxLayout(body);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(0);
+    auto *heading = new QLabel(QObject::tr("Connect Your AI"));
+    heading->setObjectName(QStringLiteral("connectHeading"));
+    layout->addWidget(heading);
+    auto *intro = label(QObject::tr("Use the AI plan you already have on this PC."),
+                        {"connectMuted"});
+    intro->setObjectName(QStringLiteral("connectIntro"));
     layout->addWidget(intro);
-    auto *privacy = new QLabel(privacyLine());
+    layout->addSpacing(16);
+    for (const QString &id : aiEngineIds()) {
+        Card *c = buildCard(id);
+        layout->addWidget(c->frame);
+        layout->addSpacing(8);
+        cards << c;
+    }
+    layout->addSpacing(4);
+    auto *privacy = label(privacyLine(), {"connectMuted", "connectSmall"});
     privacy->setObjectName(QStringLiteral("connectPrivacy"));
-    privacy->setWordWrap(true);
-    privacy->setProperty("studioMuted", true);
     layout->addWidget(privacy);
-    grid = new QGridLayout;
-    grid->setColumnStretch(1, 1);
-    grid->setVerticalSpacing(8);
-    layout->addLayout(grid);
-}
+    layout->addStretch(1);
+    page->addWidget(body, 1);
 
-// A line for Claude Code, Codex, the editor's tools and the person's own AI, each with its button, then a line for each
-// connector AI.
-void ConnectWindow::buildLines()
-{
-    claudeLine = new QLabel;
-    claudeLine->setObjectName(QStringLiteral("connectClaude"));
-    codexLine = new QLabel;
-    codexLine->setObjectName(QStringLiteral("connectCodex"));
-    pythonLine = new QLabel;
-    pythonLine->setObjectName(QStringLiteral("connectPython"));
-    ownLine = new QLabel;
-    ownLine->setObjectName(QStringLiteral("connectOwn"));
-    for (auto *label : {claudeLine, codexLine, pythonLine, ownLine}) {
-        label->setWordWrap(true);
-        label->setTextFormat(Qt::RichText);
-    }
-    getClaude = new QPushButton(QObject::tr("Get Claude Code"));
-    getClaude->setObjectName(QStringLiteral("connectGetClaude"));
-    QObject::connect(getClaude, &QPushButton::clicked, &dialog, []() {
-        Util::openUrl(QUrl(QStringLiteral("https://docs.claude.com/en/docs/claude-code/setup")));
-    });
-    getCodex = new QPushButton(QObject::tr("Get Codex"));
-    getCodex->setObjectName(QStringLiteral("connectGetCodex"));
-    // With one AI here, the other stays out of sight until the person asks for it.
-    addAnother = new QPushButton(QObject::tr("Add another AI"));
-    addAnother->setObjectName(QStringLiteral("connectAddAnother"));
-    addAnother->setFlat(true);
-    addAnother->setCursor(Qt::PointingHandCursor);
-    QObject::connect(getCodex, &QPushButton::clicked, &dialog, []() {
-        Util::openUrl(QUrl(QStringLiteral("https://developers.openai.com/codex/cli")));
-    });
-    addOwn = new QPushButton(QObject::tr("Set Up"));
-    addOwn->setObjectName(QStringLiteral("connectSetUp"));
-    addOwn->setToolTip(QObject::tr("Gives your own AI the letitedit tools and skills, so you can edit by talking to it "
-                                   "outside letitedit too"));
-    grid->addWidget(claudeLine, 0, 1);
-    grid->addWidget(getClaude, 0, 2);
-    grid->addWidget(codexLine, 1, 1);
-    grid->addWidget(getCodex, 1, 2);
-    grid->addWidget(pythonLine, 2, 1);
-    grid->addWidget(ownLine, 3, 1);
-    grid->addWidget(addOwn, 3, 2);
-    for (const QString &id : aiConnectorIds()) {
-        auto *row = new ConnectorRow;
-        row->id = id;
-        row->line = new QLabel;
-        row->line->setObjectName(QStringLiteral("connectLine_") + id);
-        row->line->setWordWrap(true);
-        row->line->setTextFormat(Qt::RichText);
-        row->line->setOpenExternalLinks(true);
-        row->line->setTextInteractionFlags(Qt::TextBrowserInteraction);
-        row->button = new QPushButton;
-        row->button->setObjectName(QStringLiteral("connectButton_") + id);
-        row->about = new QLabel(connectorNotice(id));
-        row->about->setObjectName(QStringLiteral("connectAbout_") + id);
-        row->about->setWordWrap(true);
-        row->about->setProperty("studioMuted", true);
-        const int at = grid->rowCount();
-        grid->addWidget(row->line, at, 1);
-        grid->addWidget(row->button, at, 2);
-        grid->addWidget(row->about, at + 1, 1, 1, 2);
-        connectorRows << row;
-    }
-}
-
-// Which AI the chat in letitedit uses: one choice per AI, and Add another AI.
-void ConnectWindow::buildChoice()
-{
-    auto *engineRow = new QHBoxLayout;
-    engineRow->addWidget(new QLabel(QObject::tr("The chat in letitedit uses:")));
-    auto *engines = new QButtonGroup(&dialog);
-    useClaude = new QRadioButton(QObject::tr("Claude"));
-    useClaude->setObjectName(QStringLiteral("connectUseClaude"));
-    useCodex = new QRadioButton(QObject::tr("ChatGPT (Codex)"));
-    useCodex->setObjectName(QStringLiteral("connectUseCodex"));
-    engines->addButton(useClaude);
-    engines->addButton(useCodex);
-    engineRow->addWidget(useClaude);
-    engineRow->addWidget(useCodex);
-    for (ConnectorRow *row : connectorRows) {
-        row->use = new QRadioButton(aiEntry(row->id).value("picker").toObject().value("label").toString(row->id));
-        row->use->setObjectName(QStringLiteral("connectUse_") + row->id);
-        engines->addButton(row->use);
-        engineRow->addWidget(row->use);
-    }
-    engineRow->addStretch(1);
-    engineRow->addWidget(addAnother);
-    layout->addLayout(engineRow);
-}
-
-// The notice, the background-work choice, the test's result, then Test the Connection and Close.
-void ConnectWindow::buildFooter()
-{
-    notice = new QLabel;
-    notice->setObjectName(QStringLiteral("connectNotice"));
-    notice->setWordWrap(true);
-    layout->addWidget(notice);
-    auto *background = new QCheckBox(QObject::tr("Let my AI work in the background on reviews and new openings"));
+    auto *footer = new QWidget;
+    footer->setObjectName(QStringLiteral("connectFooter"));
+    footer->setAttribute(Qt::WA_StyledBackground, true);
+    auto *row = new QHBoxLayout(footer);
+    row->setContentsMargins(22, 9, 22, 9);
+    background = new QCheckBox(
+        QObject::tr("Let my AI work in the background on reviews and new openings"));
     background->setObjectName(QStringLiteral("connectBackground"));
     background->setToolTip(QObject::tr("Off: a review runs as a second conversation you can watch in the AI panel, and New "
                                        "hook can't write new words for the opening."));
@@ -841,136 +968,692 @@ void ConnectWindow::buildFooter()
     QObject::connect(background, &QCheckBox::toggled, &dialog, [](bool on) {
         aiChatSaveSettings(QJsonObject{{"background_jobs", on}});
     });
-    layout->addWidget(background);
-    result = new QLabel;
-    result->setObjectName(QStringLiteral("connectResult"));
-    result->setWordWrap(true);
-    layout->addWidget(result);
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    test = buttons->addButton(QObject::tr("Test the Connection"), QDialogButtonBox::ActionRole);
-    test->setObjectName(QStringLiteral("connectTest"));
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
+    row->addWidget(background);
+    row->addStretch(1);
+    auto *close = new QPushButton(QObject::tr("Close"));
+    close->setObjectName(QStringLiteral("connectClose"));
+    QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
+    row->addWidget(close);
+    page->addWidget(footer);
 }
 
-// Every line and button as things are now.
+Card *ConnectWindow::buildCard(const QString &id)
+{
+    auto *c = new Card;
+    c->id = id;
+    c->frame = new QFrame;
+    c->frame->setObjectName(QStringLiteral("connectCard_") + id);
+    c->frame->setProperty("connectCard", true);
+    auto *column = new QVBoxLayout(c->frame);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+
+    auto *top = new QWidget;
+    auto *grid = new QGridLayout(top);
+    grid->setContentsMargins(16, 13, 16, 13);
+    grid->setHorizontalSpacing(12);
+    grid->setColumnMinimumWidth(0, 155);
+    grid->setColumnStretch(0, 85);
+    grid->setColumnStretch(1, 140);
+    auto *nameBox = new QVBoxLayout;
+    nameBox->setSpacing(2);
+    auto *nameRow = new QHBoxLayout;
+    nameRow->setSpacing(8);
+    auto *title = new QLabel(aiEngineShortName(id));
+    title->setObjectName(QStringLiteral("connectName_") + id);
+    title->setProperty("connectName", true);
+    nameRow->addWidget(title);
+    c->badge = new QLabel(QObject::tr("Chat default"));
+    c->badge->setObjectName(QStringLiteral("connectBadge_") + id);
+    c->badge->setProperty("connectBadge", true);
+    nameRow->addWidget(c->badge);
+    nameRow->addStretch(1);
+    nameBox->addLayout(nameRow);
+    const QJsonObject notice = aiEntry(id).value("connect_notice").toObject();
+    if (!notice.isEmpty()) {
+        c->noticeLink = new QPushButton(
+            notice.value("link").toString().replace(QLatin1Char('&'), QStringLiteral("&&")));
+        c->noticeLink->setObjectName(QStringLiteral("connectNoticeLink_") + id);
+        c->noticeLink->setProperty("connectLink", true);
+        c->noticeLink->setCursor(Qt::PointingHandCursor);
+        c->noticeLink->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        nameBox->addWidget(c->noticeLink);
+    }
+    grid->addLayout(nameBox, 0, 0, Qt::AlignVCenter);
+    auto *info = new QVBoxLayout;
+    info->setSpacing(1);
+    c->status = label(QObject::tr("Checking..."));
+    c->status->setObjectName(QStringLiteral("connectStatus_") + id);
+    info->addWidget(c->status);
+    c->sub = label(QString(), {"connectMuted", "connectSmall"});
+    c->sub->setObjectName(QStringLiteral("connectCan_") + id);
+    info->addWidget(c->sub);
+    grid->addLayout(info, 0, 1, Qt::AlignVCenter);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(6);
+    c->main = new QPushButton;
+    c->main->setObjectName(QStringLiteral("connectMain_") + id);
+    actions->addWidget(c->main);
+    c->gear = new QPushButton(QString(QChar(0x2699))
+                              + QChar(0xFE0E)); // the gear as text, not an emoji
+    c->gear->setObjectName(QStringLiteral("connectGear_") + id);
+    c->gear->setProperty("connectGear", true);
+    c->gear->setToolTip(QObject::tr("Settings"));
+    c->gear->setAccessibleName(QObject::tr("%1 settings").arg(aiEngineShortName(id)));
+    actions->addWidget(c->gear);
+    grid->addLayout(actions, 0, 2, Qt::AlignVCenter);
+    column->addWidget(top);
+
+    buildSettings(c);
+    if (c->noticeLink)
+        buildNotice(c);
+    buildConfirm(c);
+    QVBoxLayout *inner = nullptr;
+    c->feedback = panelShell(c->frame, &inner);
+    c->feedback->setObjectName(QStringLiteral("connectFeedback_") + id);
+    c->said = label(QString());
+    c->said->setObjectName(QStringLiteral("connectSaid_") + id);
+    c->said->setTextFormat(Qt::RichText);
+    c->said->setOpenExternalLinks(true);
+    c->said->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    inner->addWidget(c->said);
+
+    QObject::connect(c->main, &QPushButton::clicked, &dialog, [this, c]() { pressMain(c); });
+    QObject::connect(c->gear, &QPushButton::clicked, &dialog, [this, c]() {
+        show(c, c->settings->isVisible() ? nullptr : c->settings);
+    });
+    if (c->noticeLink) {
+        QObject::connect(c->noticeLink, &QPushButton::clicked, &dialog, [this, c]() {
+            c->noticeFor = programOf(c->id).isEmpty() ? QStringLiteral("install")
+                                                      : QStringLiteral("signin");
+            show(c, c->notice);
+        });
+    }
+    return c;
+}
+
+// The gear: Connection (the program, its tools and skills, the last test) and Account (Stop using, Sign out).
+void ConnectWindow::buildSettings(Card *c)
+{
+    QVBoxLayout *inner = nullptr;
+    c->settings = panelShell(c->frame, &inner);
+    c->settings->setObjectName(QStringLiteral("connectSettings_") + c->id);
+    inner->addWidget(label(QObject::tr("Connection"), {"connectH4"}));
+    c->version = label(QString());
+    c->version->setObjectName(QStringLiteral("connectVersion_") + c->id);
+    inner->addWidget(c->version);
+    c->tools = label(QString(), {"connectMuted", "connectSmall"});
+    c->tools->setObjectName(QStringLiteral("connectTools_") + c->id);
+    inner->addWidget(c->tools);
+    c->lastTest = label(QString());
+    c->lastTest->setObjectName(QStringLiteral("connectLastTest_") + c->id);
+    inner->addWidget(c->lastTest);
+    c->lastHint = label(QString(), {"connectMuted", "connectSmall"});
+    c->lastHint->setObjectName(QStringLiteral("connectLastHint_") + c->id);
+    inner->addWidget(c->lastHint);
+    c->reconnect = new QPushButton(QObject::tr("Reconnect tools"));
+    c->reconnect->setObjectName(QStringLiteral("connectReconnect_") + c->id);
+    inner->addWidget(c->reconnect, 0, Qt::AlignLeft);
+
+    auto *rule = new QFrame;
+    rule->setProperty("connectRule", true);
+    rule->setFixedHeight(1);
+    inner->addSpacing(8);
+    inner->addWidget(rule);
+    inner->addSpacing(6);
+    inner->addWidget(label(QObject::tr("Account"), {"connectH4"}));
+    const QString who = name(c);
+    const auto option = [inner](QPushButton *button, const QString &help) {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(12);
+        button->setProperty("connectOption", true);
+        button->setFixedWidth(165);
+        row->addWidget(button);
+        row->addWidget(label(help, {"connectMuted", "connectSmall"}), 1);
+        inner->addLayout(row);
+    };
+    c->stopUsing = new QPushButton(QObject::tr("Stop using in letitedit"));
+    c->stopUsing->setObjectName(QStringLiteral("connectStopUsing_") + c->id);
+    option(c->stopUsing,
+           QObject::tr("Disconnect the editing tools. Stay signed in to %1.").arg(who));
+    c->signOut = new QPushButton(QObject::tr("Sign out"));
+    c->signOut->setObjectName(QStringLiteral("connectSignOut_") + c->id);
+    option(c->signOut,
+           connector(c) ? QObject::tr("End the Google sign-in kept by letitedit.")
+                        : QObject::tr("End your %1 sign-in on this PC.").arg(who));
+    QObject::connect(c->reconnect, &QPushButton::clicked, &dialog, [this, c]() { reconnect(c); });
+    QObject::connect(c->stopUsing, &QPushButton::clicked, &dialog, [this, c]() { stopUsing(c); });
+    QObject::connect(c->signOut, &QPushButton::clicked, &dialog, [this, c]() {
+        show(c, c->confirm);
+    });
+}
+
+// Antigravity's notice, in full, before Install and Sign in: Continue only after "I have read and accept".
+void ConnectWindow::buildNotice(Card *c)
+{
+    const QJsonObject notice = aiEntry(c->id).value("connect_notice").toObject();
+    QVBoxLayout *inner = nullptr;
+    c->notice = panelShell(c->frame, &inner);
+    c->notice->setObjectName(QStringLiteral("connectNotice_") + c->id);
+    auto *box = new QFrame;
+    box->setProperty("connectBox", true);
+    auto *text = new QVBoxLayout(box);
+    text->setContentsMargins(14, 14, 14, 14);
+    text->setSpacing(6);
+    text->addWidget(label(notice.value("title").toString(), {"connectH4"}));
+    for (const QJsonValue &paragraph : notice.value("paragraphs").toArray())
+        text->addWidget(label(paragraph.toString()));
+    text->addSpacing(6);
+    c->accept = new QCheckBox(
+        notice.value("accept").toString(QObject::tr("I have read and accept this notice.")));
+    c->accept->setObjectName(QStringLiteral("connectAccept_") + c->id);
+    text->addWidget(c->accept);
+    text->addSpacing(6);
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(6);
+    auto *cancel = new QPushButton(QObject::tr("Cancel"));
+    cancel->setObjectName(QStringLiteral("connectNoticeCancel_") + c->id);
+    c->goOn = new QPushButton;
+    c->goOn->setObjectName(QStringLiteral("connectContinue_") + c->id);
+    c->goOn->setProperty("primary", true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(c->goOn);
+    buttons->addStretch(1);
+    text->addLayout(buttons);
+    inner->addWidget(box);
+    QObject::connect(c->accept, &QCheckBox::toggled, c->goOn, &QPushButton::setEnabled);
+    QObject::connect(cancel, &QPushButton::clicked, &dialog, [this, c]() { show(c, nullptr); });
+    QObject::connect(c->goOn, &QPushButton::clicked, &dialog, [this, c]() {
+        setFirstUseNoticeSeen(
+            c->id); // what the background and Studio runs check (antigravity_session.notice_accepted)
+        if (c->noticeFor == QLatin1String("install"))
+            runStep(c, QStringLiteral("install"));
+        else
+            runStep(c, QStringLiteral("signin"));
+    });
+}
+
+// Sign out, confirmed: for Claude Code and Codex it ends the person's own sign-in on the whole PC.
+void ConnectWindow::buildConfirm(Card *c)
+{
+    QVBoxLayout *inner = nullptr;
+    c->confirm = panelShell(c->frame, &inner);
+    c->confirm->setObjectName(QStringLiteral("connectConfirm_") + c->id);
+    auto *box = new QFrame;
+    box->setProperty("connectBox", true);
+    auto *text = new QVBoxLayout(box);
+    text->setContentsMargins(14, 14, 14, 14);
+    text->setSpacing(6);
+    text->addWidget(
+        label(QObject::tr("Sign out of %1?").arg(aiEngineShortName(c->id)), {"connectH4"}));
+    text->addWidget(label(
+        connector(c)
+            ? QObject::tr(
+                  "letitedit keeps its own %1 sign-in. This signs you out of %1 only in letitedit.")
+                  .arg(aiEngineShortName(c->id))
+            : QObject::tr(
+                  "letitedit uses your own %1 sign-in. Signing out here signs you out across "
+                  "this PC, including the terminal, VS Code and other apps that use it.")
+                  .arg(name(c))));
+    text->addWidget(
+        label(QObject::tr("To keep your sign-in, choose “Stop using in letitedit” in Settings."),
+              {"connectMuted", "connectSmall"}));
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(6);
+    auto *cancel = new QPushButton(QObject::tr("Cancel"));
+    cancel->setObjectName(QStringLiteral("connectConfirmCancel_") + c->id);
+    auto *yes = new QPushButton(QObject::tr("Sign out"));
+    yes->setObjectName(QStringLiteral("connectConfirmSignOut_") + c->id);
+    buttons->addWidget(cancel);
+    buttons->addWidget(yes);
+    buttons->addStretch(1);
+    text->addSpacing(4);
+    text->addLayout(buttons);
+    inner->addWidget(box);
+    QObject::connect(cancel, &QPushButton::clicked, &dialog, [this, c]() { show(c, c->settings); });
+    QObject::connect(yes, &QPushButton::clicked, &dialog, [this, c]() { signOut(c); });
+}
+
+// One panel under a card at a time (or none).
+void ConnectWindow::show(Card *c, QWidget *panel)
+{
+    for (QWidget *w : {c->settings, c->notice, c->confirm, c->feedback}) {
+        if (w)
+            w->setVisible(w == panel);
+    }
+    if (panel == c->notice && c->accept) {
+        c->accept->setChecked(false);
+        c->goOn->setEnabled(false);
+        c->goOn->setText(c->noticeFor == QLatin1String("install")
+                             ? QObject::tr("Continue to install")
+                             : QObject::tr("Continue to sign in"));
+    }
+    restyle(c->gear, "open", panel == c->settings);
+    QTimer::singleShot(30, &dialog, [this]() { fitHeight(); });
+}
+
+// A panel opened or closed: the window keeps its width and takes the height it needs.
+void ConnectWindow::fitHeight()
+{
+    QLayout *layout = dialog.layout();
+    for (QLayout *inner : dialog.findChildren<QLayout *>())
+        inner->invalidate(); // each card keeps the height it had with a panel open until told
+    layout->invalidate();
+    layout->activate();
+    const int width = dialog.width();
+    const int height = layout->hasHeightForWidth() ? layout->totalHeightForWidth(width)
+                                                   : layout->totalSizeHint().height();
+    dialog.resize(width, qMax(height, layout->totalMinimumSize().height()));
+}
+
+void ConnectWindow::say(Card *c, const QString &words)
+{
+    c->said->setText(words);
+    show(c, words.isEmpty() ? nullptr : c->feedback);
+}
+
+// The AI's own program answers in the background; the card shows "Checking..." until it does.
+void ConnectWindow::ask(Card *c, bool models)
+{
+    if (c->asking)
+        return;
+    c->asking = true;
+    refreshStatus(c->id, &dialog, models, [this, c](const QJsonObject &answer) {
+        c->asking = false;
+        if (!answer.isEmpty())
+            c->st = answer;
+        else if (c->st.isEmpty())
+            c->st = QJsonObject{{"installed", !programOf(c->id).isEmpty()}};
+        c->known = true;
+        refreshCard(c);
+        const QString missing = missingWords(
+            c->id); // installed once, its program gone: how to get it back
+        if (programOf(c->id).isEmpty() && !missing.isEmpty() && c->said->text().isEmpty())
+            say(c, missing.toHtmlEscaped());
+        if (answer.value("models").toArray().size())
+            aiChatSettingsChanged(); // the chat's model menu follows the AI's own list
+    });
+}
+
 void ConnectWindow::refresh()
 {
-    const QString claude = claudeExe(), codex = codexExe();
-    // where each one is installed is a detail: it shows when you point at the line
-    const Status cs = status(QStringLiteral("claude")), xs = status(QStringLiteral("codex"));
-    const auto words = [this](const QString &engine, const Status &st) {
-        return signedOut.contains(engine) ? QObject::tr("not signed in - run it once in a terminal and sign in")
-                                          : statusWords(st);
-    };
-    claudeLine->setText(markFor(cs) + ' '
-                        + QObject::tr("Claude Code: %1").arg(words(QStringLiteral("claude"), cs).toHtmlEscaped()));
-    claudeLine->setToolTip(claude.isEmpty() ? QString() : QDir::toNativeSeparators(claude));
-    codexLine->setText(markFor(xs) + ' '
-                       + QObject::tr("Codex: %1").arg(words(QStringLiteral("codex"), xs).toHtmlEscaped()));
-    codexLine->setToolTip(codex.isEmpty() ? QString() : QDir::toNativeSeparators(codex));
+    for (Card *c : cards)
+        refreshCard(c);
+}
+
+// The card's words and buttons as things are now.
+void ConnectWindow::refreshCard(Card *c)
+{
     const QJsonObject settingsNow = aiChatSettings();
-    bool connectorHere = false, connectorMissing = false;
-    for (ConnectorRow *row : connectorRows) {
-        const bool here = aiEngineHere(settingsNow, row->id);
-        connectorHere = connectorHere || here;
-        connectorMissing = connectorMissing || !here;
+    const bool isDefault = aiChatEngineId(settingsNow) == c->id && aiEngineHere(settingsNow, c->id);
+    c->badge->setVisible(isDefault);
+    restyle(c->frame, "chatDefault", isDefault);
+    // installed: the program the chat itself would run (an npm shim left with no program behind it is not)
+    const bool installed = !programOf(c->id).isEmpty();
+    c->installed = installed;
+    const int signedNow = signedIn(c);
+    const bool off = switchedOff(c->id);
+    const QString updateNow = update(c);
+    const Status tested = status(c->id);
+    const bool failed = tested.state == QLatin1String("attention");
+    const QString plan = c->st.value("plan").toString();
+
+    // The one status line.
+    QStringList parts;
+    if (!c->known) {
+        parts << QObject::tr("Checking...");
+    } else if (!installed && !missingWords(c->id).isEmpty()) {
+        parts << QObject::tr("Program missing");
+    } else if (!installed) {
+        parts << QObject::tr("Not installed") << QObject::tr("Not signed in");
+    } else {
+        if (signedNow == 1)
+            parts << QObject::tr("Signed in") << plan;
+        else if (signedNow == 0)
+            parts << QObject::tr("Installed") << QObject::tr("Signed out");
+        else
+            parts << QObject::tr("Installed");
+        if (off)
+            parts << QObject::tr("Not used in letitedit");
+        if (updateNow == QLatin1String("needed"))
+            parts << QObject::tr("Update needed");
+        else if (updateNow == QLatin1String("available"))
+            parts << QObject::tr("Update available");
+        else if (!c->st.value("latest").toString().isEmpty())
+            parts << QObject::tr("Up to date");
+        if (failed && !off && signedNow != 0)
+            parts << QObject::tr("Last test failed");
     }
-    // With an AI here, the others stay out of sight until the person asks for them.
-    const bool someHere = !claude.isEmpty() || !codex.isEmpty() || connectorHere;
-    const bool hideOthers = someHere && !showBoth;
-    claudeLine->setVisible(!claude.isEmpty() || !hideOthers);
-    codexLine->setVisible(!codex.isEmpty() || !hideOthers);
-    getClaude->setVisible(claude.isEmpty() && !hideOthers);
-    getCodex->setVisible(codex.isEmpty() && !hideOthers);
-    addAnother->setVisible(someHere && !showBoth && (claude.isEmpty() || codex.isEmpty() || connectorMissing));
-    useClaude->setVisible(!claude.isEmpty() || !someHere);
-    useCodex->setVisible(!codex.isEmpty() || !someHere);
-    refreshConnectors(settingsNow, hideOthers);
-    notice->setText(firstUseNotice());
-    const QString broken = anyMissingWords();
-    if (!broken.isEmpty() && result->text().isEmpty())
-        result->setText(broken);
-    refreshOwn(claude, codex);
-    showChosen(claude, codex, someHere);
+    parts.removeAll(QString());
+    c->status->setText(parts.join(QStringLiteral(" · ")));
+    c->status->setToolTip(installed ? QDir::toNativeSeparators(programOf(c->id)) : QString());
+
+    // What it can do in letitedit.
+    const bool tooOld = updateNow == QLatin1String("needed")
+                        && !newVideoTooOldWords(c->id).isEmpty();
+    c->sub->setText(
+        QStringList{QObject::tr("Chat"),
+                    tooOld ? QObject::tr("Update for New video") : QObject::tr("New video"),
+                    aiEngineCan(c->id, QStringLiteral("background"))
+                        ? QObject::tr("Background runs")
+                        : QObject::tr("No background runs")}
+            .join(QStringLiteral(" · ")));
+
+    // One button: rust only for a needed action.
+    c->action = !installed                             ? QStringLiteral("install")
+                : off                                  ? QStringLiteral("reconnect")
+                : signedNow == 0                       ? QStringLiteral("signin")
+                : updateNow == QLatin1String("needed") ? QStringLiteral("update")
+                : failed                               ? QStringLiteral("reconnect")
+                                                       : QStringLiteral("test");
+    static const QMap<QString, const char *> words{{"install", QT_TR_NOOP("Install")},
+                                                   {"reconnect", QT_TR_NOOP("Reconnect")},
+                                                   {"signin", QT_TR_NOOP("Sign in")},
+                                                   {"update", QT_TR_NOOP("Update")},
+                                                   {"test", QT_TR_NOOP("Test")}};
+    c->main->setText(QObject::tr(words.value(c->action)));
+    restyle(c->main, "primary", c->action != QLatin1String("test"));
+    c->main->setEnabled(!c->busy && (c->known || c->action == QLatin1String("install")));
+    if (c->noticeLink)
+        c->noticeLink->setVisible(true);
+
+    // The gear's Connection and Account.
+    const QString version = c->st.value("version").toString();
+    c->version->setText(
+        !installed ? QObject::tr("Program not installed")
+                   : QStringLiteral("%1%2%3").arg(name(c),
+                                                  version.isEmpty() ? QString()
+                                                                    : QStringLiteral(" ") + version,
+                                                  updateNow.isEmpty()
+                                                      ? QString()
+                                                      : QObject::tr(" · Update available")));
+    bool hasTools = false, hasSkills = false;
+    if (c->id == QLatin1String("claude")) {
+        hasTools = claudeHasTools();
+        hasSkills = skillsIn(claudeHome());
+    } else if (c->id == QLatin1String("codex")) {
+        hasTools = codexHasTools();
+        hasSkills = skillsIn(codexHome());
+    } else {
+        hasTools = hasSkills = installed && signedNow == 1; // its own profile gets both at sign-in
+    }
+    if (off && connector(c))
+        hasTools = false;
+    c->tools->setText(
+        !installed || (!hasTools && !hasSkills)
+            ? QObject::tr("Tools and skills not set up")
+            : QStringLiteral("%1 · %2").arg(hasTools ? QObject::tr("Tools connected")
+                                                     : QObject::tr("Tools not connected"),
+                                            hasSkills ? QObject::tr("Skills installed")
+                                                      : QObject::tr("Skills not installed")));
+    const bool working = installed && signedNow != 0;
+    const QString when = tested.when.isValid()
+                             ? QLocale().toString(tested.when.time(), QLocale::ShortFormat)
+                             : QString();
+    const QString day = !tested.when.isValid() ? QString()
+                        : tested.when.date() == QDate::currentDate()
+                            ? QObject::tr("today at %1").arg(when)
+                        : tested.when.date() == QDate::currentDate().addDays(-1)
+                            ? QObject::tr("yesterday at %1").arg(when)
+                            : QLocale().toString(tested.when.date(), QLocale::ShortFormat);
+    c->lastTest->setVisible(working);
+    c->lastHint->setVisible(working);
+    c->reconnect->setVisible(working);
+    restyle(c->lastTest, "connectGood", tested.state == QLatin1String("ready"));
+    restyle(c->lastTest, "connectBad", failed);
+    if (tested.state == QLatin1String("ready")) {
+        c->lastTest->setText(QObject::tr("✓ Last test passed"));
+        c->lastHint->setText(
+            QObject::tr("%1 opened the letitedit guide and replied.").arg(aiEngineShortName(c->id))
+            + (day.isEmpty() ? QString()
+                             : QStringLiteral("\n") + QObject::tr("Last checked %1").arg(day)));
+    } else if (failed) {
+        c->lastTest->setText(QObject::tr("✗ Last test failed"));
+        c->lastHint->setText(
+            tested.text.left(240)
+            + (day.isEmpty() ? QString()
+                             : QStringLiteral("\n") + QObject::tr("Last checked %1").arg(day)));
+    } else {
+        c->lastTest->setText(QObject::tr("Not tested yet"));
+        c->lastHint->setText(QObject::tr("Test asks %1 to open the letitedit guide and reply.")
+                                 .arg(aiEngineShortName(c->id)));
+    }
+    c->reconnect->setEnabled(!c->busy);
+    c->stopUsing->setEnabled(!c->busy && installed && signedNow != 0 && !off);
+    c->signOut->setEnabled(!c->busy && installed && signedNow == 1);
 }
 
-// Each connector AI's line, button and notice.
-void ConnectWindow::refreshConnectors(const QJsonObject &settingsNow, bool hideOthers)
+void ConnectWindow::pressMain(Card *c)
 {
-    for (ConnectorRow *row : connectorRows) {
-        const QString name = programName(row->id);
-        const bool installed = QFileInfo(settingsNow.value(row->id).toString()).isFile();
-        const bool here = aiEngineHere(settingsNow, row->id);
-        const bool busy = row->running != nullptr;
-        const QString words = !row->said.isEmpty() ? row->said
-                              : here ? statusWords(status(row->id)).toHtmlEscaped()
-                              : installed ? QObject::tr("not signed in yet")
-                                          : QObject::tr("not set up");
-        row->line->setText((here ? markFor(status(row->id)) : mark(false)) + QLatin1Char(' ') + name.toHtmlEscaped() + QStringLiteral(": ") + words);
-        row->line->setToolTip(installed ? QDir::toNativeSeparators(settingsNow.value(row->id).toString()) : QString());
-        row->button->setText(here ? QObject::tr("Sign out") : installed ? QObject::tr("Sign in")
-                                  : aiEntry(row->id).value("get_label").toString(QObject::tr("Get %1").arg(name)));
-        row->button->setEnabled(!busy);
-        const bool show = here || !hideOthers;
-        row->line->setVisible(show);
-        row->button->setVisible(show);
-        row->about->setVisible(show && !row->aboutHeld && !row->about->text().isEmpty());
-        row->use->setVisible(here);
-        row->use->setEnabled(here);
-    }
+    if (c->action == QLatin1String("install"))
+        install(c);
+    else if (c->action == QLatin1String("signin"))
+        signIn(c);
+    else if (c->action == QLatin1String("update"))
+        updateProgram(c);
+    else if (c->action == QLatin1String("reconnect"))
+        reconnect(c);
+    else
+        testCard(c);
 }
 
-// The editor's tools for the AI, and whether the person's own AI has the letitedit tools and skills.
-void ConnectWindow::refreshOwn(const QString &claude, const QString &codex)
+// Install: Claude Code and Codex from their makers' own pages (letitedit never installs or repairs them itself); a connector
+// AI after its notice, from letitedit's checked download.
+void ConnectWindow::install(Card *c)
 {
-    const bool ready = pythonReady();
-    pythonLine->setText(mark(ready) + ' '
-                        + (ready ? QObject::tr("The editor's tools for your AI are ready.")
-                                 : QObject::tr("The editor's tools for your AI cannot start.")));
-    pythonLine->setToolTip(QObject::tr("Python: %1").arg(QDir::toNativeSeparators(python())));
-    // with neither AI installed there is nothing to give the tools to (this used to say both had them)
-    const bool any = !claude.isEmpty() || !codex.isEmpty();     // the person's own programs: a connector AI has its skills in its profile
-    const bool own = any && (claude.isEmpty() || (claudeHasTools() && skillsIn(claudeHome())))
-                     && (codex.isEmpty() || (codexHasTools() && skillsIn(codexHome())));
-    const QString yours = QObject::tr("AI");
-    ownLine->setText(mark(own) + ' '
-                     + (own ? QObject::tr("Your own %1: the letitedit tools and skills are in.").arg(yours)
-                            : !any ? QObject::tr("Install an AI first (the buttons above).")
-                                   : QObject::tr("Optional: give your own %1 the letitedit tools and skills, to edit "
-                                                 "by talking to it outside letitedit.").arg(yours)));
-    addOwn->setVisible(any && !own);
+    if (c->notice) {
+        c->noticeFor = QStringLiteral("install");
+        show(c, c->notice);
+        return;
+    }
+    if (connector(c)) {
+        runStep(c, QStringLiteral("install"));
+        return;
+    }
+    const QString page = c->id == QLatin1String("codex")
+                             ? QStringLiteral("https://developers.openai.com/codex/cli")
+                             : QStringLiteral("https://docs.claude.com/en/docs/claude-code/setup");
+    Util::openUrl(QUrl(page));
+    say(c,
+        QObject::tr("%1's install page opened in your browser. This card updates by itself once it "
+                    "is installed.")
+            .arg(name(c)));
 }
 
-// The AI chosen now, and which choices and Test can be used.
-void ConnectWindow::showChosen(const QString &claude, const QString &codex, bool someHere)
+void ConnectWindow::signIn(Card *c)
 {
-    // The AI chosen now, read here and not from settingsNow above: the Python check a few lines up waits with the event
-    // loop running, so a click on a radio button lands in the middle of this refresh and settingsNow is then the choice
-    // from before it, which this would put back (Codex chosen, Claude saved again a moment later).
-    // Showing what is saved is not a change, so none of these radio buttons saves anything while it is set.
-    const QString chosenNow = aiChatEngineId(aiChatSettings());
-    bool chosenConnector = false;
-    for (ConnectorRow *row : connectorRows) {
-        if (row->id == chosenNow) {
-            const QSignalBlocker quiet(row->use);
-            row->use->setChecked(true);
-            chosenConnector = true;
-        }
+    if (c->notice) {
+        c->noticeFor = QStringLiteral("signin");
+        show(c, c->notice);
+        return;
     }
-    if (!chosenConnector) {
-        QRadioButton *shown = chosenNow == QLatin1String("codex") ? useCodex : useClaude;
-        const QSignalBlocker quiet(shown);
-        shown->setChecked(true);
+    if (connector(c)) {
+        runStep(c, QStringLiteral("signin"));
+        return;
     }
-    useClaude->setEnabled(!claude.isEmpty());
-    useCodex->setEnabled(!codex.isEmpty());
-    test->setEnabled(someHere);
+    const QStringList args = c->id == QLatin1String("codex")
+                                 ? QStringList{QStringLiteral("login")}
+                                 : QStringList{QStringLiteral("auth"), QStringLiteral("login")};
+    runProgram(c,
+               args,
+               QObject::tr(
+                   "Finish signing in on the page that opened in your browser. %1 waits 5 minutes.")
+                   .arg(name(c)),
+               330000,
+               QObject::tr("%1 is signed in.").arg(name(c)));
 }
 
-// One line from a connector AI's setup step: what it says on the AI's line (Google's verify link in full).
-void ConnectWindow::heardStep(ConnectorRow *row, const QJsonObject &said)
+void ConnectWindow::signOut(Card *c)
+{
+    if (connector(c)) {
+        runStep(c, QStringLiteral("signout"));
+        return;
+    }
+    const QStringList args = c->id == QLatin1String("codex")
+                                 ? QStringList{QStringLiteral("logout")}
+                                 : QStringList{QStringLiteral("auth"), QStringLiteral("logout")};
+    runProgram(c,
+               args,
+               QObject::tr("Signing out of %1...").arg(name(c)),
+               60000,
+               QObject::tr("You are signed out of %1 on this PC.").arg(name(c)));
+}
+
+// Update: the program's own updater (claude update, codex update); a connector AI is downloaded again at the version
+// letitedit expects.
+void ConnectWindow::updateProgram(Card *c)
+{
+    if (connector(c)) {
+        runStep(c, QStringLiteral("install"));
+        return;
+    }
+    runProgram(c,
+               {QStringLiteral("update")},
+               QObject::tr("Updating %1...").arg(name(c)),
+               600000,
+               QObject::tr("%1 is updated.").arg(name(c)));
+}
+
+// Stop using in letitedit: letitedit's chat and runs leave this AI out, and its own program loses the letitedit tools.
+// The person stays signed in.
+void ConnectWindow::stopUsing(Card *c)
+{
+    QJsonArray off = aiChatRawSettings().value("ais_off").toArray();
+    if (!off.contains(c->id))
+        off.append(c->id);
+    aiChatSaveSettings(QJsonObject{{"ais_off", off}});
+    QString problem;
+    if (c->id == QLatin1String("claude") && claudeHasTools()) {
+        QByteArray printed;
+        if (!leRun(claudeExe(),
+                   {"mcp", "remove", "--scope", "user", "letitedit"},
+                   nullptr,
+                   &printed,
+                   60000)
+            && claudeHasTools())
+            problem = QString::fromUtf8(printed).trimmed().right(300);
+    } else if (c->id == QLatin1String("codex")) {
+        problem = removeToolsFromCodex();
+    }
+    aiChatSettingsChanged();
+    say(c,
+        problem.isEmpty() ? QObject::tr("letitedit stopped using %1 and took its editing tools "
+                                        "out. You are still signed in to %2.")
+                                .arg(aiEngineShortName(c->id), name(c))
+                          : problem.toHtmlEscaped());
+    refresh();
+}
+
+// Reconnect: letitedit uses this AI again, its own program gets the letitedit tools and skills again, then a test.
+void ConnectWindow::reconnect(Card *c)
+{
+    QJsonArray off = aiChatRawSettings().value("ais_off").toArray();
+    for (int i = off.size() - 1; i >= 0; --i) {
+        if (off.at(i).toString() == c->id)
+            off.removeAt(i);
+    }
+    aiChatSaveSettings(QJsonObject{{"ais_off", off}});
+    aiChatSettingsChanged();
+    QStringList problems;
+    if (c->id == QLatin1String("claude"))
+        problems << addToolsToClaude() << installSkills();
+    else if (c->id == QLatin1String("codex"))
+        problems << addToolsToCodex() << installSkills();
+    problems.removeAll(QString());
+    refresh();
+    if (!problems.isEmpty()) {
+        say(c, problems.join(QStringLiteral("\n")).toHtmlEscaped());
+        return;
+    }
+    testCard(c);
+}
+
+// Test: one small question, the way the chat sends them; the answer shows under the card.
+void ConnectWindow::testCard(Card *c)
+{
+    QProgressDialog progress(QObject::tr("Asking %1 one small question...")
+                                 .arg(aiEngineShortName(c->id)),
+                             QObject::tr("Cancel"),
+                             0,
+                             0,
+                             &dialog);
+    progress.setWindowTitle(QObject::tr("Connect Your AI"));
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    const Result r = ConnectAi::test(c->id, &progress);
+    progress.close();
+    say(c,
+        (r.ok ? QStringLiteral("<span style='color:#b9d9c1'>✓</span> ")
+              : QStringLiteral("<span style='color:#e8b48c'>✗</span> "))
+            + r.text.toHtmlEscaped());
+    refreshCard(c);
+}
+
+// Claude Code's or Codex's own command (sign in, sign out, update), in the background; the card asks again after it.
+void ConnectWindow::runProgram(
+    Card *c, const QStringList &args, const QString &waiting, int limitMs, const QString &done)
+{
+    const QString exe = programOf(c->id);
+    if (exe.isEmpty())
+        return;
+    auto *process = new QProcess(&dialog);
+    c->busy = process;
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    process->setWorkingDirectory(workDir());
+    auto heard = std::make_shared<QString>();
+    QObject::connect(process,
+                     &QProcess::finished,
+                     &dialog,
+                     [this, c, process, done, heard](int code, QProcess::ExitStatus how) {
+                         const QString printed
+                             = (*heard + QString::fromUtf8(process->readAll())).trimmed();
+                         c->busy = nullptr;
+                         process->deleteLater();
+                         const bool ok = how == QProcess::NormalExit && code == 0;
+                         say(c,
+                             ok ? done.toHtmlEscaped()
+                                : (printed.isEmpty()
+                                       ? QObject::tr("%1 stopped without saying why.").arg(name(c))
+                                       : printed.right(300))
+                                      .toHtmlEscaped());
+                         aiChatSettingsChanged();
+                         ask(c);
+                         refreshCard(c);
+                     });
+    QObject::connect(process,
+                     &QProcess::errorOccurred,
+                     &dialog,
+                     [this, c, process](QProcess::ProcessError error) {
+                         if (error != QProcess::FailedToStart)
+                             return;
+                         c->busy = nullptr;
+                         process->deleteLater();
+                         say(c, QObject::tr("%1 could not start.").arg(name(c)));
+                         refreshCard(c);
+                     });
+    // what the program prints shows as it comes: a sign-in that prints its page's address instead of opening it is
+    // still one click away
+    QObject::connect(process, &QProcess::readyRead, &dialog, [this, c, process, waiting, heard]() {
+        *heard += QString::fromUtf8(process->readAll());
+        QStringList lines = heard->split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        lines = lines.mid(qMax(0, lines.size() - 3));
+        static const QRegularExpression link(QStringLiteral("(https://[^\\s<>\"]+)"));
+        QString shown = lines.join(QLatin1Char('\n')).toHtmlEscaped();
+        shown.replace(link, QStringLiteral("<a href=\"\\1\">\\1</a>"));
+        say(c,
+            waiting.toHtmlEscaped() + QStringLiteral("<br><small>")
+                + shown.replace(QLatin1Char('\n'), QStringLiteral("<br>"))
+                + QStringLiteral("</small>"));
+    });
+    QTimer::singleShot(limitMs, process, [process]() { process->kill(); });
+    say(c, waiting.toHtmlEscaped());
+    process->start(exe, args);
+    process->closeWriteChannel();
+    refreshCard(c);
+}
+
+// One line from a connector AI's setup step: what it says under its card (Google's verify link in full).
+void ConnectWindow::heardStep(Card *c, const QJsonObject &said)
 {
     const QString state = said.value("state").toString();
     QString words = said.value("message").toString().toHtmlEscaped();
@@ -990,123 +1673,74 @@ void ConnectWindow::heardStep(ConnectorRow *row, const QJsonObject &said)
                 shown.insert(at, QChar(0x200B));
             words += QStringLiteral("<br><small>%1</small>").arg(shown.toHtmlEscaped());
         }
-        row->about->hide(); // the person has read it before pressing Sign in, and this is what matters now
-        row->aboutHeld = true;
-    } else {
-        row->aboutHeld = false;
     }
-    row->said = words;
-    refresh();
-    QTimer::singleShot(0, &dialog, [this]() { dialog.adjustSize(); }); // a longer message makes room for itself
+    say(c, words);
 }
 
-// A step of a connector AI's setup (bridge/acp_host.py): each line it prints is one thing to say. Nothing here sees a link, a code or a token,
-// except Google's own verify link, which is there for the person to open.
-void ConnectWindow::runStep(ConnectorRow *row, const QString &step)
+// A step of a connector AI's setup (bridge/acp_host.py): each line it prints is one thing to say. Nothing here sees a link,
+// a code or a token, except Google's own verify link, which is there for the person to open.
+void ConnectWindow::runStep(Card *c, const QString &step)
 {
     auto *process = new QProcess(&dialog);
-    row->running = process;
+    c->busy = process;
     process->setProcessChannelMode(QProcess::SeparateChannels);
     auto pending = std::make_shared<QByteArray>();
-    QObject::connect(process, &QProcess::readyReadStandardOutput, &dialog, [this, row, process, pending]() {
-        *pending += process->readAllStandardOutput();
-        int nl;
-        while ((nl = pending->indexOf('\n')) >= 0) {
-            const QJsonObject said = QJsonDocument::fromJson(pending->left(nl)).object();
-            pending->remove(0, nl + 1);
-            heardStep(row, said);
-        }
-    });
-    QObject::connect(process, &QProcess::finished, &dialog, [this, row, process]() {
-        row->running = nullptr;
+    QObject::connect(process,
+                     &QProcess::readyReadStandardOutput,
+                     &dialog,
+                     [this, c, process, pending]() {
+                         *pending += process->readAllStandardOutput();
+                         int nl;
+                         while ((nl = pending->indexOf('\n')) >= 0) {
+                             const QJsonObject said
+                                 = QJsonDocument::fromJson(pending->left(nl)).object();
+                             pending->remove(0, nl + 1);
+                             if (!said.isEmpty())
+                                 heardStep(c, said);
+                         }
+                     });
+    QObject::connect(process, &QProcess::finished, &dialog, [this, c, process]() {
+        c->busy = nullptr;
         process->deleteLater();
         aiChatSettingsChanged();
-        refresh();
+        ask(c);
+        refreshCard(c);
     });
-    QObject::connect(process, &QProcess::errorOccurred, &dialog, [this, row, process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            row->running = nullptr;
-            row->said = QObject::tr("The editor's tools for your AI cannot start.");
-            process->deleteLater();
-            refresh();
-        }
-    });
-    process->start(python(), QStringList{aiRootPath(QStringLiteral("bridge/acp_host.py")), step, QStringLiteral("--ai"), row->id});
+    QObject::connect(process,
+                     &QProcess::errorOccurred,
+                     &dialog,
+                     [this, c, process](QProcess::ProcessError error) {
+                         if (error == QProcess::FailedToStart) {
+                             c->busy = nullptr;
+                             say(c, QObject::tr("The editor's tools for your AI cannot start."));
+                             process->deleteLater();
+                             refreshCard(c);
+                         }
+                     });
+    say(c, QObject::tr("Starting..."));
+    process->start(python(),
+                   QStringList{aiRootPath(QStringLiteral("bridge/acp_host.py")),
+                               step,
+                               QStringLiteral("--ai"),
+                               c->id});
     process->closeWriteChannel();
-    refresh();
-}
-
-// Each connector AI's button runs its next step, and its choice makes it the chat's AI.
-void ConnectWindow::connectRows()
-{
-    for (ConnectorRow *row : connectorRows) {
-        QObject::connect(row->button, &QPushButton::clicked, &dialog, [this, row]() {
-            const QJsonObject now = aiChatSettings();
-            const bool installed = QFileInfo(now.value(row->id).toString()).isFile();
-            row->said.clear();
-            runStep(row, aiEngineHere(now, row->id) ? QStringLiteral("signout") : installed ? QStringLiteral("signin") : QStringLiteral("install"));
-        });
-        QObject::connect(row->use, &QRadioButton::toggled, &dialog, [row](bool on) {
-            if (on)
-                aiChatSaveSettings({{"engine", row->id}});
-        });
-    }
-}
-
-// Set Up: the letitedit tools for the person's own Claude Code and Codex, and the skills.
-void ConnectWindow::addOwnTools()
-{
-    QStringList problems;
-    if (!claudeExe().isEmpty() && !claudeHasTools())
-        problems << addToolsToClaude();
-    if (!codexExe().isEmpty() && !codexHasTools())
-        problems << addToolsToCodex();
-    problems << installSkills();
-    problems.removeAll(QString());
-    result->setText(problems.isEmpty() ? QObject::tr("Done: your own AI can use letitedit too.")
-                                       : problems.join('\n'));
-    refresh();
-}
-
-// Test the Connection: one small question to the AI chosen now.
-void ConnectWindow::testConnection()
-{
-    QString engine = useCodex->isChecked() ? QStringLiteral("codex") : QStringLiteral("claude");
-    for (ConnectorRow *row : connectorRows) {
-        if (row->use->isChecked())
-            engine = row->id;
-    }
-    QProgressDialog progress(QObject::tr("Asking %1 one small question...")
-                                 .arg(aiEngineShortName(engine)),
-                             QObject::tr("Cancel"),
-                             0,
-                             0,
-                             &dialog);
-    progress.setWindowTitle(QObject::tr("Connect Your AI"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);
-    const Result r = ConnectAi::test(engine, &progress);
-    progress.close();
-    result->setText(mark(r.ok) + ' ' + r.text.toHtmlEscaped());
-    result->setTextFormat(Qt::RichText);
-    refresh(); // the lines above say ready or needs attention now
+    refreshCard(c);
 }
 
 // The window has closed.
 void ConnectWindow::closed()
 {
-    // a sign-in check still running calls back into what this function holds, which is about to go: closing the window in
-    // the first seconds crashed the editor (T97)
-    for (QProcess *process : dialog.findChildren<QProcess *>())
+    // a check still running calls back into what this function holds, which is about to go: closing the window in the
+    // first seconds crashed the editor (T97)
+    for (QProcess *process : dialog.findChildren<QProcess *>()) {
         process->disconnect();
-    for (ConnectorRow *row : connectorRows) {
-        if (row->running) { // closed in the middle: the host's end takes its connector with it
-            row->running->disconnect();
-            row->running->kill();
-            row->running->waitForFinished(3000);
+        if (process->state()
+            != QProcess::NotRunning) { // closed in the middle: the host's end takes its connector with it
+            process->kill();
+            process->waitForFinished(3000);
         }
     }
-    qDeleteAll(connectorRows);
+    qDeleteAll(cards);
 }
 
 } // namespace
@@ -1115,48 +1749,31 @@ void show(MainWindow *window)
 {
     QDialog dialog(window);
     dialog.setObjectName(QStringLiteral("connectAiDialog"));
-    dialog.setWindowTitle(QObject::tr("Connect Your AI"));
-    dialog.setMinimumWidth(600);
+    dialog.setWindowTitle(QObject::tr("AI settings"));
+    dialog.setMinimumWidth(640);
+    dialog.resize(900, dialog.height());
     ConnectWindow w(dialog);
-    w.buildIntro();
-    w.buildLines();
-    w.buildChoice();
-    w.buildFooter();
-    w.connectRows();
-    w.refresh(); // before the choice is connected: showing the current engine is not a change
-    QObject::connect(w.addAnother, &QPushButton::clicked, &dialog, [&w]() {
-        w.showBoth = true;
-        w.refresh();
-    });
-    // A second AI installed while this is open shows up, with no restart.
+    w.build();
+    w.refresh();
+    // Each AI's own program answers in the background; a connector AI also reads the models it is offered once a day.
+    for (Card *c : w.cards) {
+        const qint64 age = qint64(QDateTime::currentSecsSinceEpoch()
+                                  - savedStatus(c->id).value("fetched_at").toDouble());
+        w.ask(c, aiEngineIsConnector(c->id) && age > 24 * 3600);
+    }
+    // An AI installed while this is open shows up, with no restart: a file check, then its program is asked.
     auto *again = new QTimer(&dialog);
     again->setInterval(3000);
-    QObject::connect(again, &QTimer::timeout, &dialog, [&w]() { w.refresh(); });
+    QObject::connect(again, &QTimer::timeout, &dialog, [&w]() {
+        for (Card *c : w.cards) {
+            if (c->known && !c->busy && !c->installed && !programOf(c->id).isEmpty())
+                w.ask(c);
+        }
+    });
     again->start();
-    for (const QString &engine : {QStringLiteral("claude"), QStringLiteral("codex")}) { // a connector AI's row says so itself
-        checkSignedIn(engine, &dialog, [&w, engine](int answer) {
-            if (answer == 0)
-                w.signedOut.insert(engine);
-            w.refresh();
-        });
-    }
-    QObject::connect(w.useClaude, &QRadioButton::toggled, &dialog, [](bool on) {
-        if (!on)
-            return;
-        QJsonObject changes{{"engine", "claude"}};
-        if (aiChatRawSettings().value("claude").toString() != claudeExe())
-            changes.insert("claude", claudeExe());
-        aiChatSaveSettings(changes);
-    });
-    QObject::connect(w.useCodex, &QRadioButton::toggled, &dialog, [](bool on) {
-        if (on)
-            aiChatSaveSettings({{"engine", "codex"}});
-    });
-    QObject::connect(w.addOwn, &QPushButton::clicked, &dialog, [&w]() { w.addOwnTools(); });
-    QObject::connect(w.test, &QPushButton::clicked, &dialog, [&w]() { w.testConnection(); });
     dialog.exec();
     w.closed();
-    aiChatSettingsChanged(); // the chat's top row and names follow the AI chosen here
+    aiChatSettingsChanged(); // the chat's top row and names follow what changed here
 }
 
 void install(MainWindow *window)

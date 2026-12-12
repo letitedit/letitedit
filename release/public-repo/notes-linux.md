@@ -14,13 +14,13 @@ The installer checks the replacement and keeps your previous version.
 
 ### New since the last Linux beta
 
-- **letitedit tells you when a newer Linux beta is out,** with a link to the download page. It downloads nothing itself. The last beta can't do this, so this update is by hand.
-- **Easier timeline editing.** Delete and Backspace remove a selected clip and close the gap; Z removes it and leaves the gap. The mouse wheel scrolls panels instead of changing a value by accident.
-- **Free clips without a key.** Your AI can search the Internet Archive and Wikimedia Commons, with each clip's licence and credit shown.
-- **Better reviews.** The review can catch a caption word that doesn't match what was said, and no longer brings back a note that was already fixed.
-- **Less waiting with Codex.** Background Codex edits spend fewer steps waiting for long jobs.
-- **More varied songs.** When songs fit equally well, the song search now lists them from different albums in turn.
-- **Clearer stops.** If your AI plan runs out or needs a sign-in, letitedit says so.
+- **Your PC can make music now, with no graphics card.** Ask for AI-made music and letitedit runs ACE-Step 1.5 on the processor: about 4 to 9 minutes for 30 seconds of music on a PC with 16 GB of memory, after a one-time 5.8 GB download. It says how long it will take before it starts. If the processor or the free memory can't do it, your AI uses a song or writes a score instead and says why.
+- **Facts from the web.** When a video needs facts (a place, a product, a date), the planning AI and the chat can look them up and keep where each one came from.
+- **Connect Your AI is simpler:** one card per AI, and each card's list of models updates itself.
+- **Cleaner endings.** New video no longer ends on a split second of another shot.
+- **Library sounds, icons, emoji and songs keep their licence and credit** in an installed copy.
+- **Object and face tracking works on a fresh install.** It downloads its small model (38 MB) the first time.
+- **Dubbing works from a long install path** (a long user name or a folder you chose).
 - The same 18 Looks as the Windows beta.
 
 ### First-use downloads
@@ -34,14 +34,17 @@ letitedit downloads models from their makers when you first use a feature. It sa
 | Voices (Chatterbox) | 3.0 GB plus 0.4 GB of packages | 3.0 GB plus 3.1 GB of packages |
 | A voice copied from a sample (dots.tts) | doesn't run; your AI can use Chatterbox | 4.8 GB plus 4.2 GB of packages |
 | Local picture model | doesn't run; your AI looks at the frames | 8 GB card: 8.7 GB |
-| AI-made music (ACE-Step 1.5) | doesn't run; your AI writes a score or uses a song | about 10 GB |
+| AI-made music (ACE-Step 1.5) | 5.8 GB, on the processor: about 4 to 9 minutes per 30 s of music | the same: 5.8 GB, on the processor |
 
-Text layers need no download on Linux. Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night and sharper-zoom fixes use simpler methods. AI-made music needs about 6 GB on the card and a PC with 24 GB of memory. **letitedit makes music with that model only when you ask for AI-made music.**
+Text layers need no download on Linux. Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night and sharper-zoom fixes use simpler methods. AI-made music runs on the processor and needs about 9 GB of free memory while it runs. **letitedit makes music with that model only when you ask for AI-made music.**
 
 ### Known limits in this beta
 
-- **The first open after a restart is slow.** On a slow Windows test PC the window took 20 to 24 seconds to answer. Linux was not measured.
+- **The first open after a restart is slow.** On a slow Windows test PC the window took 20 to 30 seconds to answer. Linux was not measured.
 - **A finished Short can take an hour or more.** One 12-second test Short took 52 minutes. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
+- **New video runs in the chat on a default install.** letitedit tells you it is making the video in this window instead, and carries on. That way skips the separate web research step (the chat can still look facts up), some of the checks between stages, and carrying on by itself after a stop. A fix is planned.
+- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue the edit** if it isn't finished.
+- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or picture.
 - **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions. A system sandbox for it is planned.
 - **Some edits can read more of your files.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
 - **Type the file extension in "Save somewhere else".** If you leave it out, letitedit adds it after the overwrite question, so a file of that name can be replaced without asking.

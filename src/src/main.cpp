@@ -51,6 +51,8 @@
 #include <QtWidgets>
 
 #ifdef Q_OS_MAC
+#include "letitedit/mac/macletitedit.h"
+#include "letitedit/mac/macwords.h"
 #include "macos.h"
 #endif
 
@@ -81,7 +83,13 @@ static QStringList shotcutAiFontDirs(const QString &appDirPath)
 {
     if (!qEnvironmentVariableIsSet("LETITEDIT_FONT_DIRS")) {
         QStringList dirs;
+#ifdef Q_OS_MAC
+        // The program sits inside letitedit.app: the library is the letitedit root's (release/macos/LAYOUT.md).
+        Q_UNUSED(appDirPath)
+        const QString library = aiRootOrPayload(QStringLiteral("fonts/library"));
+#else
         const QString library = QDir::cleanPath(appDirPath + QStringLiteral("/../fonts/library"));
+#endif
         if (QFileInfo(library).isDir())
             dirs << QDir::toNativeSeparators(library);
 #ifdef Q_OS_WIN
@@ -250,6 +258,9 @@ public:
     QTranslator qtTranslator;
     QTranslator qtBaseTranslator;
     QTranslator shotcutTranslator;
+#ifdef Q_OS_MAC
+    letitedit::MacWordsTranslator macWordsTranslator{&shotcutTranslator};
+#endif
     QStringList resourceArg;
     QStringList fileOpenEventArgs;
     bool isFullScreen;
@@ -395,6 +406,16 @@ public:
             appDirArg = parser.value(appDataOption);
             ShotcutSettings::setAppDataForSession(appDirArg);
         }
+#ifdef Q_OS_MAC
+        // letitedit: opened from Finder there is no --appdata (Windows' and Linux' launchers pass one): the person's
+        // settings live in the tools folder, and Shotcut's upgrade prompt stays off, as with --noupgrade.
+        if (appDirArg.isEmpty()) {
+            appDirArg = aiRootPath(QStringLiteral("appdata"));
+            QDir().mkpath(appDirArg);
+            ShotcutSettings::setAppDataForSession(appDirArg);
+        }
+        setProperty("noupgrade", true);
+#endif
         if (parser.isSet(gpuOption))
             Settings.setProcessingMode(ShotcutSettings::Linear10GpuCpu);
         if (!parser.positionalArguments().isEmpty())
@@ -466,6 +487,10 @@ public:
             installTranslator(&qtBaseTranslator);
         if (shotcutTranslator.load("shotcut_" + Settings.language(), dir.absolutePath()))
             installTranslator(&shotcutTranslator);
+#ifdef Q_OS_MAC
+        installTranslator(
+            &macWordsTranslator); // letitedit: "this PC" reads "this Mac" (letitedit/mac/macwords.h)
+#endif
     }
 
     ~Application()
@@ -528,11 +553,17 @@ int main(int argc, char **argv)
     ::qputenv("PYTHONIOENCODING", "utf-8");
 #ifndef Q_OS_WIN
     // letitedit: the per-user folders the code names after Windows' LOCALAPPDATA (chat history and work, playback
-    // copies, progress, the connector AIs) go under the XDG data folder on Linux, the tool server's own default
-    // (bridge/letitedit/core/host.local_data); every program this window starts inherits it.
+    // copies, progress, the connector AIs) go under the XDG data folder on Linux and under ~/Library/Application
+    // Support on macOS, the tool server's own defaults (bridge/letitedit/core/host.local_data); every program this
+    // window starts inherits it.
     if (qEnvironmentVariableIsEmpty("LOCALAPPDATA")) {
+#ifdef Q_OS_MAC
+        ::qputenv("LOCALAPPDATA",
+                  (QDir::homePath() + QStringLiteral("/Library/Application Support")).toUtf8());
+#else
         const QString data = qEnvironmentVariable("XDG_DATA_HOME");
         ::qputenv("LOCALAPPDATA", (data.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : data).toUtf8());
+#endif
     }
 #endif
     for (int i = 1; i + 1 < argc; i++) {
@@ -631,6 +662,12 @@ int main(int argc, char **argv)
     QaOffscreen::install(a); // test windows (LETITEDIT_QA) only: off-screen, never activated
     int result = EXIT_SUCCESS;
     LOG_INFO() << "letitedit root:" << aiRoot();
+#ifdef Q_OS_MAC
+    // letitedit: run from the disk image or a translocated copy, nothing may be set up to point there. Asked once, by
+    // the first process (the window's own is started after it).
+    if (!qEnvironmentVariableIsSet(kWatchdogEnvVar) && MacLetitedit::moveToApplicationsFirst())
+        return result;
+#endif
     const QStringList shotcutAiFontDirList = shotcutAiFontDirs(a.applicationDirPath());
 #ifdef Q_OS_WIN
     // Direct the user-selected physical GPU to be used by the Qt RHI (Direct3D)
@@ -681,6 +718,10 @@ int main(int argc, char **argv)
         QThread *engineLoad = QThread::create([]() { mlt_factory_init(nullptr); });
         engineLoad->setObjectName(QStringLiteral("letitedit engine load"));
         engineLoad->start();
+
+#ifdef Q_OS_MAC
+        MacLetitedit::askLoginShellPath(); // in the background; every AI this window starts then inherits it
+#endif
 
         // Log some basic info.
         LOG_INFO() << "Starting letitedit (Shotcut engine version" << SHOTCUT_VERSION << ")";
@@ -818,6 +859,10 @@ int main(int argc, char **argv)
         LOG_INFO() << "startup:" << msSinceProcessStart() << "ms, the chat panel installed";
         ConnectAi::install(a.mainWindow);
         LOG_INFO() << "startup:" << msSinceProcessStart() << "ms, Connect Your AI installed";
+#ifdef Q_OS_MAC
+        MacLetitedit::install(a.mainWindow); // the setup step and its panel; Uninstall letitedit...
+        LOG_INFO() << "startup:" << msSinceProcessStart() << "ms, the Mac pieces installed";
+#endif
         installFocusWorkspace(a.mainWindow);
         LOG_INFO() << "startup:" << msSinceProcessStart() << "ms, the focus workspace installed";
         a.processEvents();

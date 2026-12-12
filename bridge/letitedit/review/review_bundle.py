@@ -1465,7 +1465,8 @@ def _craft_findings(project, video, findings, cover, out=None, brief_data=None):
     same switch: the picture under the words (a camera move nobody can read under a line, above all one that points
     at something) and b-roll in the footage the cut never shows (picture_words). T361, the same switch: a shot under
     0.3 s between two cuts (craft_checks.slivers, in its findings) and, in a layout that shows the footage in a
-    window, the subject of a shot at the window's edge where the source runs on (window_edge)."""
+    window, the subject of a shot at the window's edge where the source runs on (window_edge). #132, the same switch:
+    a video that ends on less than a second of another shot (craft_checks.ending_flash, in its findings)."""
     import letitedit.review.craft_checks as craft_checks
     facts_file = Path(out) / craft_checks.FACTS_FILE if out else None
     if facts_file is not None and facts_file.exists():
@@ -1762,6 +1763,33 @@ def _check_brief(brief_data, project, cues, duration, kind, timeline, captions, 
         cover('brief', 'not done', 'no brief found (brief.json next to the project, a journal note, or brief=)',
               required=True)
     return brief_result
+
+
+def _check_web_facts(project, cues, captions, drawn, out, findings, cover, deaf=None):
+    """The facts the AI found on the web (research.md beside the project's stage files): each one in the video with
+    its source, a number unlike its source as a finding. Nothing is said for a project without research.md, and
+    nothing is judged from speech the review couldn't hear (deaf: brief_check.hearing()'s answer)."""
+    if not project:
+        return None
+    from letitedit.app import web_research
+    found = web_research.load(Path(project).with_suffix('.letitedit'))
+    if not found or not found['facts']:
+        return None
+    import letitedit.review.web_facts as web_facts
+    try:
+        result = web_facts.check(found['facts'], cues, captions, drawn, heard=deaf is None)
+    except Exception as error:  # noqa: BLE001 - a fact list that can't be read is said, never fatal
+        cover('web facts', 'failed', f'research.md could not be checked: {error}')
+        return None
+    (out / 'web-facts.json').write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding='utf-8')
+    findings += web_facts.findings(result, _finding)
+    counts = result['counts']
+    used = [f"{r['claim']} ({r['source'] or 'no source'})" for r in result['facts'] if r['state'] != 'not used']
+    cover('web facts', 'done', f"{counts['in the video']} of {len(result['facts'])} facts from research.md in the "
+          f"video, {counts['wrong']} shown unlike their source, {counts['listen']} heard unlike it (listen), "
+          f"{counts['unsourced']} without a source"
+          + (': ' + '; '.join(used[:8]) if used else '') + ' (web-facts.json)')
+    return result
 
 
 def _check_look(project, video, out, brief_data, findings, cover):
@@ -2548,6 +2576,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     brief_result = _check_brief(brief_data, project, cues, duration, kind, timeline, captions, info, findings, cover,
                                 said, deaf, said_complete, drawn=drawn, drawn_uncertain=bool(drawn_uncertain))
     _check_hearing(brief_result, deaf, cover, suppressed=suppressed)
+    _check_web_facts(project, cues, captions, drawn, out, findings, cover, deaf)
 
     _check_look(project, video, out, brief_data, findings, cover)
 

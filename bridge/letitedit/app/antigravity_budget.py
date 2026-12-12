@@ -1,12 +1,12 @@
 """The limits of Google's agy (1.5.20) that letitedit stays under. Antigravity only.
 
-agy declares a session's tools smallest first up to about 40,000 bytes of declarations and drops the rest, keeps 192,000
+agy declares a session's tools smallest first up to about 41,400 bytes of declarations and drops the rest, keeps 192,000
 bytes of a message (its own opening tag included) and 10,240 bytes of a tool's reply (letitedit.app.antigravity_reading).
 The tool sets themselves are in letitedit.server.tool_profiles.ANTIGRAVITY.
 """
 
 DECLARATION_LIMIT = 36_000      # the most bytes of tool declarations in a session (letitedit.server.antigravity_tools)
-TOOL_LIMIT = 45                 # and the most tools, the two stage file tools included (50 have been seen declared)
+TOOL_LIMIT = 60                 # tools, the two stage file tools included; the byte limit decides what fits
 PROMPT_LIMIT = 180_000          # a message has fewer UTF-8 bytes than this
 
 # Several names run the same work (the stages of a visible New video, the phases and the Studio sub-steps).

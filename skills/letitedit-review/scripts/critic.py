@@ -39,7 +39,10 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('LETITEDIT_ROOT', Path(__file__).resolve().parents[3]))
+_HOME = Path(__file__).resolve().parents[3]
+if (_HOME / '.prefix').is_symlink():       # an installed Linux or Mac copy's release: its tools folder is .prefix
+    _HOME = (_HOME / '.prefix').resolve()
+ROOT = Path(os.environ.get('LETITEDIT_ROOT', _HOME))
 SOURCE_BRIDGE = Path(__file__).resolve().parents[3] / 'bridge'
 sys.path.insert(0, str(SOURCE_BRIDGE if (SOURCE_BRIDGE / 'ai_clis.py').exists() else ROOT / 'bridge'))
 import ai_clis  # noqa: E402 - from the bridge folder above

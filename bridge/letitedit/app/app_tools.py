@@ -13,6 +13,7 @@ turns with every other heavy job; the light ones (library-search, library-place,
   motion-render    the whole clip, a .mov with alpha (motion.render)
   sync             line up a shoot by its sound (shoot_sync.sync_shoot): a project, synced clips and a picture
   check            "Check my video": the review bundle without the critic (review_bundle.bundle), in plain words
+  ai-status        one AI for Connect Your AI (ai_status.status): installed, version and update, sign-in, plan, models
 
 LETITEDIT_QA_TOOLS_FAKE=<command,...> (test windows only, with LETITEDIT_QA set) answers those commands with a quick
 stand-in after a few progress lines, so the app's journey checks run without models or long renders.
@@ -446,7 +447,12 @@ def image_status(a):
     return image_gen.status()
 
 
-COMMANDS = {'image-status': image_status, 'library-search': library_search, 'library-place': library_place, 'library-preview': library_preview,
+def ai_status(a):
+    import letitedit.app.ai_status as ai_status_module
+    return ai_status_module.status(a.ai, models=a.models)
+
+
+COMMANDS = {'ai-status': ai_status, 'image-status': image_status, 'library-search': library_search, 'library-place': library_place, 'library-preview': library_preview,
             'captions-plan': captions_plan,
             'motion-blocks': motion_blocks,
             'motion-preview': motion_preview, 'motion-render': motion_render, 'sync': sync, 'check': check}
@@ -473,6 +479,9 @@ def parser():
     p.add_argument('--fixes', default='{}', help='the person\'s heard-to-written word list as JSON')
     sub.add_parser('motion-blocks')
     sub.add_parser('image-status')
+    p = sub.add_parser('ai-status')
+    p.add_argument('--ai', required=True)
+    p.add_argument('--models', action='store_true', help="a connector AI: start it once to read the models it offers now")
     for name in ('motion-preview', 'motion-render'):
         p = sub.add_parser(name)
         p.add_argument('--spec', required=True, help='{block, params, duration} as JSON')

@@ -22,17 +22,18 @@
 
 #include "letitedit/newvideo/firstcut.h"
 
-#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/airoot.h"
-#include "letitedit/workspace/focusworkspace.h"
+#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/dialogs/lefeatures.h"
+#include "letitedit/home/videoprojects.h"
 #include "letitedit/letitedit.h"
+#include "letitedit/mac/previewplayer.h"
+#include "letitedit/newvideo/learnlooks.h"
+#include "letitedit/panels/mystyle.h"
+#include "letitedit/workspace/focusworkspace.h"
 #include "letitedit/workspace/leside.h"
 #include "mainwindow.h"
-#include "letitedit/panels/mystyle.h"
-#include "letitedit/newvideo/learnlooks.h"
 #include "settings.h"
-#include "letitedit/home/videoprojects.h"
 #include "util.h"
 
 #include <QAudioOutput>
@@ -167,7 +168,7 @@ private:
     QPixmap m_poster;
     QVideoSink *m_sink = nullptr;
     QAudioOutput *m_audio = nullptr;
-    QMediaPlayer *m_player = nullptr;
+    PreviewPlayer *m_player = nullptr;
     int m_frames = 0;
     qint64 m_startMs = 0; // the first play starts where the poster is, so the card opens on its finished picture
 };

@@ -31,6 +31,7 @@ import html as _html
 import json
 import math
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -133,8 +134,14 @@ def browser_version(path):
     """The version of an installed Edge/Chrome: its newest version-named folder beside the exe ('156.0.4314.50'),
     the shell's from its folder name; '' when unknown."""
     p = Path(path)
+    if host.MAC and not host.WINDOWS and p.parent.name == 'MacOS':      # a macOS app: its bundle says the version
+        try:
+            with open(p.parent.parent / 'Info.plist', 'rb') as fh:
+                return str(plistlib.load(fh).get('CFBundleShortVersionString') or '')
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            return ''
     m = re.search(r'(\d+\.\d+\.\d+\.\d+)',
-                  str(p.parent.parent.name if p.parent.name.endswith(('-win64',) if host.WINDOWS else ('-win64', '-linux64'))
+                  str(p.parent.parent.name if p.parent.name.endswith(('-win64',) if host.WINDOWS else ('-win64', '-linux64', '-mac-arm64'))
                       else ''))
     if m:
         return m.group(1)
@@ -163,11 +170,55 @@ def installed_browsers():
 
 
 def _system_browsers():
-    """Off Windows: the candidates, in order: the shell in motion/chrome, then Edge, Chrome or Chromium on PATH."""
+    """Off Windows: the candidates, in order: the shell in motion/chrome, then Edge, Chrome or Chromium on PATH (macOS:
+    in the Applications folders)."""
+    if host.MAC:
+        return _mac_browsers()
     shell = sorted(CHROME_ROOT.glob('chrome-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell'))
     return [('shell', str(shell[-1]) if shell else None),
             *[('edge', shutil.which(n)) for n in ('microsoft-edge', 'microsoft-edge-stable')],
             *[('chrome', shutil.which(n)) for n in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')]]
+
+
+# A Mac has no browser of its own that can draw (Safari can't). With no Chrome or Edge on it, letitedit fetches the headless
+# Chrome that HyperFrames 0.8.214 pins from Google's own storage on the first motion clip (it is not redistributed). It is
+# kept with the downloaded models, so an update keeps it.
+MAC_SHELL = {'id': 'chrome-headless-shell-mac', 'title': 'Headless Chrome for motion graphics', 'version': '152.0.7977.30',
+             'url': 'https://storage.googleapis.com/chrome-for-testing-public/152.0.7977.30/mac-arm64/'
+                    'chrome-headless-shell-mac-arm64.zip',
+             # size and SHA-256 of the file as downloaded on 4 Dec 2026 (its MD5 was the one Google's storage states)
+             'bytes': 97532843, 'sha256': '1db16c16e72bedfa747ed01c207a3fe8ee7370c35f2094279eb8878c996e8c79',
+             'origin': 'https://googlechromelabs.github.io/chrome-for-testing/',
+             'licence': 'BSD-3-Clause (Chromium) with its bundled third-party licences, in the download'}
+SHELL_INSIDE = 'chrome-headless-shell-mac-arm64/chrome-headless-shell'
+
+
+def _mac_shell_folder():
+    models = Path(os.environ.get('LETITEDIT_MODELS_HOME') or os.path.join(_SAI_ROOT, 'models'))
+    return models / 'chrome-headless-shell' / f"mac_arm-{MAC_SHELL['version']}"
+
+
+def _fetch_mac_shell():
+    """The path of letitedit's own headless Chrome on a Mac, downloaded now when it isn't there."""
+    path = _mac_shell_folder() / SHELL_INSIDE
+    if not path.is_file():
+        import letitedit.core.first_use as first_use
+        first_use.program_zip(MAC_SHELL, _mac_shell_folder(), "motion graphics' browser")
+    if not path.is_file():
+        raise RuntimeError(f"the browser for motion graphics didn't arrive as expected ({path} is missing)")
+    return str(path)
+
+
+def _mac_browsers():
+    shell = sorted(CHROME_ROOT.glob(f'chrome-headless-shell/*/{SHELL_INSIDE}'))
+    if (_mac_shell_folder() / SHELL_INSIDE).is_file():
+        shell.append(_mac_shell_folder() / SHELL_INSIDE)
+    folders = (Path('/Applications'), Path.home() / 'Applications')
+    apps = (('edge', 'Microsoft Edge'), ('chrome', 'Google Chrome'), ('chrome', 'Chromium'))
+    return [('shell', str(shell[-1]) if shell else None),
+            *[(kind, str(folder / f'{name}.app' / 'Contents' / 'MacOS' / name)) for kind, name in apps
+              for folder in folders],
+            *[('chrome', shutil.which(n)) for n in ('google-chrome', 'chromium')]]
 
 
 def _usable_browsers(cands):
@@ -267,15 +318,19 @@ def check_browser(path, force=False):
 _BROWSER_NAMES = {'shell': 'the bundled headless Chrome', 'edge': 'Microsoft Edge', 'chrome': 'Google Chrome'}
 
 
-def browser_exe():
+def browser_exe(fetch=True):
     """The browser motion clips draw with: LETITEDIT_MOTION_BROWSER (used as it is), else the first of installed_browsers()
-    that really starts headless and draws a picture (check_browser, a second or two the first time)."""
+    that really starts headless and draws a picture (check_browser, a second or two the first time). On a Mac with none,
+    letitedit's own is downloaded (fetch=False: only look)."""
     own = os.environ.get(BROWSER_ENV)
     if own:
         if not os.path.isfile(own):
             raise RuntimeError(f'{BROWSER_ENV} names a browser that is not there: {own}')
         return own
     found = installed_browsers()
+    if not found and host.MAC and not host.WINDOWS and fetch:
+        path = _fetch_mac_shell()
+        found = [{'kind': 'shell', 'path': path, 'version': browser_version(path)}]
     if not found:
         raise RuntimeError('no browser to draw motion clips with: they need Microsoft Edge or Google Chrome '
                            f'(version {BROWSER_MIN_MAJOR} or newer) on this PC')
@@ -318,17 +373,26 @@ def available():
         return f'the HyperFrames engine is not installed ({ENGINE} is missing)'
     try:
         node_exe()
-        browser_exe()
+        if not _browser_comes_later():
+            browser_exe()
     except RuntimeError as e:
         return str(e)
     return None
+
+
+def _browser_comes_later():
+    """A Mac with no browser yet: the first motion clip downloads one (asking whether clips can be drawn downloads nothing)."""
+    if not (host.MAC and not host.WINDOWS) or os.environ.get(BROWSER_ENV) or installed_browsers():
+        return False
+    import letitedit.core.first_use as first_use
+    return first_use.downloads_allowed()
 
 
 def status():
     """What motion clips render with on this PC: {'ready', 'reason', 'node', 'browser', 'browsers'}."""
     why = available()
     out = {'ready': why is None, 'reason': why, 'engine': str(ENGINE), 'browsers': installed_browsers()}
-    for key, fn in (('node', node_exe), ('browser', browser_exe)):
+    for key, fn in (('node', node_exe), ('browser', lambda: browser_exe(fetch=False))):
         try:
             out[key] = fn()
         except RuntimeError:

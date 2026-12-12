@@ -116,3 +116,7 @@ before the site deploy. Its top-level release fields describe Windows. The separ
 carries the Linux package's `build` (YYYYMMDD.N), `version` and `url` (`https://letitedit.app/#get`).
 An optional `notes` string in that object tells Linux users what changed in one line. A Linux-only
 release updates that object and preserves the current Windows release fields.
+
+A `mac` object does the same for the Mac app: `build` (YYYYMMDD.N, the app's own, as in its payload's
+`letitedit-install.json`), `version` (when present it names that same build, `1.0.0-beta-YYYYMMDD.N`), `url` (the disk image's https address, on `letitedit.app` or under
+`https://github.com/letitedit/letitedit/releases/`) and an optional one-line `notes`. The editor says "letitedit <version> is ready for Mac"; its Download button opens `url`.

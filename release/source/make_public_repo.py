@@ -23,6 +23,8 @@ What it writes, in <out> (default: <sources>.public):
                   source archives that go into one tar. It holds this PC's paths and stays here.
   release.json    the same for release/public-repo/publish.py: the repo's address, the tag, the commit and each
                   Release file with its size, SHA-256 and path here. It stays here too.
+--linux-package and --mac-package (a .dmg with its .sha256 and the tar of its engine's sources beside it; read on a Mac,
+or on a PC by make-dmg.sh's .dmg.checked record: release/macos/mac_release_asset.py) make a release of that package alone, after --previous-public's Windows.
 It refuses (exit 1) when a snapshot repo's or the new repo's git metadata is not clean
 (tools/release/make_source_snapshot.py, check_git), when the new files hold a private term, or when a Release file
 or required snapshot file is missing or empty. How the repo is pushed and the Release published: release/public-repo/README.md.
@@ -192,8 +194,16 @@ def readme_downloads(downloads, repo):
         install = Path(TEMPLATES, "install-linux.md").read_text(encoding="utf-8-sig").format(
             url=url, installer=linux["name"], tag=linux["tag"]).strip() + "\n\n"
         status = "Available in [%s](%s)" % (linux["tag"], url)
+    # the Mac package: its install section and its status row exist only once a Mac download does
+    mac = downloads.get("mac")
+    mac_install = mac_row = ""
+    if mac:
+        url = "https://github.com/%s/releases/download/%s/%s" % (repo, mac["tag"], mac["name"])
+        mac_install = Path(TEMPLATES, "install-mac.md").read_text(encoding="utf-8-sig").format(
+            url=url, installer=mac["name"], tag=mac["tag"]).strip() + "\n\n"
+        mac_row = "\n| Mac package (Apple chips, macOS 14 or newer) | Available in [%s](%s) | Antigravity, an Apple-signed app |" % (mac["tag"], url)
     return dict(tag=win["tag"], version=win["tag"][1:], installer=win["name"], installer_size=megabytes(win["bytes"]),
-                linux_install=install, linux_status=status)
+                linux_install=install, linux_status=status, mac_install=mac_install, mac_status_row=mac_row)
 
 
 def main(argv=None):
@@ -203,6 +213,8 @@ def main(argv=None):
     packages = ap.add_mutually_exclusive_group(required=True)
     packages.add_argument("--installer", help="the Windows .exe this release ships")
     packages.add_argument("--linux-package", help="the Linux .run, beside its .run.sha256 and LINUX-SOURCES.txt")
+    packages.add_argument("--mac-package", help="the Mac .dmg (Apple chips), beside its .dmg.sha256 and "
+                                                "letitedit-<version>-macos-engine-sources.tar")
     ap.add_argument("--previous-public", help="previous prepared public folder, used as the release commit parent")
     ap.add_argument("--rehearse", action="store_true", help="prepare a dry-run-only record without creating a tag")
     ap.add_argument("--repo", required=True, help="the release repository's address on GitHub, <owner>/<name>")
@@ -239,14 +251,17 @@ def main(argv=None):
         snap.check_committed_snapshot(repo, kind, commits[kind])
 
     linux = bool(a.linux_package)
+    mac = bool(a.mac_package)
     source_note = Path(sources, "SOURCES.txt")
     platforms = re.findall(r"^Platforms: (.*)$", source_note.read_text(encoding="utf-8-sig"), re.M) if source_note.exists() else []
     if linux and platforms not in (["linux"], ["both"]):
         raise SystemExit("A Linux package needs a source bundle made with --platforms linux or both")
-    if not linux and platforms and platforms not in (["windows"], ["both"]):
+    if mac and platforms != ["mac"]:
+        raise SystemExit("A Mac package needs a source bundle made with --platforms mac")
+    if not linux and not mac and platforms and platforms not in (["windows"], ["both"]):
         raise SystemExit("A Windows installer needs a Windows source bundle")
-    installer = os.path.abspath(a.linux_package or a.installer)
-    if not linux and not installer.lower().endswith(".exe"):
+    installer = os.path.abspath(a.linux_package or a.mac_package or a.installer)
+    if not linux and not mac and not installer.lower().endswith(".exe"):
         raise SystemExit("--installer is for a Windows .exe; use --linux-package for a .run")
     snap.require_file(installer, "Point --installer at the completed release installer.")
     mlt_pattern = os.path.join(sources, "mlt-*-src.tar.gz")
@@ -255,7 +270,7 @@ def main(argv=None):
         raise SystemExit(f"Expected one MLT source archive at {mlt_pattern}, found {len(mlt)}. "
                          "Regenerate the source bundle with make_release_sources.py.")
     snap.require_file(mlt[0], "Regenerate the source bundle with make_release_sources.py.")
-    msys2 = [] if linux else msys2_archives(sources, a.msys2_dir or os.path.dirname(sources))
+    msys2 = [] if linux or mac else msys2_archives(sources, a.msys2_dir or os.path.dirname(sources))
     msys2_tar = "letitedit-%s-msys2-sources.tar" % version
     shotcut = shotcut_source(a.shotcut_source, a.shotcut_sums)
     installer_bytes, installer_sha = os.path.getsize(installer), sha256(installer)
@@ -280,6 +295,30 @@ def main(argv=None):
         if engine:
             files.append({"name": engine.name, "bytes": engine.stat().st_size, "sha256": sha256(engine),
                           "from": str(engine)})
+    if mac:
+        # the image, its .sha256 and the tar of the engine's and libraries' sources, against the record the tools
+        # snapshot, this checkout and the source bundle hold
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mac_release_asset",
+                                                      os.path.join(ROOT, "release", "macos", "mac_release_asset.py"))
+        mac_asset = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mac_asset)
+        if mac_asset.version_of(os.path.basename(installer)) != version:
+            raise SystemExit("The .dmg's version is not the tag's: %s" % os.path.basename(installer))
+        listed = "release/macos/mac-sources.tsv"
+        got = subprocess.run(["git", "-C", tools, "cat-file", "blob", "%s:%s" % (commits["tools"], listed)],
+                             capture_output=True, creationflags=snap.NO_WINDOW)
+        record = got.stdout.replace(b"\r\n", b"\n")
+        if got.returncode or not record or record != Path(ROOT, listed).read_bytes().replace(b"\r\n", b"\n") \
+                or record != Path(sources, "mac-sources.tsv").read_bytes():
+            raise SystemExit("REFUSED: the tools snapshot, the source bundle and this checkout have another %s. "
+                             "Make the source bundle again." % listed)
+        files.append(mac_asset.check_package(installer, installer_sha, a.private_terms))
+        engine = Path(installer).with_name(mac_asset.sources_name(version))
+        snap.require_file(str(engine), "Make it with release/macos/mac_sources.py tar on the build Mac.")
+        mac_asset.check_engine_sources(engine, record, a.private_terms)
+        files.append({"name": engine.name, "bytes": engine.stat().st_size, "sha256": sha256(engine),
+                      "from": str(engine)})
     files.extend([{"name": os.path.basename(mlt[0]), "bytes": os.path.getsize(mlt[0]), "sha256": sha256(mlt[0]),
                    "from": mlt[0]}, shotcut])
     assets = sorted([f["name"] for f in files] + ([msys2_tar] if msys2 else []))
@@ -296,11 +335,12 @@ def main(argv=None):
         if not downloads:  # the original Windows release record predates platform fields
             win, = [f for f in previous["assets"] if f["name"].endswith(".exe")]
             downloads["windows"] = {"name": win["name"], "bytes": win["bytes"], "tag": previous["tag"]}
-    if linux and "windows" not in downloads:
+    if (linux or mac) and "windows" not in downloads:
         raise SystemExit("Use --previous-public for the existing Windows download and public main")
-    downloads["linux" if linux else "windows"] = {"name": package["name"], "bytes": installer_bytes, "tag": a.tag}
+    downloads["linux" if linux else "mac" if mac else "windows"] = {"name": package["name"], "bytes": installer_bytes,
+                                                                    "tag": a.tag}
 
-    notes_path = os.path.join(TEMPLATES, "notes-linux.md" if linux else "notes.md")
+    notes_path = os.path.join(TEMPLATES, "notes-linux.md" if linux else "notes-mac.md" if mac else "notes.md")
     readme_path = os.path.join(TEMPLATES, "repo-readme.md")
     overview_path = os.path.join(TEMPLATES, "letitedit.md")
     workflow_path = os.path.join(TEMPLATES, "release.yml")
@@ -310,6 +350,8 @@ def main(argv=None):
     meta = repo_metadata(os.path.join(TEMPLATES, "repo.json"))
     if "linux" in downloads and "linux" not in meta["topics"]:
         meta["topics"].append("linux")
+    if "mac" in downloads and "macos" not in meta["topics"]:
+        meta["topics"].append("macos")
     discord = ("\n\nChat with other creators on [Discord](%s)." % meta["discord_invite"]
                if meta.get("discord_invite") else "")   # no invite yet: no Discord line, never a dead link
     fields = dict(version=version, tag=a.tag, repo=a.repo, installer=os.path.basename(installer), msys2=msys2_tar,
@@ -317,7 +359,8 @@ def main(argv=None):
                   installer_sha256=installer_sha, discord=discord, shotcut_src=shotcut["name"],
                   shotcut_src_size=megabytes(shotcut["bytes"]), shotcut_src_sha256=shotcut["sha256"],
                   ubuntu_sources=ubuntu.name if linux else "",
-                  engine_sources=engine.name if linux and engine else "")
+                  engine_sources=engine.name if (linux or mac) and engine else "",
+                  dmg=package["name"], dmg_size=megabytes(installer_bytes), dmg_sha256=installer_sha)
     forms_dir = os.path.join(TEMPLATES, "issue-templates")
     issue_forms = {}
     for fname in sorted(os.listdir(forms_dir)):
@@ -335,7 +378,8 @@ def main(argv=None):
         overview = f.read().format(tag=downloads["windows"]["tag"])
     with open(workflow_path, encoding="utf-8-sig") as f:
         workflow = f.read()
-    offer = written_offer(os.path.join(ROOT, "release", "source", "WRITTEN-OFFER-linux.txt" if linux else "WRITTEN-OFFER.txt"),
+    offer_name = "WRITTEN-OFFER-linux.txt" if linux else "WRITTEN-OFFER-mac.txt" if mac else "WRITTEN-OFFER.txt"
+    offer = written_offer(os.path.join(ROOT, "release", "source", offer_name),
                           "https://github.com/%s/releases/tag/%s" % (a.repo, a.tag))
     public = {"README.md": readme, "LETITEDIT.md": overview,
               "release/source/WRITTEN-OFFER.txt": offer}                    # in place of the snapshot's own
@@ -409,7 +453,9 @@ def main(argv=None):
         if got.returncode or not got.stdout:
             raise SystemExit("the tools snapshot has no %s. Regenerate the source bundle with make_release_sources.py."
                              % BUILD_TXT)
-        public[BUILD_TXT] = (Path(TEMPLATES, "BUILD-linux.txt").read_bytes() if linux else build_txt(got.stdout, shotcut["name"]))
+        public[BUILD_TXT] = (Path(TEMPLATES, "BUILD-linux.txt").read_bytes() if linux
+                             else Path(TEMPLATES, "BUILD-mac.txt").read_bytes() if mac
+                             else build_txt(got.stdout, shotcut["name"]))
         hits = [t for t in terms if t.lower() in public[BUILD_TXT].decode("latin-1").lower()]
         if hits:
             raise SystemExit("REFUSED: %s holds a private term (%s)" % (BUILD_TXT, ", ".join(hits)))

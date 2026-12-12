@@ -80,6 +80,12 @@ jobs:
             (cd files && sha256sum --check --strict -- *-linux-x86_64.run.sha256)
             latest=(--latest=false)
           fi
+          if compgen -G 'files/*.dmg' >/dev/null; then
+            package="$(compgen -G 'files/*-macos-arm64.dmg')"
+            test -s "${package%-arm64.dmg}-engine-sources.tar"
+            (cd files && sha256sum --check --strict -- *-macos-arm64.dmg.sha256)
+            latest=(--latest=false)
+          fi
           gh release create "$TAG" --repo "$REPO" --verify-tag --title "letitedit ${TAG#v}" \
             --notes-file notes.md "${pre[@]}" "${latest[@]}" files/* SHA256SUMS.txt
           gh api -X DELETE "repos/$REPO/releases/$DRAFT"

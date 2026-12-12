@@ -484,7 +484,14 @@ void ElementsDock::startAudioPreview(const QString &filePath)
     Mlt::Producer producer(MLT.profile(), filePath.toUtf8().constData());
     if (!producer.is_valid())
         return;
+#ifdef Q_OS_MAC
+    // letitedit: the engine's SDL output, which doesn't make macOS ask for the microphone
+    // on a headset (letitedit/mac/previewplayer.h); RtAudio plays straight to the device
+    // and does
+    m_audioConsumer.reset(new Mlt::Consumer(MLT.profile(), "sdl2_audio"));
+#else
     m_audioConsumer.reset(new Mlt::Consumer(MLT.profile(), "rtaudio"));
+#endif
     if (!m_audioConsumer || !m_audioConsumer->is_valid()) {
         m_audioConsumer.reset();
         return;

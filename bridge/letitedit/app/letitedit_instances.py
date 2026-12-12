@@ -87,7 +87,7 @@ def process_identity(pid):
         ticks = host.process_stamp(pid)
         if ticks is not None:
             return ('alive', str(ticks))
-        if not os.path.exists(f'/proc/{pid}') or host.exited(pid):
+        if not host.process_exists(pid) or host.exited(pid):
             return ('gone', None)
         return ('unknown', None)
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -223,15 +223,11 @@ def editors_with(key):
     included; None when the running programs can't be read (then nobody can say none is starting)."""
     found=[]
     if not host.WINDOWS:
-        try:
-            entries=[e for e in os.listdir('/proc') if e.isdigit()]
-        except OSError:
+        entries=host.pids()
+        if entries is None:
             return None
         for e in entries:
-            try:
-                argv=[a.decode('utf-8','replace') for a in Path(f'/proc/{e}/cmdline').read_bytes().split(b'\0') if a]
-            except OSError:
-                continue
+            argv=[a for a in host.command_line(e) if a]
             # the editor (app/bin/letitedit) or its launchers (app/letitedit, <root>/letitedit), not our .py scripts
             if any(Path(a).name.startswith(EDITOR_NAME_PREFIX) and not a.endswith('.py') for a in argv[:2]) and \
                     _names_project([_arg_key(a) for a in argv[1:]],key):

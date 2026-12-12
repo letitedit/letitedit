@@ -39,3 +39,10 @@ add_executable(test_codex_start_folder
 target_include_directories(test_codex_start_folder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_codex_start_folder PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME codex_start_folder COMMAND test_codex_start_folder)
+
+add_executable(test_mac_words
+  test_mac_words.cpp
+)
+target_include_directories(test_mac_words PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_mac_words PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME mac_words COMMAND test_mac_words)

@@ -12,6 +12,7 @@ r"""letitedit installer step: fit the installed copy to its folder.
 Off Windows (the Linux package's install.sh runs it) a path is rewritten whole: C:\LetItEdit\bridge\x.py, with
 single, doubled or forward slashes, becomes <install folder>/bridge/x.py; the Python is env/bin/python, and the editor
 is the app folder's versioned link (app/letitedit-<build>.sh, which install.sh makes; --exe names it).
+On a Mac (release/macos/package/setup.sh) the Codex skill's note of the installed Python also names env/bin/python.
 Writes setup\relocated.json (what changed). Safe to run again, and safe to stop at any moment: a file is either old or new, never half written (setup stops this
 step if it gets stuck). If this ever sits there, setup\relocate-stuck.log says where: T76 saw it at 0 CPU for two hours once, cause unknown.
 """
@@ -239,6 +240,8 @@ def main(argv):
     if skill.is_file():
         t = skill.read_text(encoding='utf-8')
         t = DEV_PYTHON.sub(lambda m: py, t)
+        if sys.platform == 'darwin':
+            t = t.replace(str(install / 'env' / 'Scripts' / 'python.exe'), py)
         t = re.sub(r'- Source footage under `[^`]*` is read-only;', '- Source footage is only read;', t)
         put(skill, t, work, newline='')
     rec = {'install_folder': new, 'editor': exe, 'python': py, 'changed': changed, 'errors': errors}

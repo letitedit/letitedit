@@ -30,6 +30,9 @@ SHORT_JOBS = ('Background jobs: list, status, submit an index job (footage scan,
 
 
 def _gpu():
+    if host.MAC and not host.WINDOWS:
+        return [{'error': f"no NVIDIA graphics card: this is a Mac ({host.cpu_name() or 'Apple'} graphics, which the "
+                          'local models do not use)'}]
     try:
         r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.used,memory.total,memory.free,utilization.gpu',
                             '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=15,

@@ -30,6 +30,10 @@ HF = 'https://huggingface.co'
 # refs/main), 'single' (one file listed in bullets). tiers: hardware.py tiers on which the feature runs it locally
 # (gpu8 / gpu4 / cpu); env: the Python environment that runs it (None = bridge env or a program).
 DF_LINUX = 'https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl'
+AUDIOCPP = 'https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/'
+# ACE-Step's organisation was renamed (T466 step 0): the old names answer with a redirect to these, the same files
+ACE_MOVED = {'https://huggingface.co/ACE-Step/': 'https://huggingface.co/ACE-Music/',
+             'https://github.com/ace-step/': 'https://github.com/ACE-Music/'}
 ENTRIES = [
     dict(id='qwen3.5-4b', record='models/hf/SOURCE.md', section='Qwen/Qwen3.5-4B', layout='hf-cache', dest='models/hf',
          title='Qwen3.5-4B vision model', features=['footage log written by a local model (shot_log)'],
@@ -51,11 +55,38 @@ ENTRIES = [
          features=['archive search by meaning (letitedit_archive)'], tiers=['gpu8', 'gpu4', 'cpu'], env='models'),
     dict(id='ace-step-1.5', record='models/ace-step-1.5/SOURCE.md', layout='files', dest='models/ace-step-1.5',
          title='ACE-Step 1.5 music model', features=['music made to fit (letitedit_music_make)'], tiers=['gpu8'],
-         env='music_acestep', requires=['ace-step-1.5-code']),
+         env='music_acestep', requires=['ace-step-1.5-code'], moved=ACE_MOVED),
     dict(id='ace-step-1.5-code', record='models/ace-step-1.5-code/SOURCE.md', layout='single',
          dest='models/ace-step-1.5-code', title='ACE-Step 1.5 code', features=['music made to fit (letitedit_music_make)'],
          tiers=['gpu8'], env='music_acestep', extract=True,
-         rename={'ca1e85fe9430179831e6bc6be790c332190a3866.zip': 'ACE-Step-1.5-ca1e85f.zip'}),
+         rename={'ca1e85fe9430179831e6bc6be790c332190a3866.zip': 'ACE-Step-1.5-ca1e85f.zip'}, moved=ACE_MOVED),
+    # audio.cpp (Apache-2.0): one native engine for made music (and later YuE 2 and stems, #68), and ACE-Step on it
+    dict(id='audiocpp-engine', record='release/installer/records/audiocpp-engine-SOURCE.md', layout='single',
+         dest='models/audiocpp-v0.9.7', title='audio.cpp v0.9.7 sound engine',
+         features=['music made here (letitedit_music_make, native engine)'], tiers=['gpu8', 'gpu4', 'cpu'], env=None,
+         # #179: the '-cpu-portable' builds load the ggml CPU library this processor runs; the plain '-cpu' ones
+         # need AVX-512 and stop at start (illegal instruction) on most home PCs
+         extract='.', keep=['audio-v0.9.7-bin-windows-x64-cpu-portable.zip'],
+         file_overrides={'audio-v0.9.7-bin-windows-x64-cpu-portable.zip': dict(unpacked='audiocpp_cli.exe')},
+         linux=dict(origin=AUDIOCPP + 'audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz', size_bytes=73750946,
+                    size_text='70.3 MB',
+                    files=[dict(path='audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz',
+                                url=AUDIOCPP + 'audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz', bytes=73750946,
+                                sha256='32b0e038296de3ebc4aff83d8b24d8cea4f620c9a7420cfacf1914895d7027f5',
+                                hash_source='GitHub release digest, checked on the downloaded file (#179)',
+                                extract_to='.', unpacked='audiocpp_cli')]),
+         macos=dict(origin=AUDIOCPP + 'audio-v0.9.7-bin-macos-arm64-metal.tar.gz', size_bytes=42090031,
+                    size_text='40.1 MB',
+                    files=[dict(path='audio-v0.9.7-bin-macos-arm64-metal.tar.gz',
+                                url=AUDIOCPP + 'audio-v0.9.7-bin-macos-arm64-metal.tar.gz', bytes=42090031,
+                                sha256='10a56675e169c68a3c61fbf87d9243e3cb549352e74babc919cdf93ab86f215f',
+                                hash_source='GitHub release digest (T67)', extract_to='.',
+                                unpacked='audiocpp_cli')])),
+    dict(id='audiocpp-ace-step-1.5-turbo-q8', record='release/installer/records/audiocpp-ace-step-SOURCE.md',
+         layout='single', dest='models/audiocpp-models/ACE-Step1.5-GGUF/turbo',
+         title='ACE-Step 1.5 turbo with its planner (audio.cpp GGUF, Q8_0)',
+         features=['music made here (letitedit_music_make, native engine)'], tiers=['gpu8', 'gpu4', 'cpu'], env=None,
+         requires=['audiocpp-engine']),
     dict(id='dots-tts-soar', record='models/dots-tts-soar/SOURCE.md', layout='files', dest='models/dots-tts-soar',
          title='dots.tts-soar voice', features=['voice (letitedit_voice, engine dots-tts)'], tiers=['gpu8'],
          env='voice_dots'),
@@ -269,7 +300,7 @@ def bullet_downloads(lines):
     for i, line in enumerate(lines):
         for u in URL.findall(line):
             name = u.rstrip('/').rsplit('/', 1)[-1]
-            if not re.search(r'\.(pth|th|exe|zip|bin|onnx|safetensors|tar\.gz|tgz)$', name, re.I):
+            if not re.search(r'\.(pth|th|exe|zip|bin|onnx|safetensors|gguf|tar\.gz|tgz)$', name, re.I):
                 continue
             window = ' '.join(lines[i:i + 3])
             mb = re.search(r'([\d,]{4,})\s*bytes', window)
@@ -354,6 +385,8 @@ def build_entry(spec, root, check_hashes, report):
             files = [f for f in files if f['path'] in spec['files']]
         if spec['layout'] == 'single' or not files:
             files = bullet_downloads(all_lines) or files
+        if spec.get('keep'):         # a record that also lists other systems' files (they go in 'linux' / 'macos')
+            files = [f for f in files if f['path'] in spec['keep']]
         src = doc_b.get('source') or doc_b.get('url')
         origin = URL.search(src).group(0) if src and URL.search(src) else None
         rev = doc_b.get('revision') or doc_b.get('revision (commit)')
@@ -418,9 +451,25 @@ def build_entry(spec, root, check_hashes, report):
             report.append(f"{e['id']}: {f['path']} has no URL")
     e['size_bytes'] = sum(f.get('bytes') or 0 for f in e['files'])
     e['size_text'] = human(e['size_bytes'])
-    if spec.get('linux'):
-        e['linux'] = spec['linux']
-    return e
+    for k in ('linux', 'macos'):        # host.for_system reads these blocks
+        if spec.get(k):
+            e[k] = spec[k]
+    return moved(e, spec.get('moved'))
+
+
+def moved(e, names):
+    """Every address in the entry with an old name replaced by the one it now answers to (names: {old: new})."""
+    def fix(v):
+        if isinstance(v, str):
+            for old, new in (names or {}).items():
+                v = v.replace(old, new)
+            return v
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        if isinstance(v, dict):
+            return {k: fix(x) for k, x in v.items()}
+        return v
+    return fix(e)
 
 
 def local_dest(root, e):

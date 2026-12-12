@@ -61,6 +61,11 @@ PROFILES = {
                'letitedit_caption_readability', 'letitedit_bin', 'letitedit_hear'),
 }
 
+# sets offered exactly as listed, without SHARED (which can change the project) and never widened: New video's web
+# research step (web_research.py), with the reference, the skills and what was said in the footage, and nothing that
+# edits, renders or fetches files (the stage file tools come with the stage, as everywhere)
+OWN_ONLY = {'research': ('letitedit_guide', 'letitedit_skill', 'letitedit_words')}
+
 # groups a runner may add to any profile before a phase starts
 EXTRAS = {
     'music': ('letitedit_music_write', 'letitedit_music_make', 'letitedit_song', 'letitedit_fit_music',
@@ -266,6 +271,10 @@ def tools_for(name, extras=()):
     or without 'letitedit_'), without repeats. An unknown profile name is an error."""
     if name in ANTIGRAVITY:
         return _antigravity_tools(name, extras)
+    if name in OWN_ONLY:
+        if extras:
+            raise ValueError(f'the {name!r} set is never widened')
+        return tuple(t for t in OWN_ONLY[name] if t in _installed_tools())
     if name not in PROFILES:
         raise ValueError(f"no tool profile {name!r} (profiles: {', '.join(PROFILES)})")
     known = _installed_tools()
@@ -306,6 +315,8 @@ def active():
         known = _installed_tools()
         extras = [e for e in _names(os.environ.get(EXTRA_ENV)) if e in EXTRAS or _tool(e) in known]
         return {'name': name, 'tools': tools_for(name, extras), 'extras': extras}
+    if name in OWN_ONLY:                       # never widened, whatever the environment names
+        return {'name': name, 'tools': tools_for(name), 'extras': []}
     if name not in PROFILES:
         import sys
         print(f"letitedit: {PROFILE_ENV}={name!r} is not a tool profile ({', '.join(PROFILES)}); every tool is offered",

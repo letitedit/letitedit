@@ -1,0 +1,64 @@
+Platform: macos-arm64
+Kind	Name	Source	Commit	Licence files	Bytes	SHA-256
+file	build/build-shotcut.sh	the editor's scripts/build-shotcut.sh	-	see the editor	82760	66e63f5209a8daf2e5aabcea86e9c65609279c6f97bd1b8218ae019a629ad141
+file	deps/SDL2-2.32.10.tar.gz	https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz	-	in the archive	7630262	5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+file	deps/cairo-1.18.2.tar.xz	https://www.cairographics.org/releases/cairo-1.18.2.tar.xz	-	in the archive	32574256	a62b9bb42425e844cc3d6ddde043ff39dbabedd1542eba57a2eb79f85889d45a
+file	deps/cmake-19.1.7.src.tar.xz	https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/cmake-19.1.7.src.tar.xz	-	in the archive	9300	11c5a28f90053b0c43d0dec3d0ad579347fc277199c005206b963c19aae514e3
+file	deps/eigen-3.4.0.tar.gz	https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz	-	in the archive	2705005	8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
+file	deps/fftw-3.3.10.tar.gz	https://www.fftw.org/fftw-3.3.10.tar.gz	-	in the archive	4144100	56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467
+file	deps/fontconfig-2.15.0.tar.xz	https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.15.0.tar.xz	-	in the archive	1447820	63a0658d0e06e0fa886106452b58ef04f21f58202ea02a94c39de0d3335d7c0e
+file	deps/freetype-2.13.3.tar.xz	https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz	-	in the archive	2617564	0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
+file	deps/fribidi-1.0.16.tar.xz	https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz	-	in the archive	1098260	1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
+file	deps/glib-2.84.4.tar.xz	https://download.gnome.org/sources/glib/2.84/glib-2.84.4.tar.xz	-	in the archive	5618200	8a9ea10943c36fc117e253f80c91e477b673525ae45762942858aef57631bb90
+file	deps/harfbuzz-10.1.0.tar.xz	https://github.com/harfbuzz/harfbuzz/releases/download/10.1.0/harfbuzz-10.1.0.tar.xz	-	in the archive	17922136	6ce3520f2d089a33cef0fc48321334b8e0b72141f6a763719aaaecd2779ecb82
+file	deps/lame-3.100.tar.gz	https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz	-	in the archive	1524133	ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+file	deps/libass-0.17.3.tar.xz	https://github.com/libass/libass/releases/download/0.17.3/libass-0.17.3.tar.xz	-	in the archive	442744	eae425da50f0015c21f7b3a9c7262a910f0218af469e22e2931462fed3c50959
+file	deps/libepoxy-1.5.10.tar.gz	https://github.com/anholt/libepoxy/archive/refs/tags/1.5.10.tar.gz	-	in the archive	332078	a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15
+file	deps/libexif-0.6.25.tar.xz	https://github.com/libexif/libexif/releases/download/v0.6.25/libexif-0.6.25.tar.xz	-	in the archive	1291276	62f74cf3bf673a6e24d2de68f6741643718541f83aca5947e76e3978c25dce83
+file	deps/libogg-1.3.6.tar.xz	https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz	-	in the archive	439952	5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
+file	deps/libpng-1.6.47.tar.xz	https://download.sourceforge.net/libpng/libpng-1.6.47.tar.xz	-	in the archive	1054664	b213cb381fbb1175327bd708a77aab708a05adde7b471bc267bd15ac99893631
+file	deps/libsamplerate-0.2.2.tar.xz	https://github.com/libsndfile/libsamplerate/releases/download/0.2.2/libsamplerate-0.2.2.tar.xz	-	in the archive	3319468	3258da280511d24b49d6b08615bbe824d0cacc9842b0e4caf11c52cf2b043893
+file	deps/libtheora-1.2.0.tar.xz	https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.xz	-	in the archive	1803124	ebdf77a8f5c0a8f7a9e42323844fa09502b34eb1d1fece7b5f54da41fe2122ec
+file	deps/libvorbis-1.3.7.tar.xz	https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz	-	in the archive	1203792	b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b
+file	deps/openmp-19.1.7.src.tar.xz	https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/openmp-19.1.7.src.tar.xz	-	in the archive	1089736	bd7e6901ab086fd268750363017935fd4a717c153dad3c2aab86cb0140d9e3fe
+file	deps/pcre2-10.45.tar.bz2	https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.bz2	-	in the archive	2072403	21547f3516120c75597e5b30a992e27a592a31950b5140e7b8bfde3f192033c4
+file	deps/pixman-0.44.2.tar.gz	https://www.cairographics.org/releases/pixman-0.44.2.tar.gz	-	in the archive	813915	6349061ce1a338ab6952b92194d1b0377472244208d47ff25bef86fc71973466
+file	deps/sox-14.4.2.tar.bz2	https://downloads.sourceforge.net/project/sox/sox/14.4.2/sox-14.4.2.tar.bz2	-	in the archive	935449	81a6956d4330e75b5827316e44ae381e6f1e8928003c6aa45896da9041ea149c
+file	fetched/962ce79e0b95591f226431f7b5f152cd-v0.1.2e.zip	https://github.com/opencv/ade/archive/v0.1.2e.zip	-	in the archive	168179	3be62c864dcdd8b925e92f6a5b15a7a039819e04a6b3cf088827f08cf2cc07bf
+file	fetched/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz	https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz	-	see rnnoise	58603099	0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37
+link	Qt 6.11.2	https://download.qt.io/archive/qt/6.11/6.11.2/single/qt-everywhere-src-6.11.2.tar.xz	-	LGPL-3.0-only, GPL-3.0-only (LICENSES/ in the archive)	-	-
+part	FFmpeg	https://github.com/FFmpeg/FFmpeg.git	c867e135494d97b27158d17837d254bbbb8d4f7b	COPYING.GPLv2 COPYING.GPLv3 COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md	98662400	b665d50c2551974858bf992f81a8bfdcd2acb6599973c7cf202ab2769d155641
+part	SVT-AV1	https://gitlab.com/AOMediaCodec/SVT-AV1.git	cc569c1eb16832b7f1a649cac0b3bd1a8e4a814d	LICENSE-BSD2.md LICENSE.md PATENTS.md	37007360	a4fc2da7b3f653af46fa721a810fbc6f59e4d7343e4987f5a4aa690d23cf3e19
+part	aom	https://aomedia.googlesource.com/aom	d772e334cc724105040382a977ebb10dfd393293	LICENSE PATENTS	36577280	f21f59bb009ab8864812409b5c0efb26becf8aa195b4448938a5c0b7a1baedf4
+part	bigsh0t	https://bitbucket.org/leo_sutic/bigsh0t.git	ec8c0c6eb2192c33d15918202c7b0575ed2c67a3	(none at the top; see its files)	911360	1de27ce1f0216991de1d5a7ea5b23bd0702990c468fb9a7dc0df51aea4447535
+part	dav1d	https://github.com/videolan/dav1d	42b2b24fb8819f1ed3643aa9cf2a62f03868e3aa	COPYING	12052480	c9d7af723f54850a200d284bf5ee63ed15fe51cf652373a580270cc1c4e18e38
+part	frei0r	https://github.com/dyne/frei0r.git	41f18b3302bfa4585c5861266532bb56f49627f3	COPYING	19281920	d096a1b26bbd2a413b9ec2014e55444404968316c52ceccb96f0184e83bec13c
+part	gopro2gpx	https://github.com/ddennedy/gopro2gpx.git	8fa2558d363d4572c0c0d03a6d36d4d95c6149b1	(none at the top; see its files)	56760320	94ea4693963d14ad155507bbb984ada6da404d7d6e30f4701002ad17f04a127c
+part	ladspa	https://github.com/swh/ladspa.git	0f54d2430febb4d5f02d13132dd91d7345e080b5	COPYING	2682880	8d2a6a1f5509bbfe94f297294165d5826c56599a561160aa1f86c98c24e39183
+part	libspatialaudio	https://github.com/ddennedy/libspatialaudio.git	83013ef86805e94e2c5391f5b2bb1530288df7f7	LICENSE	14254080	47cae5ce33366a3d710df95b606376d87b0a77d2a2f908aff0c8dd1839438788
+part	libvpx	https://chromium.googlesource.com/webm/libvpx.git	d168454ecd099805c675d4a98c66f4891373302a	LICENSE PATENTS	25528320	dc043601deb703da42b3c309d8e4c60bb46c13fe45a26884216e873a2a5d99fa
+part	libwebp	https://github.com/webmproject/libwebp.git	4fa21912338357f89e4fd51cf2368325b59e9bd9	COPYING PATENTS	8355840	f23915df86f0ac1131756d4f1cd121c2376f26b6046c3aa7ab1b0145e9f436b6
+part	mlt	https://github.com/mltframework/mlt.git	63218a28d21f1e64b5b9e6671b4ff9146023282c	COPYING	50319360	a14a620fb78eb039b9d7ae953fd7023ad8839f5d8052df1c9e7b8d973646949a
+part	movit	https://github.com/ddennedy/movit.git	e1124694c81717d1c158ffb54567624b4ab7c00c	COPYING	1075200	42ac9e19e863c8adc31db53c29ec54dc98059f2b3fc49fa075daadfeebdabba4
+part	opencv	https://github.com/opencv/opencv.git	f55378b20627773f3fcdc80ff5ca9017e212e513	COPYRIGHT LICENSE	213463040	8e7843c2d4dd5595dc835112eeabcfe04db755766dc6da2d431016789b87ff4e
+part	opencv_contrib	https://github.com/opencv/opencv_contrib.git	d943e1d61c8bc556a13783e1546ee7c1a9e0b1cf	LICENSE	102205440	450c629fc086f6892ffcf1138eb66aa255a6766d932df40e0c00d12ef559b4d7
+part	opus	https://github.com/xiph/opus.git	ddbe48383984d56acd9e1ab6a090c54ca6b735a6	COPYING LICENSE_PLEASE_READ.txt	15513600	bcc757e1877ce2a60e4744f6350ebda38084184f30734323e91c5cc43ef78d08
+part	proxy-libintl	https://github.com/frida/proxy-libintl.git	33934de09af6a6627eb44e310a8079df009abdbb	COPYING	51200	644dc929200e5ef830726d639bec8e2efb240e89904d73f6b08d31d7a29bd00b
+part	rnnoise	https://github.com/xiph/rnnoise.git	70f1d256acd4b34a572f999a05c87bf00b67730d	COPYING	481280	d91d40fd0e1dfae0348edd2ace81006b2d3036668ef916d22873fcdb0a9bab5c
+part	rubberband	https://github.com/breakfastquay/rubberband.git	1d95888bec3ae0a17c0c4af791810d5a63f6bc35	COPYING	1648640	3920bc2a966bd7eb9a0c0fd7af962ed8270506cc7b3e99897a9e872613620814
+part	vid.stab	https://github.com/georgmartius/vid.stab.git	92bc0b0f369f2a88aaacf25eac3a10f8415308fc	LICENSE	778240	6f776bfedfb79d16ef0eded196f327034ade5ccdad5dfa4b45f0d320d2664085
+part	vmaf	https://github.com/Netflix/vmaf.git	17a67b238ce0539bdeafdc95961abac64fa16ea8	LICENSE	30310400	561a06342eae6101ddc69be03535f11e069e547277ebf514936ad18fb9166391
+part	whisper.cpp	https://github.com/ggerganov/whisper.cpp.git	2eeeba56e9edd762b4b38467bab96c2517163158	LICENSE	31232000	8dbce6c67471c9336c73f02c2171c76185aa57a572d81cbc91635da64cd94218
+part	x264	https://github.com/mirror/x264.git	31e19f92f00c7003fa115047ce50978bc98c3a0d	COPYING	5253120	30a1f2f22c2423429dd15523e129af6fdb53a30a9e71d1b636708ac7447847c9
+part	x265_git	https://bitbucket.org/multicoreware/x265_git.git	9e551a994f970a24f0e49bcebe3d43ef08448b01	COPYING	15237120	968d4c7eb1a81657ed834a34172678333e2d7470317ad43d5d6f0689f68a8a17
+part	zimg	https://github.com/sekrit-twc/zimg.git	9806db428022893543121c94c7069263cd92a71a	COPYING	10536960	30f8931ebb09e8681edad61907ffe77f55b094650891ff4b55294f0e1aaef133
+submodule	gopro2gpx/gpmf-parser	https://github.com/gopro/gpmf-parser.git	40a3826be167b7683a1500d68ef8faad560e7148	LICENSE-APACHE LICENSE-MIT LICENSE.txt	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate	https://github.com/KDE/glaxnimate	56c4a3d97978668c41a2fdca8f3b33ed93b06ab1	COPYING LICENSES	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/cmake	https://gitlab.com/mattbas/CMake-Lib.git	3b445d91fd4620542162f35ccc6bf14533a76321	COPYING	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/data/lib/python-lottie	https://gitlab.com/mattbas/python-lottie.git	9e742aadb5ca7d0e8c9b01b2553c0a81de238ae4	COPYING	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/Qt-Color-Widgets	https://gitlab.com/mattbas/Qt-Color-Widgets.git	fdf30bec8b9569a3264bbd78c5d0b714f4000291	COPYING LICENSE-EXCEPTION LICENSES	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/pybind11	https://github.com/pybind/pybind11.git	a2e59f0e7065404b44dfe92a28aca47ba1378dc4	LICENSE	-	-
+submodule	mlt/src/modules/glaxnimate/glaxnimate/external/thorvg/thorvg	https://github.com/mbasaglia/thorvg.git	56d54c6511d18fd37d1e9137df396f38d6874332	LICENSE	-	-
+submodule	zimg/graphengine	https://github.com/sekrit-twc/graphengine.git	308d3735b05d99a1d792b82351be71b8ffc9a46b	COPYING	-	-
+submodule	zimg/graphengine/test/googletest	https://github.com/google/googletest.git	e2239ee6043f73722e7aa812a459f54a28552929	LICENSE	-	-
+submodule	zimg/test/extra/googletest	https://github.com/google/googletest.git	6910c9d9165801d8827d628cb72eb7ea9dd538c5	LICENSE	-	-

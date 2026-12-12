@@ -179,6 +179,16 @@
       "added": [],
       "left_out": [],
       "made": "2026-11-28"
+     },
+     "macos": {
+      "file": "models/requirements-cpu.txt",
+      "index": null,
+      "packages": 68,
+      "download_bytes": 203080361,
+      "installed_bytes": 741584466,
+      "from_source": [],
+      "unknown": [],
+      "made": "2026-12-04"
      }
     }
    },
@@ -348,6 +358,16 @@
       "added": [],
       "left_out": [],
       "made": "2026-11-28"
+     },
+     "macos": {
+      "file": "voice/requirements-cpu.txt",
+      "index": null,
+      "packages": 112,
+      "download_bytes": 292029305,
+      "installed_bytes": 946758554,
+      "from_source": [],
+      "unknown": [],
+      "made": "2026-12-04"
      }
     }
    },

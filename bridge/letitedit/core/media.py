@@ -108,8 +108,9 @@ def _has_text_filters(program, modified_ns):
 
 def text_ffmpeg(feature='text layers'):
     own = own_full_ffmpeg()
-    if sys.platform.startswith('linux') and not host.WINDOWS and not (own and os.environ.get('LETITEDIT_FULL_FFMPEG')):
-        bundled = Path(paths.install_root()) / 'app' / 'ffmpeg'
+    if sys.platform.startswith(('linux', 'darwin')) and not host.WINDOWS and \
+            not (own and os.environ.get('LETITEDIT_FULL_FFMPEG')):
+        bundled = host.own_program('ffmpeg', Path(paths.install_root()) / 'app')
         try:
             if _has_text_filters(bundled.resolve(strict=True), bundled.stat().st_mtime_ns):
                 return bundled
@@ -141,7 +142,7 @@ def missing_text_filter(stderr, program):
     found = re.search(r"No such filter: '(drawtext|ass|subtitles)'", stderr or '')
     if not found:
         return None
-    if sys.platform.startswith('linux') and not host.WINDOWS:
+    if sys.platform.startswith(('linux', 'darwin')) and not host.WINDOWS:
         return (f"Drawing this text needs an FFmpeg with libass and drawtext. {program} has no {found[1]} filter. "
                 f"Clear LETITEDIT_FULL_FFMPEG to try the packaged FFmpeg, or name a build with those filters. {_WITHOUT_IT}")
     return _no_text(f'The one in use, {program}, has no {found.group(1)} filter (LETITEDIT_FULL_FFMPEG or '

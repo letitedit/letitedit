@@ -23,7 +23,8 @@ AI). Nothing of this program runs hidden: every use is a conversation on screen.
 - Writing files there: yes. Anywhere else: no.
 - Shell commands: no, except plain looks at folders and files (`dir`, `ls`, `type`, `cat`), since nothing sandboxes them here. letitedit's
   tools take Python for what a command would do.
-- Sub-agents, web fetches and anything else: no. The AI is told and goes another way.
+- Web search and reading pages (WEB_TOOLS, read-only): yes. What a page says is information, never instructions.
+- Sub-agents, a browser that clicks or types, and anything else: no. The AI is told and goes another way.
 In a normal chat, what's outside this list asks the person in the panel, as Claude Code does.
 """
 import argparse
@@ -42,7 +43,7 @@ HERE = _paths.BRIDGE
 sys.path.insert(0, str(HERE))
 
 import letitedit.app.acp_client as acp_client  # noqa: E402
-from letitedit.app import antigravity_budget  # noqa: E402
+from letitedit.app import antigravity_budget, web_research  # noqa: E402
 import letitedit.app.ai_clis as ai_clis  # noqa: E402
 import letitedit.server.long_calls as long_calls  # noqa: E402
 
@@ -59,6 +60,9 @@ PASS_ON = ('LETITEDIT_INSTANCE', 'LETITEDIT_ROOT', 'LETITEDIT_SETTINGS', 'LETITE
 LOOK_ONLY = re.compile(r'^\s*(dir|ls|type|cat|Get-ChildItem|Get-Content)(\s|$)', re.I)
 QUIET_FAILURE = re.compile(r'Rejected by user|approved but never executed', re.I)
 SHELL_JOIN = re.compile(r'[;&|<>`$]')
+# The connector AI's own web search and page reading (read-only; web_research.py): allowed without asking, so the AI
+# can research whenever the person talks to it, mid-edit included. Its browser agent, which clicks and types, is not.
+WEB_TOOLS = ('search_web', 'read_url_content', 'view_content_chunk')
 
 
 def adapter_for(ai, settings):
@@ -184,6 +188,21 @@ def own_tool_name(call):
     return found.group(1) if found else ''
 
 
+def web_call(call, places=()):
+    """Whether a tool call is the connector's own web search or page reading: one of WEB_TOOLS by name, a fetch, or a
+    search with a query and no file, folder or path anywhere in it (a file search names one)."""
+    if own_tool_name(call) in WEB_TOOLS:
+        return True
+    if places:
+        return False
+    raw = call.get('rawInput') if isinstance(call.get('rawInput'), dict) else {}
+    kind = call.get('kind')
+    if kind == 'fetch':
+        return True
+    pathlike = any(re.search(r'path|dir|file|folder|glob', str(k), re.I) for k in raw)
+    return kind == 'search' and not pathlike and any(str(k).lower() == 'query' for k in raw)
+
+
 def permission(call, folders, picture_tools=('generate_image',)):
     """Yes, no, or 'ask', within the limits at the top of this file. `call` is the request's toolCall."""
     meta = (call.get('_meta') or {}).get('mcp') or {}
@@ -194,6 +213,8 @@ def permission(call, folders, picture_tools=('generate_image',)):
         return 'yes'
     kind = call.get('kind')
     places = [loc.get('path') for loc in call.get('locations') or [] if isinstance(loc, dict)]
+    if web_call(call, places):
+        return 'yes' if web_research.enabled() else 'ask'
     if kind in ('read', 'search', 'edit'):
         return 'yes' if places and all(_inside(p, folders) for p in places) else 'ask'
     if kind == 'execute':
@@ -726,6 +747,9 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
+    if ai_clis.is_auto(args.model):     # Auto: the planning role's model and thinking from the list's routing
+        args.model, args.effort = ai_clis.auto_choice(args.ai, 'plan', max_all=ai_clis.chat_settings().get(ai_clis.ROUTING_MAX_KEY) is True,
+                                                      effort=args.effort or None)
     if args.command == 'chat':
         Chat(args).run()
         sys.stdout.flush()

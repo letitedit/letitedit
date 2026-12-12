@@ -39,6 +39,7 @@ Cache: cache\\emotion\\<file key>-<engine>-<model>-v<VERSION>.json, contact shee
 """
 from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
+from letitedit.core import host  # noqa: E402
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
@@ -153,7 +154,7 @@ def _codex_cli():
 
 
 def _process_chain():
-    """Names of this process's ancestors, nearest first (Windows: one process snapshot; else /proc)."""
+    """Names of this process's ancestors, nearest first (Windows: one process snapshot; else as core.host reads them)."""
     names = []
     try:
         if os.name == 'nt':
@@ -184,10 +185,10 @@ def _process_chain():
                 if pid in table:
                     names.append(table[pid][1])
         else:
-            pid = os.getppid()
-            while pid > 1 and len(names) < 12:
-                names.append(Path(f'/proc/{pid}/comm').read_text().strip().lower())
-                pid = int(Path(f'/proc/{pid}/stat').read_text().split(')')[1].split()[1])
+            for pid in host.parent_pids(os.getppid()):
+                if pid <= 1 or len(names) >= 12:
+                    break
+                names.append(host.process_name(pid).strip().lower())     # a gone one ends the walk (except below)
     except Exception:  # noqa: BLE001
         pass
     return names

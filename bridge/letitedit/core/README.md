@@ -10,6 +10,7 @@ What every job shares: where letitedit's files are, running programs, the PC ren
 - `jobs`: Background jobs for letitedit: long work that outlives one tool call, one AI session or a PC restart.
 - `model_fetch`: Local models and data from the letitedit model manifest: what is on this PC, how big, and downloading one from its origin (the URL in its SOURCE.md record) with every file's size and SHA-256 checked.
 - `render_lock`: The PC-wide one-render-at-a-time lock (Videos\render.lock by default, LETITEDIT_RENDER_LOCK overrides).
+- `audiocpp`: audio.cpp: one native runtime (C++ on ggml, Apache-2.0) for the local sound models that run without Python.  (no old name: imported as `letitedit.core.audiocpp`)
 - `call_records`: Session-owned MCP completion records, independent of the provider's reply connection.  (no old name: imported as `letitedit.core.call_records`)
 - `host`: What differs between Windows and Linux, in one place.  (no old name: imported as `letitedit.core.host`)
 - `long_paths`: Windows' 260-character path limit.  (no old name: imported as `letitedit.core.long_paths`)

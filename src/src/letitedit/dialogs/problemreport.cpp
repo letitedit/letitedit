@@ -21,6 +21,9 @@
 #include "gpuinfo.h"
 #include "letitedit/airoot.h"
 #include "letitedit/chat/aichatpanel.h"
+#ifdef Q_OS_MAC
+#include "letitedit/mac/macletitedit.h"
+#endif
 #include "settings.h"
 
 #include <QNetworkAccessManager>
@@ -104,6 +107,11 @@ QString buildName()
     const QString name = QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName();
     static const QRegularExpression stamp(QStringLiteral("^letitedit-(\\d{8}\\.\\d+)$"));
     const auto match = stamp.match(name);
+#ifdef Q_OS_MAC
+    // a Mac app's program is just "letitedit": its build is in the marker of the tool files inside the app
+    if (!match.hasMatch() && !MacLetitedit::build().isEmpty())
+        return MacLetitedit::build();
+#endif
     return match.hasMatch() ? match.captured(1) : name;
 }
 

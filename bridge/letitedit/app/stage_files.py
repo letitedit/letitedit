@@ -9,7 +9,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-from letitedit.core import paths
+from letitedit.core import host, paths
 
 ENV = 'LETITEDIT_STAGE_FILES'
 GUIDANCE = ("You can read this stage's artifacts, installed letitedit skills, supplied files and outputs created "
@@ -335,7 +335,10 @@ class StageFiles:
             elif isinstance(v, (str, Path)) and 0 < len(str(v)) < 4096 and '\n' not in str(v):
                 text = str(v)
                 if text.lower().startswith('file:'):
-                    text = url2pathname(unquote(urlparse(text).path))
+                    path = unquote(urlparse(text).path)
+                    if host.MAC and not host.WINDOWS:       # extra slashes name the same file, not another computer
+                        path = '/' + path.lstrip('/')
+                    text = url2pathname(path)
                 if not os.path.isabs(text):
                     continue
                 given = Path(text).expanduser().absolute()
@@ -377,6 +380,14 @@ class StageFiles:
             """Read text by character offset, open an image, or list a folder. Relative paths start in the project's
             stage artifacts; a code file (.js, .html, .css, .py, .svg and the like) in this session's scratch folder."""
             value = start(path)
+            bounded = os.environ.get('LETITEDIT_TOOL_PROFILE', '').startswith('antigravity-')
+            if bounded and (offset < 0 or not 1 <= limit <= 262144):
+                raise ValueError('Use a nonnegative character offset and a limit of 1 to 262144.')
+
+            def page(text):
+                from letitedit.app import antigravity_reading
+                return antigravity_reading.file_page(path, text, offset, limit)
+
             try:
                 folder = self.path(value, directory=True)
             except ValueError:
@@ -391,7 +402,8 @@ class StageFiles:
                             continue
                         names.append(child.name)
                         break
-                return '\n'.join(sorted(names))
+                text = '\n'.join(sorted(names))
+                return page(text[offset:offset + limit + 1]) if bounded else text
             target = self.path(value)
             if offset < 0 or not 1 <= limit <= 262144:
                 raise ValueError('Use a nonnegative character offset and a limit of 1 to 262144.')
@@ -405,12 +417,13 @@ class StageFiles:
                         raise ValueError('Use letitedit_look for a preview of this large image.')
                     return Image(data=opened.read(), format='jpeg' if fmt == 'jpg' else fmt)
                 with io.TextIOWrapper(opened, encoding='utf-8-sig') as stream:
-                    while offset:
-                        consumed = stream.read(min(offset, 65536))
+                    left = offset
+                    while left:
+                        consumed = stream.read(min(left, 65536))
                         if not consumed:
                             return ''
-                        offset -= len(consumed)
-                    return stream.read(limit)
+                        left -= len(consumed)
+                    return page(stream.read(limit + 1)) if bounded else stream.read(limit)
 
         def letitedit_stage_write(path: str, text: str) -> str:
             """Save a text artifact. Relative paths start in the project's stage artifacts; code for a code tool

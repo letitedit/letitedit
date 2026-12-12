@@ -7,17 +7,18 @@
  */
 #include "letitedit/panels/hookpanel.h"
 
+#include "docks/timelinedock.h"
+#include "letitedit/airoot.h"
 #include "letitedit/bridge/jsonprocess.h"
 #include "letitedit/chat/aichatpanel.h"
-#include "docks/timelinedock.h"
+#include "letitedit/mac/previewplayer.h"
+#include "letitedit/workspace/focusworkspace.h"
+#include "letitedit/workspace/leside.h"
+#include "mainwindow.h"
 #include "models/multitrackmodel.h"
+#include "player.h"
 #include <MltPlaylist.h>
 #include <MltTractor.h>
-#include "letitedit/airoot.h"
-#include "letitedit/workspace/leside.h"
-#include "letitedit/workspace/focusworkspace.h"
-#include "mainwindow.h"
-#include "player.h"
 
 #include <QAudioOutput>
 #include <QDir>
@@ -80,7 +81,7 @@ public:
                           .arg(LetItEditColors::deep, LetItEditColors::muted));
         m_sink = new QVideoSink(this);
         m_audio = new QAudioOutput(this);
-        m_player = new QMediaPlayer(this);
+        m_player = new PreviewPlayer(this);
         m_player->setVideoSink(m_sink);
         m_player->setAudioOutput(m_audio);
         connect(m_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
@@ -88,9 +89,12 @@ public:
             if (!image.isNull())
                 setPixmap(QPixmap::fromImage(image.scaled(size() - QSize(8, 8), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
         });
-        connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &) {
-            showStill(); // no player for this file here: the strip of frames instead
-        });
+        connect(m_player,
+                &PreviewPlayer::errorOccurred,
+                this,
+                [this](QMediaPlayer::Error, const QString &) {
+                    showStill(); // no player for this file here: the strip of frames instead
+                });
     }
 
     void showClip(const QString &clip, const QString &strip)
@@ -136,7 +140,7 @@ private:
 
     QVideoSink *m_sink = nullptr;
     QAudioOutput *m_audio = nullptr;
-    QMediaPlayer *m_player = nullptr;
+    PreviewPlayer *m_player = nullptr;
     QString m_clip;
     QString m_strip;
 };

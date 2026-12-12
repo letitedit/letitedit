@@ -1,4 +1,5 @@
-"""The PC-wide one-render-at-a-time lock (Videos\\render.lock by default, LETITEDIT_RENDER_LOCK overrides).
+"""The PC-wide one-render-at-a-time lock (Videos\\render.lock by default, ~/Movies/render.lock on a Mac;
+LETITEDIT_RENDER_LOCK overrides).
 
 The lock is a small text file. Whoever renders creates it (atomically) with an owner line
     '<name> pid <N> <YYYY-mm-dd HH:MM:SS>'
@@ -83,7 +84,7 @@ import threading
 import time
 from pathlib import Path
 
-LOCK = Path(os.environ.get('LETITEDIT_RENDER_LOCK', str(Path.home() / 'Videos' / 'render.lock')))
+LOCK = Path(os.environ.get('LETITEDIT_RENDER_LOCK', str(host.videos_folder() / 'render.lock')))
 # Set by an export job that renders under the lock its caller holds: the caller's process ids, so the job's own nested
 # renders (code scenes, motion, cut-outs) count as the caller's too. The launcher between the two has exited, so the
 # process chain alone no longer reaches the caller (5 Nov: a scene drawn inside such an export waited behind the lock

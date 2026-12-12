@@ -521,6 +521,16 @@ def cost(folder):
     return out
 
 
+def _music_policy_met(policy):
+    """music.policy_met for a still, which never carries a track (contract: yes, no, could_not_check or no_policy;
+    the same rules as a short's _music_field with no tracks). 'met' is not a contract word: Channel refused it."""
+    if not policy:
+        return 'no_policy'
+    if policy.get('mode') == 'none' or policy.get('allowed_sources'):
+        return 'yes'                                 # no music, as asked; no track outside the allowed sources
+    return 'could_not_check'
+
+
 def export(ctx, job_dir, job, attempt, check=lambda: None):
     folder, data, inp = work(job_dir), read(job_dir), job['inputs']
     made, text, sets = [], [], {}
@@ -589,7 +599,7 @@ def export(ctx, job_dir, job, attempt, check=lambda: None):
     if data.get('post_text'):
         output['post_text'] = data['post_text']
     shared = {'provenance': {'sources': sources, 'assets': assets}, 'ai_labels': _labels(job),
-              'music': {'tracks': [], 'policy_met': 'met' if inp.get('music') else 'no_policy'},
+              'music': {'tracks': [], 'policy_met': _music_policy_met(inp.get('music'))},
               'rules': data['rules'], 'text_items': text,
               'proxy': {'poster': poster_rel, 'width': poster_w, 'height': poster_h}}
     measured_cost = cost(folder)

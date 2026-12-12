@@ -223,6 +223,7 @@ def decide(call, roots, protected=(), *, private=(), cwd=None, policy=None):
 
 
 READING_ONLY = 'This turn is for reading the manuals only: the work comes in a later message.'
+COLLECT_ASKS = 2        # follow-ups in one turn asking to collect calls the tool server is still running
 
 
 def session_log(session_id, homes=None, *, folder, **unused):
@@ -506,6 +507,7 @@ class AntigravitySession(codex_session.CodexSession):
                     'prompt': [{'type': 'text', 'text': text}, *[acp_client.image_block(p) for p in images]]}, timeout=86400)
                 with self._state_lock:
                     self._delivered('prompt_response')
+                answer = self._collect_before_end(answer)
             except Exception as exc:  # protocol failure is a terminal runner event
                 error = str(exc)
                 if isinstance(exc, acp_client.AcpError):
@@ -540,6 +542,34 @@ class AntigravitySession(codex_session.CodexSession):
         self._worker = threading.Thread(target=ask, name='antigravity-turn', daemon=True)
         self._worker.start()
         return digest
+
+    def _collect_before_end(self, answer):
+        """agy ends a turn whenever the model stops, even while a call it made still answers "Still working". The next
+        turn starts agy again, which restarts the tool server and ends that call, so nothing could collect it. While
+        this server still runs such calls, ask (at most COLLECT_ASKS times) for letitedit_wait in the same session.
+        Each ask is its own message with its own receipts; any failure goes on to the usual turn result."""
+        for _ in range(COLLECT_ASKS):
+            with self._state_lock:
+                waiting = {i: c for i, c in self._work.get('pending', {}).items()
+                           if not (c.get('job_id') or (c.get('arguments') or {}).get('job_id'))
+                           and not str(i).endswith(':uncollected')}       # a job's status outlives the server
+            if not waiting or self._fatal or answer.get('stopReason') != 'end_turn' or not self.alive():
+                break
+            text = ('Before this turn ends: ' + ', '.join(f'{i} ({c.get("tool", "").split("__")[-1]})'
+                                                          for i, c in sorted(waiting.items())) +
+                    ' answered "Still working" and the tool server is still running it. Collect each now with '
+                    'letitedit_wait(call_id) and use its result; do not start it again. Then end your turn.')
+            with self._state_lock:
+                self._native({'type': 'turn', 'answer': answer, 'usage': answer.get('usage') or self._usage,
+                              'error': None})
+                self._sent_text, self._echo = text, ''
+                self._native({'type': 'prompt_sent', 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest(),
+                              'bytes': len(text.encode('utf-8')), 'why': 'collect_still_working'})
+            answer = self.connector.request('session/prompt', {'sessionId': self.native_id,
+                                                               'prompt': [{'type': 'text', 'text': text}]}, timeout=86400)
+            with self._state_lock:
+                self._delivered('prompt_response')
+        return answer
 
     def holding(self):
         return False  # an ended ACP prompt always hands unresolved work to T404; no idle-based completion

@@ -51,7 +51,7 @@ SUBSTEPS = {
         'number': 1, 'title': 'log and plan', 'who': 'ai', 'phase': 'plan_rough', 'stages': ('log', 'story'),
         'skills': ('letitedit-log', 'letitedit-story'), 'guides': (),
         'tools': 'plan', 'model_role': 'plan', 'step_roles': {'log': 'plan', 'story': 'plan'},
-        'carries': ('brief.json', 'log.json', 'selects.json', 'inputs.json'),
+        'carries': ('brief.json', 'log.json', 'selects.json', 'inputs.json', 'research.md'),
         'outputs': ('brief.json', 'log.json and selects.json (unless the Look has no footage)',
                     'story_plan.json and pickups.md'),
         'work': 'log the footage and plan the story: brief.json, log.json and selects.json, story_plan.json and '
@@ -61,7 +61,7 @@ SUBSTEPS = {
         'number': 2, 'title': 'rough cut', 'who': 'ai', 'phase': 'plan_rough', 'stages': ('rough',),
         'skills': ('letitedit-rough',), 'guides': ('edits', 'items', 'effects'),
         'tools': 'plan', 'model_role': 'plan', 'step_roles': {'rough': 'plan'},
-        'carries': ('brief.json', 'story_plan.json', 'selects.json', 'pickups.md', 'inputs.json'),
+        'carries': ('brief.json', 'story_plan.json', 'selects.json', 'pickups.md', 'inputs.json', 'research.md'),
         'outputs': ('the rough cut on the main video track', 'a watched rough export (render:<file path>)'),
         'work': 'build the rough cut from story_plan.json and selects.json, render it and watch it (render:<file '
                 'path>), and run the rough cut\'s story checks',
@@ -70,7 +70,7 @@ SUBSTEPS = {
         'number': 3, 'title': 'fine cut', 'who': 'ai', 'phase': 'fine_finish', 'stages': ('fine',),
         'skills': ('letitedit-fine', 'letitedit-sound'), 'guides': ('edits', 'items', 'effects'),
         'tools': 'finish', 'model_role': 'plan', 'step_roles': {'fine': 'plan'},
-        'carries': ('brief.json', 'story_plan.json', 'selects.json', 'inputs.json'),
+        'carries': ('brief.json', 'story_plan.json', 'selects.json', 'inputs.json', 'research.md'),
         'outputs': ('fine_pass.md', 'the cut on the main video track'),
         'work': 'the fine cut: retime the dialogue, clean the joins, time the b-roll and write fine_pass.md',
     },
@@ -79,7 +79,7 @@ SUBSTEPS = {
         'skills': ('letitedit-finish', 'letitedit-sound', 'letitedit-captions'),
         'guides': ('edits', 'items', 'effects', 'code'),
         'tools': 'finish', 'model_role': 'routine', 'step_roles': {'finish': 'routine'},
-        'carries': ('brief.json', 'story_plan.json', 'fine_pass.md', 'inputs.json'),
+        'carries': ('brief.json', 'story_plan.json', 'fine_pass.md', 'inputs.json', 'research.md'),
         'outputs': ('finish_pass.md', 'captions on the timeline when the request asks for them',
                     'music on a Music track when the request asks for it'),
         'work': 'the finish: match the shots, clean the voice, the sound pass and music, graphics and captions, '
@@ -90,7 +90,7 @@ SUBSTEPS = {
         'skills': ('letitedit-gate', 'letitedit-review'), 'guides': ('edits', 'items', 'effects'),
         'tools': 'review', 'model_role': 'plan', 'step_roles': {'review': 'plan'},
         'carries': ('brief.json', 'story_plan.json', 'fine_pass.md', 'finish_pass.md', 'review_memory.json',
-                    'inputs.json'),
+                    'inputs.json', 'research.md'),
         'outputs': ('a review that says the review rounds are used up, or a review of the cut now that is ready',),
         'work': 'the review rounds: run the review bundle, fix what each round finds, and run the next round, until '
                 'the bundle says the rounds are used up or a review of the cut now is ready. The final look, the '
@@ -102,7 +102,7 @@ SUBSTEPS = {
         'guides': ('edits', 'items', 'effects'),
         'tools': 'review', 'model_role': 'plan', 'step_roles': {'review': 'plan'},
         'carries': ('brief.json', 'story_plan.json', 'fine_pass.md', 'finish_pass.md', 'review_memory.json',
-                    'inputs.json'),
+                    'inputs.json', 'research.md'),
         'outputs': ('a review of the current cut that is ready, or the last allowed round',),
         'needs_turn': True,
         'work': 'fix every finding still open that the hand-off lists, run the last review (render=\'final\') '

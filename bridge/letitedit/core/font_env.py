@@ -30,11 +30,20 @@ def ensure():
     """Set LETITEDIT_FONT_DIRS in this process's environment unless it is already set. Returns the value in use."""
     if ENV not in os.environ:
         os.environ[ENV] = ';'.join(default_dirs())
+    _font_config(os.environ)
     return os.environ[ENV]
+
+
+def _font_config(env):
+    """macOS: the app's ffmpeg finds fonts by name through the bundle's own Fontconfig configuration."""
+    config = host.font_config(os.path.join(_SAI_ROOT, 'app'))
+    if config:
+        env.setdefault('FONTCONFIG_FILE', str(config))
 
 
 def env(base=None):
     """A copy of `base` (default os.environ) with LETITEDIT_FONT_DIRS set (an existing value is kept)."""
     out = dict(os.environ if base is None else base)
     out.setdefault(ENV, ';'.join(default_dirs()))
+    _font_config(out)
     return out

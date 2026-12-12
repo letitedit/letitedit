@@ -20,7 +20,8 @@ STYLE = {'id': 'personal-looks', 'title': 'Your Looks', 'filter_label': 'Your Lo
 
 def _documents():
     """The Documents folder Windows reports (a OneDrive or redirected one included), the same one the editor's Projects
-    folder uses (Qt's DocumentsLocation); the home folder's Documents elsewhere or if Windows can't say."""
+    folder uses (Qt's DocumentsLocation); the home folder's Documents elsewhere or if Windows can't say. On a Mac the
+    editor keeps the person's work in ~/Movies instead (host.projects_base)."""
     if os.name == 'nt':
         try:
             import ctypes
@@ -40,7 +41,7 @@ def _documents():
                     ctypes.windll.ole32.CoTaskMemFree(found)
         except Exception:
             pass
-    return Path.home() / 'Documents' if os.name == 'nt' else host.documents()
+    return Path.home() / 'Documents' if os.name == 'nt' else host.projects_base()
 
 
 def root():

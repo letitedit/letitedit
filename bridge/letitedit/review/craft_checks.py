@@ -15,6 +15,8 @@ insert_holds(script)             findings: a shot from another file than both it
                                  screen for less than INSERT_MIN_S.
 slivers(script)                  findings (T361): any shot on screen for less than SLIVER_S between two cuts, whatever
                                  its file (a leftover sliver of a trim reads as a flash).
+ending_flash(script)             findings (#132): the video's last shot, after a cut, on screen for less than ENDING_MIN_S
+                                 (the ending reads as a flash of another shot).
 opening_busy(video, ffmpeg)      a finding and its facts: the first second's edge density against the video's own.
 speech_tail(project)             the seconds of picture after the last spoken word, measured on the cut's own words.
 measured_music(project)          check_audio's own music-under-voice figure, when it was measured on this cut.
@@ -50,6 +52,12 @@ SLIVER_S = 0.3
 BUSY_RATIO = 1.3          # the first second's edge density over the median second's
 BUSY_TOP_SHARE = 0.25     # and among the busiest quarter of the video's seconds
 EDGE_STEP = 24.0          # grey-level step between neighbouring pixels that counts as an edge (0-255, at 180x320)
+# The last shot, after a cut, held shorter than this reads as a flash of another shot, not an ending (#132: New video
+# ended on 0.33 s of a different framing after the last word, and the critic called it a jump). The ending is what the
+# viewer leaves on, so it gets at least an insert's time to be read: the same second as INSERT_MIN_S (gaze settles in
+# about a third of a second, Smith 2012; Mital et al. 2011) [STUDY for the direction, OURS for the second]. The first
+# and last shots are left out of the sliver check (no cut on one side), so this is the only check of the last one.
+ENDING_MIN_S = 1.0
 # The picture after the last word: under this the video ends on the word itself [GEN: "keep a beat after the payoff
 # line", letitedit-fine; a Look's recipe may ask for about half a second].
 TAIL_MIN_S = 0.25
@@ -369,6 +377,38 @@ def slivers(script, markers=()):
     return out
 
 
+def last_shot(shots):
+    """(the shot before it, the video's last shot of footage or a still) in visible_shots, or (None, None) when there
+    is no cut before it. Trailing runs with no footage (a black or coloured tail, an end card, a title) are not shots:
+    the last footage before them is what the viewer last sees of the video's own pictures."""
+    shots = list(shots)
+    while shots and (shots[-1]['file'] is None or str(shots[-1]['file']).startswith('color:')):
+        shots.pop()
+    if len(shots) < 2:
+        return None, None
+    return shots[-2], shots[-1]
+
+
+def ending_flash(script, markers=(), shots=None):
+    """[{'at', 't1', 'severity', 'what', 'fix', 'check'}]: the video's last shot of footage or a still (last_shot),
+    after a cut in what the viewer sees (visible_shots, or `shots` already worked out), on screen for less than
+    ENDING_MIN_S. A `flash:` marker inside it says the flash is meant."""
+    prev, last = last_shot(visible_shots(script) if shots is None else shots)
+    if last is None:
+        return []
+    held = last['t1'] - last['t0']
+    if held >= ENDING_MIN_S - 1e-6 or _flash_meant(last, markers):
+        return []
+    before = f"{prev['id']} ({os.path.basename(str(prev['file']))})" if prev['file'] else 'no picture'
+    return [{'at': last['t0'], 't1': last['t1'], 'severity': 'major', 'check': 'ending_flash',
+             'what': f"the video ends on {held:.2f} s ({last['t0']:.2f}-{last['t1']:.2f}) of "
+                     f"{os.path.basename(str(last['file']))} ({last['id']}) after {before}: a last shot under "
+                     f"{ENDING_MIN_S:g} s reads as a flash of another shot, not an ending",
+             'fix': 'End on the shot before it: take the last shot out and run the one before it on to the end (or '
+                    'end the video at the cut), or hold the last shot for at least '
+                    f'{ENDING_MIN_S:g} s; a `flash:` marker says the flash is meant.'}]
+
+
 # ---------------------------------------------------------------------------- the opening picture
 
 def edge_density_seconds(video, ffmpeg, fps=4, size=(180, 320)):
@@ -472,8 +512,8 @@ def project_markers(project):
 
 
 def findings(project, video, ffmpeg, numbers=False):
-    """(findings, facts line): the slivers, the insert holds, the opening picture and the speech tail, for the review
-    bundle; with numbers=True also {name: value} of what was measured, for the critic's measurements."""
+    """(findings, facts line): the slivers, the insert holds, the last shot's hold (ending_flash, #132), the opening
+    picture and the speech tail, for the review bundle; with numbers=True also {name: value} of what was measured, for the critic's measurements."""
     import letitedit.timeline.edit_script as es
     out, facts, nums = [], [], {}
     script = es.read(project)
@@ -482,10 +522,15 @@ def findings(project, video, ffmpeg, numbers=False):
     out += slim
     holds = [h for h in insert_holds(script, markers) if not any(abs(h['at'] - s['at']) < 1e-3 for s in slim)]
     out += holds
+    shots = visible_shots(script)
+    ending = ending_flash(script, markers, shots)
+    out += ending
+    last = last_shot(shots)[1]
+    nums['last_shot_s'] = round(last['t1'] - last['t0'], 3) if last else None
     hidden = hidden_edges(script)
     nums['hidden_main_track_edges_s'] = hidden
     nums['shortest_insert_s'] = min((round(s['t1'] - s['t0'], 3) for s in _inserts(script)), default=None)
-    between = [s for s in visible_shots(script)[1:-1] if s['file'] is not None]
+    between = [s for s in shots[1:-1] if s['file'] is not None]
     nums['shortest_shot_between_cuts_s'] = min((round(s['t1'] - s['t0'], 3) for s in between), default=None)
     nums['shots_under_%gs' % SLIVER_S] = [[round(s['at'], 3), round(s['t1'], 3)] for s in slim]
     facts.append(f"{len(slim)} shot(s) under {SLIVER_S:g} s between two cuts"
@@ -494,6 +539,8 @@ def findings(project, video, ffmpeg, numbers=False):
     facts.append(f"{len(holds)} insert(s) under {INSERT_MIN_S:g} s"
                  + (f"; main-track edges hidden under a cover, not counted as cuts: {', '.join(f'{t:.2f}' for t in hidden)}"
                     if hidden else ''))
+    if ending:
+        facts.append(f"the last shot is on screen for {nums['last_shot_s']:.2f} s, under {ENDING_MIN_S:g} s")
     try:
         finding, busy = opening_busy_from(edge_density_seconds(video, ffmpeg))
         if finding:
@@ -518,8 +565,9 @@ def findings(project, video, ffmpeg, numbers=False):
             out.append({'at': tail['word_end_s'], 'severity': 'minor', 'check': 'speech_tail',
                         'what': f"the video ends {tail['tail_s']:.2f} s after its last word (\"{tail['last_word']}\"): "
                                 "no beat after the payoff",
-                        'fix': "Let the picture run on past the voice (an L-cut: a cover or the same shot held, with "
-                               "room tone or the music), never by running the voice clip into the source's next sound."})
+                        'fix': "Let the picture run on past the voice (an L-cut: the same shot held, or a cover held "
+                               f"at least {ENDING_MIN_S:g} s, with room tone or the music), never by running the voice "
+                               "clip into the source's next sound, and never a split second of another shot."})
     return (out, '; '.join(facts), nums) if numbers else (out, '; '.join(facts))
 
 

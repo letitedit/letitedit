@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from letitedit.core import host  # noqa: E402
+
 CTA = re.compile(r"\b(subscribe|follow( me| us| for)?|like (and|&) (subscribe|follow)|comment|let me know|link in "
                  r"(the )?(bio|description)|check out|part (two|2)|watch (the )?(full|next)|turn on|hit the|smash|"
                  r"share this|save this|tag (a|someone)|see you (next|in the))\b", re.I)
@@ -269,7 +271,7 @@ def _font(size=14):
     from PIL import ImageFont
     for name in ('arial.ttf', 'segoeui.ttf', 'DejaVuSans.ttf'):
         try:
-            return ImageFont.truetype(name, size)
+            return ImageFont.truetype(host.font_by_name(name), size)
         except OSError:
             continue
     return ImageFont.load_default()

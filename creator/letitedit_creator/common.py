@@ -13,6 +13,13 @@ ROOT = Path(__file__).resolve().parent.parent            # ...\LetItEdit\creator
 LETITEDIT_ROOT = ROOT.parent
 WORK = ROOT / "work"
 CACHE = ROOT / "cache"
+if (LETITEDIT_ROOT / ".prefix").is_symlink():
+    # An installed Linux or Mac copy (see vfx's config): this code sits in a release copy that an update replaces, so
+    # the folder .prefix names is the tools folder, and the cache and work files go in its own cache folder.
+    LETITEDIT_ROOT = (LETITEDIT_ROOT / ".prefix").resolve()
+    CACHE = LETITEDIT_ROOT / "cache" / "creator"
+    WORK = LETITEDIT_ROOT / "cache" / "creator-work"
+    WORK.mkdir(parents=True, exist_ok=True)       # a new install has none, and several effects write straight into it
 ASSETS = ROOT / "assets"
 
 _vfx = str(LETITEDIT_ROOT / "vfx")
@@ -37,7 +44,10 @@ def melt():
 
 
 def whisper_cli():
-    exe = LETITEDIT_ROOT / "app" / ("whisper-cli.exe" if vconf.IS_WINDOWS else "whisper-cli")
+    app = LETITEDIT_ROOT / "app"
+    if vconf.IS_MAC:
+        app = app / "letitedit.app" / "Contents" / "MacOS"
+    exe = app / ("whisper-cli.exe" if vconf.IS_WINDOWS else "whisper-cli")
     if exe.exists():
         return str(exe)
     from shutil import which

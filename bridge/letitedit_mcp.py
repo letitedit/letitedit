@@ -370,6 +370,10 @@ class InstanceMCPServer(MCPServer):
         except Exception:
             pass
         self._finish_record(recording, result)
+        if name == 'letitedit_timeline_apply' and _stage_files is not None and PROFILE and \
+                PROFILE['name'] in _tool_profiles.ANTIGRAVITY:
+            from letitedit.server import antigravity_tools
+            result = antigravity_tools.edit_reply(result)
         return result
 
     async def list_tools(self):

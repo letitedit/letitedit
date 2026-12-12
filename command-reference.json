@@ -193,9 +193,9 @@
     "title": "Connect Claude Code or Codex (Connect Your AI)",
     "action": "connectAiAction",
     "selection": "Menu > AI > Connect Your AI..., or the welcome screen's status line (Connect your AI, Change, Fix it).",
-    "behavior": "Finds Claude Code or Codex on this PC (Get Claude Code or Get Codex when neither is there), adds letitedit's tools and editing skills to it (Set Up) and checks that it works (Test the Connection). Nothing to undo.",
+    "behavior": "One card per AI (Claude, Codex, Antigravity) with its status read from the AI's own program and one button for the next step (Install, Sign in, Update, Reconnect or Test); the gear holds the program's version, Reconnect tools (letitedit's tools and editing skills in the person's own program), Stop using in letitedit and Sign out. Nothing to undo.",
     "example": "Connect Claude.",
-    "limits": "Claude Code or Codex only; signing in to them is up to you."
+    "limits": "The AIs in letitedit's list only; the model and effort are chosen in the chat's top row."
   },
   {
     "id": "export",

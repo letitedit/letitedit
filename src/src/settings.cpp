@@ -17,6 +17,8 @@
 
 #include "settings.h"
 
+#include "letitedit/airoot.h"
+
 #include "Logger.h"
 #include "qmltypes/qmlapplication.h"
 
@@ -1738,9 +1740,10 @@ QString ShotcutSettings::videoProjectsFolder() const
                            || qEnvironmentVariableIsSet("LETITEDIT_QA")))
         path = QDir(appDataLocation()).filePath(QStringLiteral("Projects"));
     if (path.isEmpty())
-        path = settings.value("letitedit/projectsFolder",
-                              QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
-                                  .filePath(QStringLiteral("letitedit/Projects"))).toString();
+        path = settings
+                   .value("letitedit/projectsFolder",
+                          QDir(aiWorkLocation()).filePath(QStringLiteral("letitedit/Projects")))
+                   .toString();
     QDir().mkpath(path);
     return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }

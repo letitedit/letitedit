@@ -86,6 +86,8 @@ its sound for the song ('song stays out' under coverage; the song in the file is
    - the project's checks (words cut at clip edges, including a word's last sound; a last line the source carries straight on from (minor: it may sound cut off mid-thought; major in a long talk video, as is the source's own goodbye left out just after the cut); graphics over captions, a project changed after the export);
    - the brief (must-keep lines and moments, must-avoid material, exact claims and their caption spelling, the
      ending, narration, protected ranges, length);
+   - facts from the web (`research.md`'s F lines, when the project has one): each fact found in the video with its
+     source, and a number shown or said unlike its source (major) (`web-facts.json`);
    A specified `deliverables[].target_s` allows +/-5%, with a minimum of +/-2 seconds (90 s: 85.5-94.5 s).
    `deliverables[].tolerance` in seconds overrides that window, including zero; `tolerance_s` is also accepted.
    Outside the window is a major finding. A named platform's official maximum stays exact, regardless of the

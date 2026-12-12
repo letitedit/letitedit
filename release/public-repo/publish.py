@@ -139,6 +139,13 @@ class Release:
             engine = tar.replace("-ubuntu-sources.tar", "-engine-sources.tar")
             if row["name"].endswith(".run") and any(a["name"] == engine for a in self.assets) != engine_sources.attached():
                 raise Refused("engine-sources.tsv and this release differ on attaching the engine sources, %s" % engine)
+            if row["name"].endswith(".dmg"):     # a Mac package: its .sha256 and the tar of its sources go with it
+                mac = re.fullmatch(r"letitedit-([0-9][A-Za-z0-9.+-]*)-macos-arm64\.dmg", row["name"])
+                if not mac:
+                    raise Refused("%s is not a Mac package name" % row["name"])
+                for need in (row["name"] + ".sha256", "letitedit-%s-macos-engine-sources.tar" % mac[1]):
+                    if not any(a["name"] == need for a in self.assets):
+                        raise Refused("a Mac release requires %s" % need)
         self.msys2 = rec["msys2_tar"]
         self.previous_commit = rec.get("previous_commit")
         self.rehearsal = rec.get("rehearsal", False)

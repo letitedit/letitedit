@@ -21,7 +21,7 @@ Manifest: LETITEDIT_MODEL_MANIFEST, else <models>\manifest.json, else <root>\rel
 (made by release\installer\make_manifest.py from the SOURCE.md files). <root> is the folder above this bridge folder;
 <models> = LETITEDIT_MODELS_HOME or <root>\models; vfx\models and maps\ entries go under LETITEDIT_VFX / <root>\vfx
 and LETITEDIT_MAPS / <root>\maps. A file is downloaded to <name>.part next to its place, hashed while it streams,
-and moved into place only when its size and SHA-256 match the manifest. Zips marked extract_to are unpacked beside
+and moved into place only when its size and SHA-256 match the manifest. Zips and .tar.gz files marked extract_to are unpacked beside
 them (members checked when the manifest lists them). Hugging Face hub entries are written in the hub cache layout
 (hub\models--org--name\snapshots\<revision>\..., refs\main).
 
@@ -37,10 +37,13 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import tarfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -48,6 +51,7 @@ from pathlib import Path
 from letitedit.core import windows_trust  # noqa: E402  (a clean PC: Windows checks the certificates)
 windows_trust.use()
 
+from letitedit.core import host  # noqa: E402
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', ROOT / 'models'))
@@ -64,6 +68,7 @@ NOT_SAVED = ("it couldn't be saved on this PC: the drive is full, or letitedit i
 UNFINISHED = "it didn't finish; check that this PC is online, then try again"
 STALE_S = 6 * 3600      # a temporary file this old belongs to a download that was stopped
 GONE = 'its download address no longer has the file; a newer letitedit may have a new address for it'
+NO_BUILD_HERE = 'letitedit has no build of it for this system yet, so there is nothing to download'
 
 
 class FetchError(RuntimeError):
@@ -93,12 +98,20 @@ def manifest_path():
 
 
 def manifest():
-    """The model list. Off Windows an entry's 'linux' goes over it (that system's own files and sizes)."""
+    """The model list. Off Windows an entry's 'linux' or 'macos' goes over it (that system's own files and sizes). On
+    macOS an entry with builds per system and none for the Mac is listed as 'unavailable', with no files."""
     m = json.loads(manifest_path().read_text(encoding='utf-8-sig'))
     if os.name != 'nt':
-        m['models'] = [{**{k: v for k, v in e.items() if k != 'linux'}, **(e.get('linux') or {})}
+        m['models'] = [host.for_system(e) or
+                       {**{k: v for k, v in e.items() if k not in host.SYSTEM_BLOCKS}, 'files': [], 'size_bytes': 0,
+                        'unavailable': NO_BUILD_HERE}
                        for e in m.get('models', [])]
     return m
+
+
+def _unbuilt(e):
+    """manifest()'s word that this system has no build of the model, else None."""
+    return NO_BUILD_HERE if e.get('unavailable') == NO_BUILD_HERE else None
 
 
 def entry(model_id):
@@ -211,7 +224,8 @@ def status(model_id):
     mb = sum(f.get('bytes') or 0 for f in missing)
     earlier = [name for f, name in here if name and name != f['path']]
     return {'id': e['id'], 'title': e.get('title'), 'features': e.get('features'), 'tiers': e.get('tiers'),
-            'licence': e.get('licence'), 'origin': e.get('origin'), 'present': not missing,
+            'licence': e.get('licence'), 'origin': e.get('origin'), 'present': not missing and not _unbuilt(e),
+            **({'unavailable': NO_BUILD_HERE} if _unbuilt(e) else {}),
             'size_bytes': e.get('size_bytes'), 'size_text': human(e.get('size_bytes') or 0),
             'missing_bytes': mb, 'missing_text': human(mb), 'folder': str(dest_dir(e)), 'requires': e.get('requires', []),
             **({'earlier_copy': earlier} if earlier else {})}
@@ -325,6 +339,41 @@ def _download(url, target, nbytes, sha256, progress=None, label='', rule=None):
     _place(part, target)
 
 
+def fetch_zip(url, into, nbytes, sha256, record, origin='', label='', progress=None):
+    """A pinned zip that isn't a model (macOS: motion graphics' browser): downloaded with its size and SHA-256 checked,
+    unpacked beside `into` by ditto, which keeps the programs' permissions and links, and put in place in one step.
+    The folder is noted under `record` in downloaded.json, so remove(record) and the uninstaller take it away again.
+    Returns the zip's {'bytes', 'sha256'}."""
+    into = Path(into)
+    import letitedit.core.cache_budget as cache_budget
+    cache_budget.need_room(into.parent, 4 * (nbytes or 0), 'download this program')
+    try:
+        into.parent.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix=f'.{into.name}-', dir=into.parent))
+    except OSError as ex:
+        raise FetchError(f'{label}: {ex}', NOT_SAVED) from ex
+    try:
+        packed = work / 'download.zip'
+        _download(url, packed, nbytes, sha256, progress, label)
+        got = {'bytes': packed.stat().st_size, 'sha256': _sha256(packed)}
+        run = subprocess.run(['/usr/bin/ditto', '-x', '-k', str(packed), str(work / 'unpacked')], capture_output=True,
+                             text=True)
+        if run.returncode:
+            raise FetchError(f"{label}: couldn't be unpacked: {run.stderr.strip()[-300:]}", NOT_SAVED)
+        try:
+            os.rename(work / 'unpacked', into)
+        except OSError as ex:
+            if not into.is_dir():           # else: another process put it there first
+                raise FetchError(f'{label}: {ex}', NOT_SAVED) from ex
+        rec = _record()
+        rec[record] = {'files': [], 'extracted': [str(into)], 'bytes': got['bytes'],
+                       'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'origin': origin, 'checked': {url: 'sha256'}}
+        _save_record(rec)
+        return got
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _temporary(target):
     """This download's own temporary name beside target: another program may be downloading the same file."""
     return target.with_name(f'{target.name}.{uuid.uuid4().hex[:8]}.part')
@@ -356,26 +405,47 @@ def _not_saved(ex):
             and ex.errno in (errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS))
 
 
+def _members(zpath):
+    """(kind, [(name, is_dir, mode, opener)]) of a zip or a .tar.gz: what _extract writes, each opener giving its bytes.
+    A tar's links, devices and the like are refused: a program archive needs none."""
+    if zipfile.is_zipfile(zpath):
+        z = zipfile.ZipFile(zpath)
+        return z, [(m.filename, m.is_dir(), (m.external_attr >> 16) & 0o777, (lambda m=m: z.open(m)))
+                   for m in z.infolist()]
+    if tarfile.is_tarfile(zpath):
+        t = tarfile.open(zpath, 'r:*')
+        out = []
+        for m in t.getmembers():
+            if not (m.isfile() or m.isdir()):
+                raise FetchError(f'{zpath.name}: member {m.name!r} is a link or a special file; nothing was unpacked')
+            out.append((m.name, m.isdir(), m.mode & 0o777, (lambda m=m: t.extractfile(m))))
+        return t, out
+    raise FetchError(f'{zpath.name}: not a zip or tar archive')
+
+
 def _extract(zpath, into, members):
     into = into.resolve()
-    with zipfile.ZipFile(zpath) as z:
-        for m in z.infolist():
-            out = (into / m.filename).resolve()
-            if not str(out).startswith(str(into)):
-                raise FetchError(f'{zpath.name}: member {m.filename!r} would land outside {into}')
+    z, items = _members(zpath)
+    with z:
+        for name, _, _, _ in items:
+            out = (into / name).resolve()
+            if not (out == into or str(out).startswith(str(into) + os.sep)):
+                raise FetchError(f'{zpath.name}: member {name!r} would land outside {into}')
         new = []
         try:
-            for m in z.infolist():      # each file whole or not there: a stopped unpack leaves no half program to run
-                out = into / m.filename
-                if m.is_dir():
+            for name, is_dir, mode, opener in items:   # each file whole or not there: no half program to run
+                out = into / name
+                if is_dir:
                     out.mkdir(parents=True, exist_ok=True)
                     continue
                 out.parent.mkdir(parents=True, exist_ok=True)
                 _clear_stale(out)
                 part, there = _temporary(out), out.exists()
                 try:
-                    with z.open(m) as src, open(part, 'wb') as dst:
+                    with opener() as src, open(part, 'wb') as dst:
                         shutil.copyfileobj(src, dst)
+                    if os.name != 'nt' and mode & 0o111:
+                        os.chmod(part, 0o755)      # a program in a tar keeps its run permission
                     _place(part, out)
                 finally:
                     part.unlink(missing_ok=True)
@@ -423,6 +493,8 @@ def fetch(ids, progress=None):
         cache_budget.need_room(MODELS_HOME, need, 'download this model')
     for i in _with_requires(list(ids)):
         e = entry(i)
+        if _unbuilt(e):
+            raise FetchError(f'{i}: {NO_BUILD_HERE}', NO_BUILD_HERE)
         missing = [f for f in e['files'] if not _present(e, f)]
         if not missing:
             already.append(i)
@@ -518,6 +590,8 @@ def _setting():
 def ensure(model_id, progress=None):
     """The model's folder when it is on this PC. Otherwise: settings.json model_downloads 'auto' (the default)
     downloads it now; 'ask' and 'never' raise ModelMissing with the size and the way to download it."""
+    if _unbuilt(entry(model_id)):
+        raise ModelMissing(f"{entry(model_id).get('title') or model_id}: {NO_BUILD_HERE}.")
     p = plan([model_id])
     if not p['download_bytes'] and all(s['present'] for s in p['models']):
         return Path(status(model_id)['folder'])

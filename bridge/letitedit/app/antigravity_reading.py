@@ -23,6 +23,38 @@ from letitedit.core import paths
 PART = 9_000            # bytes of manual in one reply; agy keeps 10,240 of a reply, its own two header lines included
 
 
+def reply_bytes(text):
+    """Text as JSON, counting escaped controls, quotes and Unicode conservatively too."""
+    return len(json.dumps(text, ensure_ascii=True).encode('utf-8'))
+
+
+def file_page(path, text, offset, limit):
+    """A stage file read, with the exact next character offset before agy can cut its reply.
+
+    `text` starts at `offset` and contains up to `limit + 1` characters (the extra one detects more to read).
+    Short complete reads keep their original text. Images bypass this function.
+    """
+    if len(text) <= limit and reply_bytes(text) <= PART:
+        return text
+
+    def page(end):
+        body = text[:end]
+        more = (f'The next part: letitedit_stage_read(path={json.dumps(str(path))}, '
+                f'offset={offset + end}, limit={limit})' if end < len(text) else 'End of file.')
+        return f'--- characters {offset} to {offset + end} ---\n{body}\n--- END ---\n{more}'
+
+    low, high = 0, min(len(text), limit)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if reply_bytes(page(middle)) <= PART:
+            low = middle
+        else:
+            high = middle - 1
+    if low == 0:
+        raise ValueError('Use a shorter relative path to read this file in parts.')
+    return page(low)
+
+
 GUIDES = ('edits', 'items', 'effects', 'code', 'ops')       # the sections a stage's start attaches
 
 

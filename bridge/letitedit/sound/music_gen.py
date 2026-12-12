@@ -8,8 +8,14 @@ r"""Generated instrumental music on this PC (ACE-Step 1.5, MIT), lined up with a
 
 From a shell: python music_gen.py make '{"description": "...", "length": 30}'  -> the result as JSON.
 
-The model runs in music_gen_worker.py in C:\LetItEdit\envs\music_acestep (one of model_tools' workers: same GPU lock,
-same make-room rule, exits after LETITEDIT_MODEL_IDLE seconds idle). How the models are held follows the card
+Two engines (engine(): hardware.check()['music'], the 'music_engine' setting):
+  'native'  ACE-Step with its planner on audio.cpp (music_native.py, audiocpp.py): any PC with the memory, on its
+            processor; its files (about 5.8 GB) come on first use. One take is one run of the engine, under the PC
+            render lock (one heavy job at a time); its memory is checked before it starts (audiocpp.gate).
+  'python'  the music model without the planner in music_gen_worker.py in C:\LetItEdit\envs\music_acestep (one of
+            model_tools' workers: same GPU lock, same make-room rule, exits after LETITEDIT_MODEL_IDLE seconds idle),
+            on PCs that already have it and the NVIDIA card and RAM it was measured to need.
+The Python engine: How the models are held follows the card
 (model_tools.MUSIC_WAYS): on one of 8 GB or less, or when too little of a bigger one is free, they wait in RAM between
 their steps. The model often ends a piece before the time it was asked for and leaves silence after it: that silence is
 left out, and a take whose music is shorter than the length asked for is written again longer. The take is analysed
@@ -36,9 +42,9 @@ if str(HERE) not in sys.path:
 
 import letitedit.sound.model_tools as model_tools  # noqa: E402
 
-MODEL = 'ACE-Step/Ace-Step1.5 (acestep-v15-turbo 2B DiT + VAE + Qwen3-Embedding-0.6B; DiT-only, no 5 Hz LM)'
-LICENCE = ('MIT (code and weights): https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE, '
-           'https://huggingface.co/ACE-Step/Ace-Step1.5')
+MODEL = 'ACE-Music/Ace-Step1.5 (acestep-v15-turbo 2B DiT + VAE + Qwen3-Embedding-0.6B; DiT-only, no 5 Hz LM)'
+LICENCE = ('MIT (code and weights): https://github.com/ACE-Music/ACE-Step-1.5/blob/main/LICENSE, '
+           'https://huggingface.co/ACE-Music/Ace-Step1.5')
 MUSIC_PYTHON = model_tools.MUSIC_PYTHON
 CACHE = model_tools.CACHE.parent / 'music_gen'
 DEFAULTS = {'steps': 8, 'shift': 3.0, 'extra_s': 8.0, 'length': 30.0, 'cuts_on': 'downbeat', 'peak_db': -1.0,
@@ -179,11 +185,12 @@ def _raw_path(spec, description):
     return CACHE / 'takes' / f"generated-music-{_slug(description)}-{spec['seed']}-{h}.wav"
 
 
-def _take(spec, description, length, fit):
+def _take(spec, description, length, fit, seed_fixed=False):
     """A take with at least `length` seconds of music: written again, longer, while the model ends its piece before
-    that (MORE_TAKES times at most; the take with the most music is kept). Returns {spec, cached, gen, raw, ends_s,
-    raw_s, takes}."""
-    best, n = None, 0
+    that (MORE_TAKES times at most; the take with the most music is kept). A silent take is made once more with another
+    seed (not when the seed was asked for), never longer. Returns {spec, cached, gen, raw, ends_s, raw_s, takes,
+    silent_seeds when there were any}."""
+    best, n, silent = None, 0, []
     while True:
         n += 1
         spec, asked = dict(spec), spec['duration']
@@ -194,16 +201,31 @@ def _take(spec, description, length, fit):
                 raise
             break                              # the longer one doesn't fit on the card: the take there is
         ends, raw_s = music_ends(raw)
+        if ends < 1.0:
+            # silence (or not-a-number) isn't an early ending: a longer take wouldn't help. Another seed once, unless
+            # the seed was asked for; then say so plainly
+            silent.append(spec['seed'])
+            if len(silent) > 1 or seed_fixed or best is not None:
+                break
+            spec = {**spec, 'seed': random.randrange(2**31)}
+            continue
         if best is None or ends > best['ends_s']:
             best = {'spec': spec, 'cached': cached, 'gen': gen, 'raw': raw, 'ends_s': ends, 'raw_s': raw_s}
         best['takes'] = n
         longer = min(DEFAULTS['max_s'], round(asked + (length - ends) + MORE_S, 3))
         # a shorter take than asked means a longer one doesn't fit on the card: the fit repeats this one on its bars
-        if ends >= length or n > MORE_TAKES or longer <= asked or spec['duration'] < asked:
+        # on the native engine a take is minutes of the processor: the fit loops a short one on its bars instead
+        most = 0 if spec.get('engine') == 'native' else MORE_TAKES
+        if ends >= length or n - len(silent) > most or longer <= asked or spec['duration'] < asked:
             break
         spec = {**spec, 'duration': longer}
-    if best['ends_s'] < 1.0:
-        raise RuntimeError('the music model wrote silence; another seed or description gives another take')
+    if best is None:
+        why = ('twice in a row, so the music model may not run properly on this PC (a graphics card without half '
+               'precision does this); a library song or a written score works on every PC' if len(silent) > 1 else
+               'that can happen with one seed; another seed or description gives another take')
+        raise RuntimeError(f"the music model wrote silence (seed {', '.join(map(str, silent))}): {why}")
+    if silent:
+        best['silent_seeds'] = silent
     return best
 
 
@@ -219,6 +241,9 @@ def _generate_take(spec, description, seed, gen_s, fit, raw):
         try:
             gen = _run(tmp, spec)
         except Exception as e:  # noqa: BLE001
+            if spec.get('engine') == 'native':
+                tmp.unlink(missing_ok=True)    # a half-written take is not kept
+                raise                          # its own plain words (audiocpp.NotEnoughMemory, RunFailed)
             # Long takes can exceed the GPU's memory even with offloading. Write a 60 s take instead and let the
             # fit below loop it on its own bars to the length asked for (what an editor would do by hand).
             if not _out_of_memory(e) or not fit or spec['duration'] <= 60:
@@ -233,14 +258,48 @@ def _generate_take(spec, description, seed, gen_s, fit, raw):
             gen = {**(gen or {}), 'note': f'a {gen_s:.0f} s take ran out of GPU memory; made 60 s and looped it on bars'}
         _tag(tmp, raw, description[:120], f'ACE-Step 1.5 turbo, seed {seed}; {description}')
         tmp.unlink(missing_ok=True)
+        model, licence = _model(spec.get('engine') == 'native')
         raw.with_suffix('.wav.json').write_text(json.dumps({'generated': True, 'kind': 'music', 'spec': spec,
-                                                            'model': MODEL, 'licence': LICENCE, 'generation': gen},
+                                                            'model': model, 'licence': licence, 'generation': gen},
                                                            indent=1), encoding='utf-8')
     return cached, gen, raw
 
 
+def _model(native):
+    """(model, licence) as the take's sidecar names them."""
+    if native:
+        import letitedit.sound.music_native as music_native
+        return music_native.MODEL, music_native.LICENCE
+    return MODEL, LICENCE
+
+
+def engine():
+    """'native' (ACE-Step with its planner on audio.cpp) or 'python' (the GPU worker, without the planner): the
+    hardware reading's choice (hardware._music, the 'music_engine' setting). Neither (the setting asks for the Python
+    engine and it doesn't fit here): a plain RuntimeError, never the other engine instead."""
+    import letitedit.core.hardware as hardware
+    m = hardware.check()['music']
+    e = m.get('engine')
+    if e in ('ace-step', 'ace-step-native'):
+        return 'python' if e == 'ace-step' else 'native'
+    raise RuntimeError('music is not made on this PC: ' + str(m.get('why') or 'no engine fits')
+                       + '; a library song (letitedit_soundtrack) or a written score (letitedit_music_write) works here')
+
+
 def _run(out, spec):
-    """One take by the model. Which way its models were held in the end is kept for the next one's size (_size)."""
+    """One take by the model (spec['engine'] 'native': audio.cpp, after its memory check; else the Python worker).
+    Which way the worker's models were held in the end is kept for the next one's size (_size)."""
+    if spec.get('engine') == 'native':
+        import letitedit.core.render_lock as render_lock
+        import letitedit.core.audiocpp as audiocpp
+        import letitedit.sound.music_native as music_native
+        music_native.ensure()
+        with render_lock.model_slot('music make'):
+            est = audiocpp.gate(music_native.PACKAGE, float(spec['duration']), 'Making music on this PC')
+            if est.get('warning'):
+                import letitedit.core.first_use as first_use
+                first_use.say_in_reply('Music: ' + est['warning'])
+            return {**music_native.generate(out, spec, options=est['options']), 'estimate': est}
     gen = model_tools._job('music', 'generate', timeout=3600, out=str(out), **spec)
     model_tools._WORKERS['music'].way = gen.get('way') or getattr(model_tools._WORKERS['music'], 'way', None)
     return gen
@@ -313,6 +372,7 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
     shift = float(DEFAULTS['shift'] if shift is None else shift)
     extra = float(DEFAULTS['extra_s'] if extra_s is None else extra_s)
     peak = float(DEFAULTS['peak_db'] if peak_db is None else peak_db)
+    seed_fixed = seed is not None
     seed = random.randrange(2**31) if seed is None else int(seed)
     if bpm is not None and not 30 <= float(bpm) <= 300:
         raise ValueError('bpm: 30-300')
@@ -325,9 +385,14 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
     folder.mkdir(parents=True, exist_ok=True)
     spec = {'caption': description, 'duration': round(gen_s, 3), 'bpm': bpm, 'key': key or '', 'time_signature': ts,
             'seed': seed, 'steps': steps, 'shift': shift, 'peak_db': peak}
+    native = engine() == 'native'
+    if native:                          # another engine writes another piece: its takes are cached apart
+        spec['engine'] = 'native'
+    model, licence = _model(native)
     _raw_path(spec, description).parent.mkdir(parents=True, exist_ok=True)
-    t = _take(spec, description, length, fit)
+    t = _take(spec, description, length, fit, seed_fixed)
     spec, cached, gen, raw, take_s = t['spec'], t['cached'], t['gen'], t['raw'], t['ends_s']
+    seed = spec['seed']                 # another one when the first seed's take was silent
     t_gen = time.monotonic()
     song = raw                          # the take without the silence after its ending
     if t['raw_s'] - take_s > 0.05:
@@ -378,8 +443,8 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
                      'steps': steps, 'shift': shift, 'extra_s': extra, 'generated_s': spec['duration'],
                      'take_music_s': _r(take_s), 'takes': t['takes'],
                      'peak_db': peak, 'fit': fit, 'cuts_on': cuts_on, 'cut_hits_early_s': round(early, 4),
-                     'instrumental': True, 'lm': False},
-        'model': MODEL, 'licence': LICENCE, 'sample_rate': (gen or {}).get('sample_rate'), 'cached': cached,
+                     'instrumental': True, 'lm': native, 'engine': 'native' if native else 'python'},
+        'model': model, 'licence': licence, 'sample_rate': (gen or {}).get('sample_rate'), 'cached': cached,
         'timings': {'generate_s': None if cached else (gen or {}).get('run_s'),
                     'model_load_s': None if cached else (gen or {}).get('load_s'),
                     'analyse_and_fit_s': round(time.monotonic() - t_gen, 2),
@@ -387,12 +452,23 @@ def make(description, length=None, bpm=None, key=None, time_signature=None, seed
         'gpu_peak_mb': (gen or {}).get('gpu_peak_mb'), 'gpu': None if cached else (gen or {}).get('gpu'),
         'generated': True,
     }
+    if native and not cached:
+        result['memory'] = {k: gen.get(k) for k in ('peak_ram_gb', 'peak_commit_gb', 'backend', 'threads', 'engine')}
+        if (gen.get('estimate') or {}).get('warning'):
+            result['warning'] = gen['estimate']['warning']
+        result['clipped_runs'] = gen.get('clipped_runs')
+        if gen.get('clipped_runs'):
+            result['warning'] = (result.get('warning', '') + '; ' if result.get('warning') else '') + (
+                f"the engine clipped this take ({gen['clipped_runs']} flat tops): it may crackle; another seed is "
+                'another take')
+    if t.get('silent_seeds'):
+        result['silent_seeds'] = t['silent_seeds']
     heard = final_len if fit_rep is None else min(final_len, fit_rep.get('music_ends_s') or final_len)
     if heard < length - 0.25:
         result['short_by_s'] = _r(length - heard)
     if final != raw:
         Path(str(final) + '.json').write_text(json.dumps({'generated': True, 'kind': 'music', 'spec': spec,
-                                                          'model': MODEL, 'licence': LICENCE,
+                                                          'model': model, 'licence': licence,
                                                           'result': {k: v for k, v in result.items()
                                                                      if k not in ('beats',)}},
                                                          indent=1, default=str), encoding='utf-8')

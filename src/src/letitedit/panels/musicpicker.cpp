@@ -20,14 +20,15 @@
 
 #include "Logger.h"
 #include "actions.h"
-#include "letitedit/airoot.h"
 #include "docks/timelinedock.h"
+#include "letitedit/airoot.h"
 #include "letitedit/dialogs/lefeatures.h"
+#include "letitedit/export/pauseremover.h"
 #include "letitedit/letitedit.h"
+#include "letitedit/mac/previewplayer.h"
 #include "mainwindow.h"
 #include "mltcontroller.h"
 #include "models/multitrackmodel.h"
-#include "letitedit/export/pauseremover.h"
 #include "settings.h"
 #include "shotcut_mlt_properties.h"
 
@@ -1507,14 +1508,18 @@ private:
 
     void setupPlayer()
     {
-        m_player = new QMediaPlayer(this);
+        m_player = new PreviewPlayer(this);
         m_output = new QAudioOutput(this);
         m_player->setAudioOutput(m_output);
         m_output->setVolume(0.8f);
-        QObject::connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-            if (status == QMediaPlayer::EndOfMedia || status == QMediaPlayer::InvalidMedia)
-                stop();
-        });
+        QObject::connect(m_player,
+                         &PreviewPlayer::mediaStatusChanged,
+                         this,
+                         [this](QMediaPlayer::MediaStatus status) {
+                             if (status == QMediaPlayer::EndOfMedia
+                                 || status == QMediaPlayer::InvalidMedia)
+                                 stop();
+                         });
     }
 
     void connectMusicControls()
@@ -1762,7 +1767,7 @@ private:
     QPushButton *m_use{nullptr};
     QButtonGroup *m_volume{nullptr};
     QCheckBox *m_duck{nullptr};
-    QMediaPlayer *m_player{nullptr};
+    PreviewPlayer *m_player{nullptr};
     QAudioOutput *m_output{nullptr};
     QString m_folder;
     QString m_current;     // the song the music starts with

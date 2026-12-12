@@ -1,15 +1,18 @@
 r"""What this PC can run locally, and which engine each letitedit feature uses.
 
     check(refresh=False, torch=False, ttl_s=300, gpu8_mb=None, gpu4_mb=None)
-        -> {'gpu': [...], 'gpu_total_mb', 'gpu_free_mb', 'cpu_cores', 'ram_gb', 'ram_free_gb', 'disk', 'tier',
-            'cutoffs', 'features': {feature: {'runs': 'local GPU' | 'local CPU' | 'llm' ..., ...}}, 'settings', ...}
+        -> {'gpu': [...], 'gpu_total_mb', 'gpu_free_mb', 'cpu_cores', 'cpu_features', 'ram_gb', 'ram_free_gb', 'disk',
+            'tier', 'cutoffs', 'features': {feature: {'runs': 'local GPU' | 'local CPU' | 'llm' ..., ...}}, 'settings', ...}
     tier(gpu_total_mb, nvidia=True, gpu8_mb=7600, gpu4_mb=3800) -> 'gpu8' | 'gpu4' | 'cpu'
     settings()                  the settings file (created with the defaults on first use; never rewritten)
     footage_log_engine()        -> {'engine': 'local' | 'llm', 'model': repo or None, 'why': ...}
     vision_model()              -> the local vision model repo the footage log uses (None when the engine is 'llm')
     speech_engine()             -> 'gpu' | 'cpu'
-    music_engine()              -> 'ace-step' when letitedit_music_make runs on this PC (an NVIDIA card with the memory
-                                   it was measured to need, its environment and its models here), else None
+    music_engine()              -> where letitedit_music_make runs on this PC: 'ace-step' (the Python engine: an NVIDIA
+                                   card with the memory it was measured to need, its environment and its models here),
+                                   'ace-step-native' (ACE-Step with its planner on audio.cpp, on the processor; its files
+                                   come on first use), or None (setting music_engine 'python' and it doesn't fit, or
+                                   a processor the native engine can't run at its measured speed: audiocpp.cpu_unfit)
     vision_unavailable()        -> None, or the plain fact why the local vision model is not started on this PC
                                    (no NVIDIA card of tier gpu4 or better); model_tools.describe raises
                                    LocalModelUnavailable with it, at once
@@ -62,9 +65,14 @@ DEFAULTS = {
     'emotion_effort': 'low',                 # Codex reasoning effort for the emotion graph
     'emotion_extra_moods': {},               # {name: what it means}: your own moods, scored on top of the built-in ones
     'new_video_stage_sessions': True,        # New video's fresh review conversation and slimmer replies (new_video_stages.py)
+    'music_engine': 'auto',                  # letitedit_music_make: 'auto' | 'native' (audio.cpp) | 'python' (GPU worker)
+    'made_music': 'asked',                   # made music: 'asked' (only when the person asks) | 'first' (the first choice)
+    'audiocpp_backend': 'cpu',               # the native engine's backend: 'cpu' (measured) | 'vulkan' | 'cuda' | 'metal'
+    'audiocpp_threads': 0,                   # its threads; 0 = this PC's logical processors less one
 }
 
 _cache = {'at': 0.0, 'data': None, 'key': None}
+MUSIC_NATIVE = 'ace-step-turbo'             # the native engine's music package (core.audiocpp; sound.music_native)
 
 
 # ------------------------------------------------------------------ settings
@@ -258,8 +266,8 @@ def _decide(reading, s):
     return log, speech
 
 
-def _music(reading):
-    """Where music is made on this PC (letitedit_music_make): {'engine': 'ace-step' | None, 'why', 'gpu_need_mb'}.
+def _music_python(reading):
+    """The Python engine (music_gen_worker.py, no planner): {'engine': 'ace-step' | None, 'why', 'gpu_need_mb'}.
     'ace-step' when an NVIDIA card and the RAM are what it was measured to need and its environment and models are here."""
     import letitedit.sound.model_tools as mt
     need, total = mt.JOB_CARD_MB[('music', 'generate')], reading.get('gpu_total_mb') or 0
@@ -280,6 +288,55 @@ def _music(reading):
     if not here:
         return {**out, 'why': 'its files are not on this PC'}
     return {**out, 'engine': 'ace-step', 'why': f'GPU {total} MB >= {need} MB and its files are on this PC'}
+
+
+def _music_native(reading):
+    """The native engine (ACE-Step with its planner on audio.cpp, music_native.py), on the processor."""
+    import letitedit.core.audiocpp as audiocpp
+    free = reading.get('ram_free_gb')
+    est = audiocpp.estimate(MUSIC_NATIVE, 30.0, free_gb=None if free is None else float(free))
+    unfit = audiocpp.cpu_unfit(reading.get('cpu_features'), est['backend'])
+    if unfit:                           # #179: the next music source (a library song, a written score) instead
+        return {'engine': None, 'gpu_need_mb': 0, 'files_here': False, 'planner': True, 'backend': est['backend'],
+                'peak_gb': None, 'minutes_per_30s': None, 'why': unfit}
+    here = reading.get('_native_here')
+    if here is None:
+        here = audiocpp.ready(MUSIC_NATIVE)
+    out = {'engine': 'ace-step-native', 'gpu_need_mb': 0, 'files_here': bool(here), 'planner': True,
+           'backend': est['backend'], 'peak_gb': est['peak_gb'], 'minutes_per_30s': est['minutes']}
+    if est['minutes'] is not None:
+        why = (f"on this PC's processor ({est['backend']}, {est['threads']} threads): about {est['minutes']:g} min per "
+               f"30 s of music, up to {est['peak_gb']:g} GB of memory while it runs")
+    else:
+        why = f"on this PC's {est['backend']} backend, not measured yet: speed and memory unknown"
+    ram = reading.get('ram_gb')
+    if ram and est['peak_gb'] and ram < est['peak_gb'] + 6:     # Windows, the editor and the AI's own share
+        why += f'; tight with {ram} GB of RAM: other programs may have to close first'
+    if not here:
+        try:
+            import letitedit.core.model_fetch as model_fetch
+            size = model_fetch.plan([audiocpp.ENGINE, audiocpp.PACKAGES[MUSIC_NATIVE]['manifest']])
+            why += f"; its files ({size['download_text']}) download on first use"
+        except Exception:  # noqa: BLE001
+            why += '; its files download on first use'
+    return {**out, 'why': why}
+
+
+def _music(reading):
+    """Where music is made on this PC (letitedit_music_make): {'engine': 'ace-step' (Python, GPU) | 'ace-step-native'
+    (audio.cpp with the planner) | None, 'why', 'gpu_need_mb', 'made_music'}. Setting 'music_engine': 'auto' (the
+    Python engine where it is already set up and fits, else the native one), 'python', 'native'. 'made_music' is the
+    setting that says whether made music is the first choice ('first') or only when the person asks ('asked')."""
+    s = reading.get('settings') or settings(create=False)
+    choice = str(s.get('music_engine') or 'auto').lower()
+    made = 'first' if str(s.get('made_music') or 'asked').lower() == 'first' else 'asked'
+    py = _music_python(reading)
+    if choice == 'python' or (choice == 'auto' and py['engine']):
+        return {**py, 'made_music': made}
+    try:
+        return {**_music_native(reading), 'made_music': made, 'python': py['why']}
+    except Exception as e:  # noqa: BLE001 - no engine table: the Python answer stands
+        return {**py, 'made_music': made, 'native_error': str(e)[:200]}
 
 
 def _features(reading, log, speech):
@@ -303,8 +360,12 @@ def _features(reading, log, speech):
         f[name] = {'runs': 'local GPU' if on_gpu else 'local CPU (slower)', 'model': model,
                    'gpu_need_mb': need}
     made = reading['music']
-    f['music made here (music_make)'] = {'runs': 'local GPU' if made['engine'] else 'not on this PC', 'model': 'ACE-Step 1.5',
-                                         'why': made['why'], 'gpu_need_mb': made['gpu_need_mb']}
+    runs = {'ace-step': 'local GPU', 'ace-step-native': 'local CPU (slower)' if made.get('backend', 'cpu') == 'cpu'
+            else 'local ' + str(made.get('backend'))}.get(made['engine'], 'not on this PC')
+    f['music made here (music_make)'] = {
+        'runs': runs, 'why': made['why'], 'gpu_need_mb': made['gpu_need_mb'],
+        'model': 'ACE-Step 1.5 with its planner' if made['engine'] == 'ace-step-native' else 'ACE-Step 1.5',
+        'first choice': 'yes' if made.get('made_music') == 'first' else 'only when the person asks for made music'}
     return f
 
 
@@ -325,7 +386,8 @@ def check(refresh=False, torch=False, ttl_s=None, gpu8_mb=None, gpu4_mb=None, _r
     else:
         gpus = _nvidia_smi()
         ram, ram_free = _ram()
-        r = {'gpu': gpus, 'nvidia': bool(gpus), 'cpu_cores': os.cpu_count(), 'ram_gb': ram, 'ram_free_gb': ram_free,
+        r = {'gpu': gpus, 'nvidia': bool(gpus), 'cpu_cores': os.cpu_count(), 'cpu_features': host.cpu_features(),
+             'ram_gb': ram, 'ram_free_gb': ram_free,
              'disk': _disks([MODELS_HOME, os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))])}
         best = max(gpus, key=lambda g: g['total_mb']) if gpus else None
         r['gpu_total_mb'] = best['total_mb'] if best else None
@@ -339,7 +401,7 @@ def check(refresh=False, torch=False, ttl_s=None, gpu8_mb=None, gpu4_mb=None, _r
     log, speech = _decide(r, s)
     r['footage_log'] = log
     r['speech'] = speech
-    r['music'] = _music(r)
+    r['music'] = _music({**r, 'settings': s})
     r['features'] = _features(r, log, speech)
     r['settings'] = s
     r['ttl_s'] = ttl
@@ -440,11 +502,17 @@ def text(r):
     if r.get('gpu'):
         for g in r['gpu']:
             out.append(f"GPU: {g['name']}, {g['total_mb']} MB total, {g['free_mb']} MB free (driver {g.get('driver')})")
+    elif host.MAC and not host.WINDOWS:
+        out.append(f"GPU: {host.cpu_name() or 'Apple'} graphics (Metal, sharing the Mac's memory); the local models "
+                   "listed below don't use it")
     else:
         out.append('GPU: no NVIDIA GPU found (nvidia-smi)')
     if r.get('torch'):
         out.append(f"torch (models env): {r['torch']}")
-    out.append(f"CPU: {r.get('cpu_cores')} logical cores; RAM: {r.get('ram_gb')} GB ({r.get('ram_free_gb')} GB free)")
+    feats = r.get('cpu_features') or {}
+    has = (', '.join({'avx2': 'AVX2', 'fma': 'FMA', 'avx512f': 'AVX-512'}[k] for k in ('avx2', 'fma', 'avx512f')
+                     if feats.get(k)) or ('no AVX2' if feats.get('avx2') is False else 'features not read'))
+    out.append(f"CPU: {r.get('cpu_cores')} logical cores, {feats.get('arch') or 'kind unknown'} ({has}); RAM: {r.get('ram_gb')} GB ({r.get('ram_free_gb')} GB free)")
     for d in r.get('disk') or []:
         out.append(f"Disk {d['drive']}: " + (f"{d['free_gb']} GB free of {d['total_gb']} GB" if 'free_gb' in d else d.get('error', '')))
     c = r['cutoffs']
@@ -452,7 +520,8 @@ def text(r):
     out.append('Features:')
     for name, f in r['features'].items():
         extra = f" ({f['why']})" if f.get('why') else (f" (needs ~{f['gpu_need_mb']} MB GPU)" if f.get('gpu_need_mb') else '')
-        out.append(f"  {name}: {f['runs']}, {f['model']}{extra}")
+        first = f"; first choice: {f['first choice']}" if f.get('first choice') else ''
+        out.append(f"  {name}: {f['runs']}, {f['model']}{extra}{first}")
     slow = slow_here(r)
     if slow:
         out.append("What this PC can't do quickly:")

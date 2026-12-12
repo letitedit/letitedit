@@ -82,7 +82,8 @@ in the analysis) when the video should end on the music.
   however quiet it is (SKILL section 4). [OURS]
 - **The length is the length:** `project` or `length` gives that many seconds of music. `cuts='project'` lands downbeats on the
   cuts, `hits` land one event on a moment, and `hits=[[<end>, 'end']]` finishes on the track's own ending rather than a fade. [OURS]
-- **Takes are cheap:** the same description with another `seed` is another take in seconds. Make two, lay both against the
-  section map (section 2 above), keep the better one and say why. [OURS]
+- **Takes on a graphics card are cheap:** the same description with another `seed` is another take in seconds. Make two, lay
+  both against the section map (section 2 above), keep the better one and say why. On the processor (`local CPU` in
+  `letitedit_hardware`) a take takes minutes: make one, and a second only when the first doesn't fit. [OURS]
 - **Listen before it goes in:** an instrumental can still hold a sung syllable or a choir; `letitedit_hear` and
   `letitedit_check_range` on the opening, the joins and the ending. [OURS]

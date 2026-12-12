@@ -240,6 +240,9 @@ def _claude_places():
     appdata = os.environ.get('APPDATA')
     if appdata:
         yield Path(appdata) / 'npm' / 'node_modules' / '@anthropic-ai' / 'claude-code' / 'bin' / 'claude.exe'
+    if host.MAC and not host.WINDOWS:                       # Homebrew's, npm's and the older installer's places
+        yield from (folder / 'claude' for folder in (Path('/opt/homebrew/bin'), Path('/usr/local/bin'),
+                                                      Path.home() / '.claude' / 'local'))
     on_path = shutil.which('claude')
     if on_path:
         if on_path.lower().endswith('.cmd'):                # an npm shim: the program it starts, when it is there
@@ -257,6 +260,10 @@ def _codex_places():
     on_path = shutil.which('codex')
     if on_path:
         yield Path(on_path)
+    if host.MAC and not host.WINDOWS:                       # Homebrew's and npm's places, then the Codex app's own
+        yield from (folder / 'codex' for folder in (Path('/opt/homebrew/bin'), Path('/usr/local/bin')))
+        for folder in (Path('/Applications'), Path.home() / 'Applications'):
+            yield folder / 'Codex.app' / 'Contents' / 'Resources' / 'codex'
 
 
 PLACES = {'claude': _claude_places, 'codex': _codex_places}

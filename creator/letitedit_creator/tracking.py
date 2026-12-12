@@ -70,9 +70,20 @@ def smooth(boxes, radius=2):
              "h": round(float(o[3]), 1)} for b, o in zip(boxes, out)]
 
 
+def _need_face_models():
+    import sys
+    bridge = common.LETITEDIT_ROOT / "bridge"
+    if bridge.is_dir() and str(bridge) not in sys.path:
+        sys.path.insert(0, str(bridge))
+    import first_use
+    first_use.need(models=["opencv-zoo-faces-tracking"], feature="object and face tracking")
+
+
 def detect_faces(src, start_s, frames, fps, width, height, every=2, min_score=0.6, progress=None):
     """Face boxes per frame (YuNet), interpolated between detection frames. Returns list of lists."""
     import cv2
+    if not YUNET.is_file():                       # a new install has no face model until one is fetched
+        _need_face_models()
     det = cv2.FaceDetectorYN.create(str(YUNET), "", (width, height), min_score, 0.3, 5000)
     found, last = [], []
     for i, fr in enumerate(shots.FrameReader(src, start_s, frames, fps, width, height)):

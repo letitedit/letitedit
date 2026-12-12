@@ -118,7 +118,7 @@ def _query_service(service, link=False):
 
 def _services_stamp():
     parts = [f'v{CATALOG_VERSION}']
-    for p in (MELT, MLT_SHARE, *MLT_LIBS, APP / 'avfilter-12.dll' if host.WINDOWS else APP / 'lib' / 'libavfilter.so'):
+    for p in (MELT, MLT_SHARE, *MLT_LIBS, host.engine_library(APP, 'avfilter-12.dll')):
         try:
             st = p.stat()
             parts.append(f'{p.name}:{st.st_mtime_ns}:{st.st_size if p.is_file() else 0}')

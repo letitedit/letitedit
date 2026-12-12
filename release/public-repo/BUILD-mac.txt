@@ -1,0 +1,28 @@
+Building the Mac package (Apple chips)
+
+The editor's source is in src/. release/macos/README.md lists what a build needs and its steps:
+get-qt.sh installs the Qt Project's own Qt 6.11.2 for macOS; build-deps.sh builds the libraries from pinned,
+checksummed release tarballs; build-engine.sh builds FFmpeg, MLT and the other parts with the editor's
+scripts/build-shotcut.sh, edited for the Mac by build-shotcut-edit.py; build-editor.sh builds the editor; stage.sh
+assembles letitedit.app. release/macos/build-release.sh runs them all at a neutral path for a release.
+MLT is built at 63218a28d21f1e64b5b9e6671b4ff9146023282c with release/source/mlt-patches/0001 through 0008.
+The MLT source archive is attached to this release. The sources of the engine's parts at their recorded commits, with
+their submodules, the libraries' release tarballs, glib's proxy-libintl, the MLT patches and the build scripts are
+attached in one tar (release/macos/mac_sources.py; its mac-sources.tsv lists each). Qt's source is linked there.
+release/macos/package/make-payload.sh puts the tools in the app and release/macos/package/make-dmg.sh makes the
+disk image. See release/source/WRITTEN-OFFER.txt for the source offer.
+
+Files the source tree does not hold
+
+The package also stages media, fonts and one model that are not source code and are not in this tree. Each comes
+from a public source under the licence named in this tree:
+- assets/emoji/fluent and assets/icons/tabler: Microsoft Fluent Emoji (github.com/microsoft/fluentui-emoji, MIT)
+  and Tabler Icons 3.50.0 (npm @tabler/icons, MIT). assets/README.md lists the folders and licences.
+- fonts/library: the Google Fonts families listed in fonts/catalog.json, one folder each, from
+  github.com/google/fonts (the licence folder each entry names: OFL, Apache or UFL). fonts/google-fonts.json.gz and
+  fonts/google-fonts-glyphs.bin, the font picker's indexes, are in this tree.
+- models/beat-finder/beat_this_final0_fp16.onnx: the Beat This! checkpoint final0 (github.com/CPJKU/beat_this, MIT)
+  exported to ONNX at half precision.
+- music-library: the public-domain songs listed in starter-music/library.csv with their Internet Archive source pages
+  and licences (music-library/LICENSE.txt).
+- motion/engine/node_modules: npm ci in motion/engine, from its package-lock.json.

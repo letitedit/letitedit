@@ -2,7 +2,8 @@
 works on every video and survives a reinstall.
 
 Where: `LETITEDIT_MY_ASSETS`, else `my_assets_dir` in settings.json (the person may point it at a Google Drive folder),
-else `Documents\\letitedit\\My assets` in the person's home (outside the install, so uninstalling leaves it). Looking never
+else `Documents\\letitedit\\My assets` in the person's home (on a Mac `Movies/letitedit/My assets`, beside Projects and
+My Looks) - outside the install, so uninstalling leaves it. Looking never
 makes the folder; adding does. The person's files are only read. Adding copies a file in; removing moves the copy
 into `.letitedit\\removed` (nothing is deleted). What letitedit learns lives beside them in `.letitedit\\`:
     notes.json   the person's one-line notes and any kind they set, and the description an AI wrote after looking
@@ -76,7 +77,7 @@ def folder() -> Path:
     env = os.environ.get('LETITEDIT_MY_ASSETS')
     if env:
         return Path(env)
-    return _settings_dir() or ((Path.home() / 'Documents' if host.WINDOWS else host.documents()) / 'letitedit' / 'My assets')
+    return _settings_dir() or ((Path.home() / 'Documents' if host.WINDOWS else host.projects_base()) / 'letitedit' / 'My assets')
 
 
 def side(root=None) -> Path:
@@ -149,7 +150,7 @@ def _ids(paths: list[Path], root: Path) -> dict:
 
 # ---------------------------------------------------------------- measuring
 def _exe(name):
-    p = APP / (name + ('.exe' if os.name == 'nt' else ''))
+    p = host.program_folder(APP) / (name + ('.exe' if os.name == 'nt' else ''))
     return str(p) if p.exists() else name
 
 

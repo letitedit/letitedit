@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import numpy as np
+from letitedit.core import host  # noqa: E402
 from letitedit.timing.cut_inspect_base import (  # noqa: E402
     _clock, _cv2
 )
@@ -26,7 +27,7 @@ def _font(size, bold=False):
     f = None
     for nm in names:
         try:
-            f = ImageFont.truetype(nm, size)
+            f = ImageFont.truetype(host.font_by_name(nm), size)
             break
         except OSError:
             continue

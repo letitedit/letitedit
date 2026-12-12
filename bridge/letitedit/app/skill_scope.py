@@ -27,7 +27,7 @@ letitedit-fine at both review sub-steps (their fixes retime cuts, joins and hold
 
 SKILLS = {
     'letitedit': {
-        'body_sha1': 'bfa8c3dd94e7cba7da920d5131cfe331dd8cc1e3',
+        'body_sha1': '92d8d90f48ccfaa5015f9eabd4e1079245904668',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Fix the brief': ('log_plan',),
@@ -63,7 +63,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-story': {
-        'body_sha1': 'acd867adea9dd7fdd12695eb619e7a0028f4c676',
+        'body_sha1': '3aa2338a2130c04ff7c7ea6eb8c86fd9fee98454',
         'assessed': ('log_plan', 'rough_cut'),
         'sections': {},
     },
@@ -83,7 +83,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-gate': {
-        'body_sha1': '5ff1713a4edbea35c81838f3b41c81be779802dd',
+        'body_sha1': '69c6019435b2d79e8874e489ec5f4a3173155854',
         'assessed': ('review_rounds', 'final_look'),
         'sections': {},
     },
@@ -129,7 +129,7 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-sound': {
-        'body_sha1': 'f666553ba95496e97f064736f2bfaf539d412962',
+        'body_sha1': '47bca58966073642cd3889b9df60372b9c03cdb8',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 9. Loudness by deliverable (the one table)': ('finishing', 'review_rounds', 'final_look'),

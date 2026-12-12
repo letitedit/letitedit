@@ -11,6 +11,10 @@ import time
 from pathlib import Path
 
 VFX_ROOT = Path(__file__).resolve().parent.parent          # ...\LetItEdit\vfx
+if (VFX_ROOT.parent / ".prefix").is_symlink():
+    # An installed Linux or Mac copy keeps the code in a release store (<root>/.letitedit-versions/release.<id>) whose
+    # .prefix links back to the tools folder: the settings, models and work folders are the tools folder's own.
+    VFX_ROOT = (VFX_ROOT.parent / ".prefix").resolve() / "vfx"
 LETITEDIT_ROOT = VFX_ROOT.parent                               # ...\LetItEdit
 SETTINGS = VFX_ROOT / "settings.json"
 MODELS = VFX_ROOT / "models"
@@ -121,8 +125,8 @@ def _tool(name):
     app = LETITEDIT_ROOT / "app"
     if IS_WINDOWS:
         p = app / f"{name}.exe"
-    elif IS_MAC:
-        p = Path("/Applications/Shotcut.app/Contents/MacOS") / name
+    elif IS_MAC:                                       # letitedit's own bundle (release/macos/LAYOUT.md)
+        p = app / "letitedit.app" / "Contents" / "MacOS" / name
     else:
         p = app / name
     if p.exists():

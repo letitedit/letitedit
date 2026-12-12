@@ -1,0 +1,90 @@
+[
+ {
+  "about": "a photo dump title over 48 characters",
+  "layout": "photo_dump",
+  "text": {
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "pictures": 2,
+  "field": "inputs.text.title",
+  "code": "still_text"
+ },
+ {
+  "about": "a photo title on two lines",
+  "layout": "photo",
+  "text": {
+   "title": "One\nTwo"
+  },
+  "pictures": 1,
+  "field": "inputs.text.title",
+  "code": "still_text"
+ },
+ {
+  "about": "a fact line over 100 characters",
+  "layout": "fact_card",
+  "text": {
+   "title": "Facts",
+   "lines": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  },
+  "pictures": 0,
+  "field": "inputs.text.lines",
+  "code": "still_text"
+ },
+ {
+  "about": "four fact lines",
+  "layout": "fact_card",
+  "text": {
+   "title": "Facts",
+   "lines": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ]
+  },
+  "pictures": 0,
+  "field": "inputs.text.lines",
+  "code": "still_text"
+ },
+ {
+  "about": "a quote over 180 characters",
+  "layout": "quote",
+  "text": {
+   "quote": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "pictures": 0,
+  "field": "inputs.text.quote",
+  "code": "still_text"
+ },
+ {
+  "about": "a choice without its second option",
+  "layout": "this_or_that",
+  "text": {
+   "question": "Which?",
+   "left": "A"
+  },
+  "pictures": 2,
+  "field": "inputs.text.right",
+  "code": "still_text"
+ },
+ {
+  "about": "a text field the layout has not",
+  "layout": "photo",
+  "text": {
+   "caption": "Hello"
+  },
+  "pictures": 1,
+  "field": "inputs.text.caption",
+  "code": "still_text"
+ },
+ {
+  "about": "one picture for before and after",
+  "layout": "before_after",
+  "text": {},
+  "pictures": 1,
+  "field": "inputs.pictures",
+  "code": "still_pictures"
+ }
+]

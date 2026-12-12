@@ -198,6 +198,11 @@ def main():
             (d / 'requirements-cpu.txt').write_text(head.format(form='CPU') + '\n'.join(cpu_form(lines)) + '\n',
                                                     encoding='utf-8')
             variants['cpu'] = {'file': f'{name}/requirements-cpu.txt', 'index': None}
+        # A form's macOS entry (T485/T486: the same list, built on a Mac) is made on a Mac, not here: keep it
+        for form, v in variants.items():
+            mac = ((old.get(name) or {}).get('variants') or {}).get(form, {}).get('macos')
+            if mac:
+                v['macos'] = mac
         installed = folder_bytes(folder)
         variants['cuda']['installed_bytes'] = installed
         rec = {'python': ver, 'tiers': spec['tiers'], 'features': spec['features'], 'check': spec['check'],

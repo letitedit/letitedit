@@ -43,15 +43,20 @@ import tempfile
 from difflib import SequenceMatcher
 from pathlib import Path
 
-ROOT = Path(os.environ.get('LETITEDIT_ROOT', Path(__file__).resolve().parents[3]))
+_HOME = Path(__file__).resolve().parents[3]
+if (_HOME / '.prefix').is_symlink():       # an installed Linux or Mac copy's release: its tools folder is .prefix
+    _HOME = (_HOME / '.prefix').resolve()
+ROOT = Path(os.environ.get('LETITEDIT_ROOT', _HOME))
 APP = ROOT / 'app'
 
 
 def _program(name):
-    """The app folder's program: <name>.exe on Windows; elsewhere the app folder's own, else the one on PATH."""
+    """The app folder's program: <name>.exe on Windows; elsewhere the app folder's own (macOS: inside the app bundle),
+    else the one on PATH."""
     if os.name == 'nt':
         return APP / f'{name}.exe'
-    own = APP / name
+    bundled = APP / 'letitedit.app' / 'Contents' / 'MacOS' / name
+    own = bundled if sys.platform == 'darwin' and bundled.is_file() else APP / name
     return own if own.is_file() else Path(shutil.which(name) or own)
 
 

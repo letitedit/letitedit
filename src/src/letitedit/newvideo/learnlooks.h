@@ -170,14 +170,15 @@ inline QString naming()
                           "creator, channel, show or subject; its line is one sentence a newcomer to editing understands. ");
 }
 
-// Where the person's own Looks are kept: Documents\letitedit\My Looks for the main window, the profile's own for a test window
+// Where the person's own Looks are kept: Documents\letitedit\My Looks (macOS: Movies) for the main window, the
+// profile's own for a test window
 inline QString myLooksFolder()
 {
-    return qEnvironmentVariable("LETITEDIT_MY_LOOKS",
-                                qEnvironmentVariable("LETITEDIT_INSTANCE", "main") == QLatin1String("main")
-                                    ? QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
-                                          .filePath(QStringLiteral("letitedit/My Looks"))
-                                    : QDir(Settings.appDataLocation()).filePath(QStringLiteral("My Looks")));
+    return qEnvironmentVariable(
+        "LETITEDIT_MY_LOOKS",
+        qEnvironmentVariable("LETITEDIT_INSTANCE", "main") == QLatin1String("main")
+            ? QDir(aiWorkLocation()).filePath(QStringLiteral("letitedit/My Looks"))
+            : QDir(Settings.appDataLocation()).filePath(QStringLiteral("My Looks")));
 }
 
 // T189: rename one of the person's own Looks from its card: asks for the new name and saves it with the Look

@@ -17,6 +17,7 @@ package code does not import them; existing imports are named exceptions.
 
 ## Modules available to other jobs
 
+- `letitedit.core.audiocpp` (T67: the native sound engine, audio.cpp: its files, memory gate and runs; made music now, YuE 2 and stems next)
 - `letitedit.core.cache_budget`
 - `letitedit.core.call_records` (T412: the server writes completed MCP calls; session transports match durable results)
 - `letitedit.core.first_use`

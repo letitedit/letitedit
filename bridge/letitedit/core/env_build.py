@@ -73,15 +73,15 @@ def spec_path():
 
 
 def specs():
-    """The environments' recipes. Off Windows each form is its 'linux' entry over the Windows one (its own package list,
-    index and sizes); a form with no 'linux' entry isn't offered there."""
+    """The environments' recipes. Off Windows each form is its 'linux' or 'macos' entry over the Windows one (its own
+    package list, index and sizes); a form with no entry for the system isn't offered there."""
     envs = json.loads(spec_path().read_text(encoding='utf-8-sig'))['envs']
     if host.WINDOWS:
         return envs
-    out = {}
+    out, system = {}, host.system_name()
     for name, s in envs.items():
-        forms = {form: {**{k: x for k, x in v.items() if k != 'linux'}, **v['linux']}
-                 for form, v in s.get('variants', {}).items() if isinstance(v.get('linux'), dict)}
+        forms = {form: host.for_system(v)
+                 for form, v in s.get('variants', {}).items() if isinstance(v.get(system), dict)}
         out[name] = {**s, 'variants': forms}
     return out
 
@@ -182,11 +182,28 @@ def find_uv():
     raise BuildError('uv was not found (setup\\uv\\uv.exe); repair the installation')
 
 
+def python_home():
+    """Where uv installs the Python of the model environments: <root>\\python. On a Mac that folder belongs to the program's
+    own runtime (a link into the version store), which an update replaces and the uninstaller removes only when nothing was
+    added to it, so theirs is kept with the environments themselves."""
+    return ENVS_HOME / '.python' if host.MAC else ROOT / 'python'
+
+
+def remove_pythons():
+    """macOS: delete the model environments' Python once no environment is left (the uninstaller, after remove()).
+    Returns whether anything was removed. Elsewhere <root>\\python is the program's own and stays."""
+    home = python_home()
+    if not host.MAC or not home.is_dir() or any(d != home and d.is_dir() for d in ENVS_HOME.iterdir()):
+        return False
+    shutil.rmtree(home)
+    return True
+
+
 def _uv_env():
     env = dict(os.environ)
     for k in ('VIRTUAL_ENV', 'PYTHONHOME', 'PYTHONPATH', 'CONDA_PREFIX'):
         env.pop(k, None)
-    env.update(UV_NO_CONFIG='1', UV_PYTHON_INSTALL_DIR=str(ROOT / 'python'), UV_PYTHON_BIN_DIR=str(ROOT / 'python' / 'bin'),
+    env.update(UV_NO_CONFIG='1', UV_PYTHON_INSTALL_DIR=str(python_home()), UV_PYTHON_BIN_DIR=str(python_home() / 'bin'),
                UV_PYTHON_PREFERENCE='only-managed', UV_LINK_MODE='copy', UV_NO_PROGRESS='1', PYTHONUTF8='1',
                UV_CACHE_DIR=str(ROOT / 'cache' / 'uv'), UV_HTTP_TIMEOUT='300')
     return env
@@ -212,7 +229,7 @@ def _run(cmd, log, progress=None, ok=(0,)):
 def _base_python(version, log, progress):
     """The exact python.exe of uv's managed CPython <version> in <root>\\python (installed when missing). uv's
     'cpython-3.12-...' minor-version junction is removed (only the link): some sandboxes refuse to follow junctions."""
-    base = ROOT / 'python'
+    base = python_home()
 
     def find():
         for d in sorted(base.glob(f'cpython-{version}-*')) if base.is_dir() else []:

@@ -7,6 +7,7 @@ is centred on (x, y) (fractions of the frame) and kept inside the frame. Emoji c
 """
 import math
 import os
+import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -20,7 +21,9 @@ PARAMS = {'image': '', 'emoji': '', 'text': 'WOW', 'x': 0.73, 'y': 0.22, 'size':
 ANIMATED = True
 DEFAULT_LEN = 1.6
 EMOJI_FONT = (os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'seguiemj.ttf') if os.name == 'nt'
+              else '/System/Library/Fonts/Apple Color Emoji.ttc' if sys.platform == 'darwin'
               else '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf')    # Linux: the Noto colour emoji, if installed
+EMOJI_SIZE = 160 if sys.platform == 'darwin' else 109     # the size the font's colour pictures are made in
 
 _base = {}       # (what, size px, look) -> the sticker at full size (RGBA), drawn once per render
 
@@ -38,8 +41,8 @@ def _fit(im, longest):
 def _emoji(ch, px):
     if not os.path.exists(EMOJI_FONT):
         raise ValueError(f'no emoji font on this PC ({EMOJI_FONT})')
-    font = ImageFont.truetype(EMOJI_FONT, 109)        # the colour layers are drawn at this size, then scaled
-    im = Image.new('RGBA', (109 * max(1, len(ch)) * 2 + 80, 260), (0, 0, 0, 0))
+    font = ImageFont.truetype(EMOJI_FONT, EMOJI_SIZE)  # the colour layers are drawn at this size, then scaled
+    im = Image.new('RGBA', (EMOJI_SIZE * max(1, len(ch)) * 2 + 80, EMOJI_SIZE * 2 + 42), (0, 0, 0, 0))
     ImageDraw.Draw(im).text((40, 40), ch, font=font, embedded_color=True)
     return _fit(_crop(im), px)
 

@@ -163,3 +163,30 @@ def thin(tools, always=()):
 
 def sizes():
     return antigravity_sizes.SIZES
+
+
+def edit_reply(result):
+    """A long unattended edit reply on disk, read with the stage's bounded file tool. The edit is never repeated.
+
+    Keep pictures inline and the error flag intact. The caller records the original result before this wrapper,
+    so durable completion records retain the edit's actual outcome.
+    """
+    from mcp.types import TextContent
+    from letitedit.app import antigravity_reading
+    from letitedit.server import compact_reply
+
+    texts = [part.text for part in result.content if part.type == 'text']
+    if sum(antigravity_reading.reply_bytes(text) for text in texts) <= antigravity_reading.PART:
+        return result
+    try:
+        saved = compact_reply.write_detail('antigravity-edit', {'text': texts,
+                                           'structured_content': result.structured_content, 'is_error': result.is_error})
+        note = ('The edit reply is saved in full; read every part before relying on it. Do not repeat the edit to read '
+                f'its reply. Read: letitedit_stage_read(path={json.dumps(saved)}).')
+    except OSError:
+        note = ('The edit returned a long reply, but its full text could not be saved. Do not repeat the edit: '
+                'its outcome has not been read. Check the project with letitedit_timeline_read before continuing, '
+                'and report that the full reply could not be read.')
+    return result.model_copy(update={'content': [TextContent(type='text', text=note),
+                                                *(part for part in result.content if part.type != 'text')],
+                                     'structured_content': None})

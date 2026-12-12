@@ -143,11 +143,24 @@ def words(text):
     return out
 
 
+# The manifests and projects name the editor's own files by their place in the app folder on Windows and Linux
+EDITOR_DATA = 'app/share/shotcut/'
+
+
 def _rel(path):
     """A path inside ROOT as 'assets/...' (forward slashes); others unchanged."""
     p = Path(path)
     try:
-        return p.resolve().relative_to(ROOT.resolve()).as_posix()
+        if host.MAC and not host.WINDOWS:       # in the macOS bundle, wherever it is: the name the manifests use
+            data = host.editor_data(APP).resolve()
+            if p.resolve().is_relative_to(data):
+                return EDITOR_DATA + p.resolve().relative_to(data).as_posix()
+        rel = p.resolve().relative_to(ROOT.resolve())
+        # an installed Linux or Mac copy keeps its program files behind links into the active release
+        # (<root>/.letitedit-versions/release.<id>/...): name them as the manifests do
+        if rel.parts[:1] == ('.letitedit-versions',) and len(rel.parts) > 2:
+            rel = Path(*rel.parts[2:])
+        return rel.as_posix()
     except (ValueError, OSError):
         return str(p)
 
@@ -157,6 +170,8 @@ def abspath(rel):
     if not rel:
         return None
     p = Path(rel)
+    if host.MAC and not host.WINDOWS and p.as_posix().startswith(EDITOR_DATA):
+        return str(host.editor_data(APP) / p.as_posix()[len(EDITOR_DATA):])
     return str(p if p.is_absolute() else ROOT / p)
 
 
@@ -807,7 +822,7 @@ def _elements_copies(idx):
     if m is None:
         seen = {}
         for e in idx.entries:
-            if str(e.get('file') or '').startswith('app/share/shotcut/elements/'):
+            if str(e.get('file') or '').startswith(EDITOR_DATA + 'elements/'):
                 seen.setdefault(Path(e['file']).name.lower(), []).append(e)
         m = {k: v[0] for k, v in seen.items() if len(v) == 1}
         idx._copies = m

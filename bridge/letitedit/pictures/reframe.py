@@ -403,6 +403,7 @@ def _vit(path, t_a, t_b, box, info, settings, backward=False):
     import cv2
 
     import letitedit.sound.av_tools as av_tools
+    av_tools.need_tracking_models()
     hz = float(settings['track_hz'])
     px = int(settings['track_px'])
 

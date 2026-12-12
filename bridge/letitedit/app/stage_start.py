@@ -126,6 +126,9 @@ NOT_ATTACHED = {
     'letitedit-graphics/references/object-in-scene.md': 'use:object_layer: chosen mid-stage, pointer first',
     'letitedit-shorts/references/manual.md': "use:manual: the evidence and the tools' details behind the checklist",
     'letitedit-broll/references/manual.md': "use:manual: what follow_motion changes, pointer first",
+    # #155's research rules: the six stages have no web tools (they read research.md); New video's research step and
+    # the chat read it before searching. Moved out of the router on 11 Dec: whole, it put the review start past 90%.
+    'letitedit/references/web-research.md': 'research: only where the web is searched, never a stage start',
 }
 MUSIC_ROUTE = {'library': 'music:library', 'own': 'music:own', 'made': 'music:made', 'ai': 'music:made',
                'written': 'music:made', 'backdrop': 'music:made', 'trending': 'music:trending', 'none': 'music:none',
@@ -1047,12 +1050,19 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     if handover is not None:
         file('handover', handover)
     carried = ('brief.json', 'story_plan.json', 'selects.json', 'pickups.md', 'fine_pass.md', 'finish_pass.md',
-               'inputs.json', 'review_memory.json')
+               'inputs.json', 'review_memory.json', 'research.md')
     if phase is not None and phase.get('noun') == 'sub-step':     # T354: the files this sub-step's work reads
         carried = phase['carries']
+    from letitedit.app import web_research
     for name in carried:
         path = work / name
-        if path.is_file():
+        if path.is_file() and name == web_research.FILE:
+            # what was found on the web, kept short however it was written (a chat may have saved a long one)
+            text = web_research.capped(_bytes(path))
+            if text.strip():
+                attached_paths.add(str(path.resolve()))
+                attach(name, text, path)
+        elif path.is_file():
             file(name, path)
     if 'story' in stages and (work / 'log.json').is_file():
         file('log.json', work / 'log.json')

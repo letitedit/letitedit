@@ -19,9 +19,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261203.1/letitedit-Setup-1.0.0-20261203.1.exe"><b>&#11015;&nbsp; Download for Windows</b></a>
-  &nbsp;&middot;&nbsp; letitedit 1.0.0-beta-20261203.1, 579 MB
-  &nbsp;&middot;&nbsp; <a href="https://github.com/letitedit/letitedit/releases/tag/v1.0.0-beta-20261203.1">release notes and checksums</a>
+  <a href="https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261211.1/letitedit-Setup-1.0.0-20261211.1.exe"><b>&#11015;&nbsp; Download for Windows</b></a>
+  &nbsp;&middot;&nbsp; letitedit 1.0.0-beta-20261211.1, 579 MB
+  &nbsp;&middot;&nbsp; <a href="https://github.com/letitedit/letitedit/releases/tag/v1.0.0-beta-20261211.1">release notes and checksums</a>
   &nbsp;&middot;&nbsp; <a href="https://letitedit.app">letitedit.app</a>
 </p>
 
@@ -129,8 +129,8 @@ Conversion has limits; check the returned notes and the resulting timeline. Argu
   or remove what you shared in **Settings > Share learned Looks...**.
 - **Graphics card:** none is needed. Without an NVIDIA card of at least 6 GB, speech recognition is English only and slower.
   Below 8 GB your AI looks at frames itself because the local picture model doesn't run. Below about 4 GB, person
-  cut-outs are rougher, and the night and sharper-zoom fixes use simpler methods. Making music with a local model needs an NVIDIA card with about 6 GB
-  and a PC with 24 GB of memory. letitedit uses that model only when you ask for AI-made music.
+  cut-outs are rougher, and the night and sharper-zoom fixes use simpler methods. Making music with a local model runs on the processor
+  (about 4 to 9 minutes per 30 seconds of music) and needs about 9 GB of free memory. letitedit uses that model only when you ask for AI-made music.
   Your AI can write a score on any PC, or use the bundled songs.
 - **Optional extras:** motion graphics use your installed Edge or Chrome, with a graphics fallback without either.
   Blender-based 3D needs a separate Blender installation. Public-domain and openly licensed clips from
@@ -145,7 +145,7 @@ Conversion has limits; check the returned notes and the resulting timeline. Argu
 
 ## Release status
 
-The Windows download is **`v1.0.0-beta-20261203.1`**. Linux package availability is listed below. Both are betas.
+The Windows download is **`v1.0.0-beta-20261211.1`**. Linux package availability is listed below. Both are betas.
 
 | Capability | Available now | Not yet |
 |---|---|---|
@@ -154,7 +154,6 @@ The Windows download is **`v1.0.0-beta-20261203.1`**. Linux package availability
 | Looks | 18 on Windows and Linux, plus the ones you learn | |
 | MCP, Python tools and Studio CLI | Available on Windows and Linux; AI edits without a window use Claude Code or Codex | Antigravity without a window |
 | Sandbox for AI-written code | Not in this beta | Planned |
-| macOS package | Unavailable | Planned after Linux |
 
 ## What's bundled
 
@@ -199,7 +198,7 @@ is in [release/source/app-binaries-manifest.tsv](release/source/app-binaries-man
 | DeepFilterNet | Cleaning up a noisy voice | MIT or Apache-2.0 |
 | Beat This! (in the installer) | Finding the beat, to cut music on it | MIT |
 | Kokoro-82M; Chatterbox; dots.tts-soar | Voiceovers and dubbing on your PC | Apache-2.0; MIT; Apache-2.0 |
-| ACE-Step 1.5 | Making music when you ask for it (NVIDIA card) | MIT |
+| ACE-Step 1.5, run by audio.cpp | Making music when you ask for it (downloaded on first use) | MIT; audio.cpp Apache-2.0 |
 | BiRefNet-lite; MODNet | Cutting a person or object out of the background | MIT; Apache-2.0 |
 | SAM 2 Tiny; OpenCV Zoo YuNet, SFace, VitTrack | Following an object or a face through a shot | Apache-2.0; MIT, Apache-2.0 |
 | LaMa; Depth Anything V2 Small | Removing objects and depth for effects | Apache-2.0 |

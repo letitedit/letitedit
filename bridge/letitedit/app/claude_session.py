@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows)
-from letitedit.app import ai_clis, stage_files
+from letitedit.app import ai_clis, stage_files, web_research
 from letitedit.core import host, paths  # noqa: E402
 
 # T407: stream-json stdin carries the start before the model works. Keep room for the
@@ -104,23 +104,47 @@ def write_mcp_config(path, python, server, env=None):
     return path
 
 
+def _web_args(tool_args, web):
+    """tool_args with Claude Code's web tools (web_research.CLAUDE_TOOLS) taken out of its --disallowedTools when
+    `web`, else put in: a session without web never has them, whatever the editing tool list keeps."""
+    out, found = [], False
+    for arg in tool_args or ():
+        arg = str(arg)
+        if arg.startswith('--disallowedTools='):
+            found = True
+            names = [n for n in arg.split('=', 1)[1].split(',') if n and n not in web_research.CLAUDE_TOOLS]
+            if not web:
+                names += list(web_research.CLAUDE_TOOLS)
+            arg = '--disallowedTools=' + ','.join(names) if names else ''
+        if arg:
+            out.append(arg)
+    if not found and not web:
+        out.append('--disallowedTools=' + ','.join(web_research.CLAUDE_TOOLS))
+    return out
+
+
 def command(exe, session_id, *, resume=False, mcp_config, settings=None, tool_args=(), model=None, effort=None,
-            prompt_file=None):
+            prompt_file=None, web=False):
     """Claude Code's command line for one editing session. resume: carry on `session_id` (--resume) instead of
     starting it (--session-id: the id is chosen before the launch, so a lost reply can be matched to its session).
     tool_args: the built-in tools turned off (ai_clis.editing_tool_args). model and effort: the run's choice (nothing:
-    Claude Code's own setting)."""
+    Claude Code's own setting). web: the research step's session, which has web search and page reading
+    (web_research.CLAUDE_TOOLS) and Read, but no Write or Edit; every other session has the web tools turned off."""
     # Without explicit ask rules a built-in read may complete before the stdio permission callback.
     settings = json.loads(settings or settings_text())
     settings.setdefault('permissions', {})['ask'] = ['Read', 'Write', 'Edit']
     settings['claudeMdExcludes'] = ['**']
+    # the research step reads the web and saves research.md with letitedit_stage_write: no native Write or Edit
+    builtins = ['Read', 'ToolSearch', *web_research.CLAUDE_TOOLS] if web else ['Read', 'Write', 'Edit', 'ToolSearch']
+    allowed = ['mcp__letitedit__*'] + (list(web_research.CLAUDE_TOOLS) if web else [])
     args = [str(exe), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-            '--replay-user-messages', '--mcp-config', str(mcp_config), '--strict-mcp-config', *tool_args,
-            '--tools', 'Read,Write,Edit,ToolSearch', '--setting-sources', '', '--disable-slash-commands',
+            '--replay-user-messages', '--mcp-config', str(mcp_config), '--strict-mcp-config',
+            *_web_args(tool_args, web),
+            '--tools', ','.join(builtins), '--setting-sources', '', '--disable-slash-commands',
             '--permission-mode', 'manual', '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio',
-            '--allowedTools', 'mcp__letitedit__*', '--settings', json.dumps(settings)]
+            '--allowedTools', ','.join(allowed), '--settings', json.dumps(settings)]
     instructions = Path(prompt_file).read_text(encoding='utf-8-sig') if prompt_file and Path(prompt_file).is_file() else ''
-    args += ['--append-system-prompt', instructions + '\n' + stage_files.GUIDANCE +
+    args += ['--append-system-prompt', instructions + '\n' + stage_files.GUIDANCE + ' ' + web_research.RULE +
              " In this unattended session, every instruction to use the Skill tool means letitedit_skill. "
              "For a whole skill use sections=['letitedit-modes'], or for a reference use "
              "sections=['letitedit-modes/references/product-commercial.md'], substituting the requested name. "
@@ -154,11 +178,14 @@ def _inside(path, roots):
     return False
 
 
-def decide(tool, tool_input, roots=(), *, policy=None, cwd=None):
-    """Decide a host permission request against the stage's grants and return a reason the client can display."""
+def decide(tool, tool_input, roots=(), *, policy=None, cwd=None, web=False):
+    """Decide a host permission request against the stage's grants and return a reason the client can display.
+    web: the research step's session, whose web search and page reading are allowed (read-only; nothing else is)."""
     tool = str(tool or '')
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     if tool.startswith('mcp__letitedit__') or tool == 'ToolSearch':
+        return True, ''
+    if web and tool in web_research.CLAUDE_TOOLS:
         return True, ''
     policy = policy or stage_files.StageFiles(cwd or Path.cwd(), artifacts=roots)
     if tool == 'Read':
@@ -246,8 +273,9 @@ class ClaudeSession:
     gives one that starts it on a private desktop). roots: where the AI may write (decide). on_event(message): every
     message the program writes, for the caller's record."""
 
-    def __init__(self, args, env, cwd, *, roots=(), policy=None, spawn=None, on_event=None):
+    def __init__(self, args, env, cwd, *, roots=(), policy=None, spawn=None, on_event=None, web=False):
         self.args, self.env, self.cwd, self.roots = list(args), env, cwd, tuple(roots)
+        self.web = web
         self.policy = policy or stage_files.StageFiles(cwd, artifacts=roots)
         self.on_event = on_event
         self.proc = (spawn or _default_spawn)(self.args, env, cwd)
@@ -311,7 +339,7 @@ class ClaudeSession:
             if request.get('subtype') == 'can_use_tool':
                 tool_input = request.get('input') if isinstance(request.get('input'), dict) else {}
                 tool = request.get('tool_name')
-                allow, why = decide(tool, tool_input, policy=self.policy)
+                allow, why = decide(tool, tool_input, policy=self.policy, web=getattr(self, 'web', False))
                 if allow and tool in ('Read', 'Edit', 'Write'):
                     try:
                         checked = self.policy.path(tool_input.get('file_path'), write=tool != 'Read')

@@ -39,7 +39,8 @@ from letitedit.core import paths as _paths  # noqa: E402  (the install folder an
 from letitedit.core import host  # noqa: E402
 HERE = _paths.BRIDGE
 BLENDER = Path(os.environ.get('LETITEDIT_BLENDER', r'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'
-                              if host.WINDOWS else shutil.which('blender') or '/usr/bin/blender'))
+                              if host.WINDOWS else shutil.which('blender') or
+                              ('/Applications/Blender.app/Contents/MacOS/Blender' if host.MAC else '/usr/bin/blender')))
 SCRIPT = HERE / 'render3d_blender.py'
 CACHE = gc.CACHE / 'render3d'
 VERSION = 2

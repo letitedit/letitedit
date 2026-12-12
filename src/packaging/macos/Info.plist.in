@@ -3,19 +3,23 @@
 <plist version="0.9">
 <dict>
 	<key>CFBundleIconFile</key>
-	<string>shotcut.icns</string>
+	<string>letitedit.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2011-2026 Meltytech, LLC</string>
+	<string>Copyright © 2011-2026 Meltytech, LLC; changes Copyright © 2026 @LETITEDIT_HOLDER@. GPL-3.0-or-later.</string>
 	<key>CFBundleSignature</key>
-	<string>scut</string>
+	<string>????</string>
+	<key>CFBundleName</key>
+	<string>letitedit</string>
+	<key>CFBundleDisplayName</key>
+	<string>letitedit</string>
 	<key>CFBundleExecutable</key>
-	<string>Shotcut</string>
+	<string>letitedit</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.Meltytech.Shotcut</string>
+	<string>app.letitedit.letitedit</string>
 	<key>CFBundleVersion</key>
 	<string>@SHOTCUT_VERSION@</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,11 +29,11 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
     <key>LSMinimumSystemVersion</key>
-	<string>12.0.0</string>
+	<string>13.0.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Shotcut can show and record video</string>
+	<string>letitedit can show and record video</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Shotcut can monitor and record audio</string>
+	<string>letitedit can monitor and record audio</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -488,7 +492,7 @@
 				<string>mlt</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>
-			<string>shotcut.icns</string>
+			<string>letitedit.icns</string>
 			<key>CFBundleTypeMIMETypes</key>
 			<array>
 			<string>application/vnd.mlt+xml</string>

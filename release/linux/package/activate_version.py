@@ -1,4 +1,5 @@
-"""Activate a checked release under install.sh's prefix lock. Requires Linux/glibc."""
+"""Activate a checked release under install.sh's prefix lock. Linux/glibc, and macOS (release/macos/package/setup.sh):
+the two system calls that differ are in flush() and exchange()."""
 import ctypes
 import errno
 import importlib.util
@@ -21,6 +22,8 @@ RETRY_FILES = frozenset(Path(p) for p in (
     INVENTORY, '.prefix', 'env', 'python', 'uninstall.sh', 'letitedit',
     'setup/activate_version.py', 'setup/letitedit-install.json', 'setup/letitedit_setup.py',
 ))
+if sys.platform == 'darwin':        # the Mac's double-click uninstaller stays usable until the end, like uninstall.sh
+    RETRY_FILES |= {Path('Uninstall letitedit.command')}
 
 
 def package_path(path):
@@ -256,9 +259,27 @@ def uninstall_program(root, check_only=False):
 def exchange(left, right):
     """Move a flat install behind its stable names without a gap, even if killed here."""
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2) != 0:
+    if sys.platform == 'darwin':
+        failed = libc.renamex_np(os.fsencode(left), os.fsencode(right), 0x2)        # RENAME_SWAP
+    else:
+        failed = libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2)
+    if failed != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), str(left))
+
+
+def flush(folder):
+    """Write out what is still delayed on the folder's disk, so a full or failing disk shows before the switch."""
+    if sys.platform != 'darwin':
+        subprocess.run(['sync', '-f', str(folder)], check=True)
+        return
+    import fcntl
+    os.sync()                       # macOS has no `sync -f`: queue every delayed write...
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)                       # ...and have the drive empty its cache
+    finally:
+        os.close(fd)
 
 
 def expose(root, store, old, relative):
@@ -364,7 +385,7 @@ def activate(root, stage, new_runtime=None):
         write_inventory(new_runtime, files_under(new_runtime, new_runtime))
     if old == legacy and had_install:
         mirror_flat_install(root, store, legacy, set(entries))
-        subprocess.run(['sync', '-f', str(store)], check=True)  # old paths survive an interrupted migration
+        flush(store)  # old paths survive an interrupted migration
     for rel in entries:
         expose(root, store, old, rel)
 
@@ -386,7 +407,7 @@ def activate(root, stage, new_runtime=None):
     pending.unlink(missing_ok=True)
     pending.symlink_to(stage.name)
     # Flush delayed writes (including ENOSPC from writeback) before exposing the candidate.
-    subprocess.run(['sync', '-f', str(store)], check=True)
+    flush(store)
     fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.replace(pending, current)  # sole commit point

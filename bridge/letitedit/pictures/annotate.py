@@ -106,6 +106,7 @@ def _track_backward(file, t0, at, frac_box, fps, px):
     frames = list(av_tools._frames(file, t0, at - t0 + 0.5 / fps, fps, aw, ah))
     if not frames:
         return []
+    av_tools.need_tracking_models()
     times = [t0 + i / fps for i in range(len(frames))]
     x0, y0, x1, y1 = frac_box
     params = cv2.TrackerVit_Params()

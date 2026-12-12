@@ -354,6 +354,10 @@ void MainWindow::connectUISignals()
 {
     connect(ui->actionOpen, SIGNAL(triggered()), this, SLOT(openVideo()));
     connect(ui->actionAbout_Qt, SIGNAL(triggered()), qApp, SLOT(aboutQt()));
+#ifdef Q_OS_MAC
+    // letitedit: no "About Qt" in the Mac's letitedit menu (Qt puts an AboutQtRole action there by itself)
+    ui->actionAbout_Qt->setVisible(false);
+#endif
     connect(ui->actionWhatsThis, SIGNAL(triggered()), this, SLOT(on_actionWhatsThis_triggered()));
     connect(this, &MainWindow::producerOpened, this, &MainWindow::onProducerOpened);
     connect(ui->mainToolBar,

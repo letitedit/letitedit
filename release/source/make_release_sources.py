@@ -20,6 +20,9 @@ What it writes (nothing is uploaded, pushed or published):
   msys2-sources.tsv, app-binaries-manifest.tsv
                                     the MSYS2 source archives of the bundled MSYS2 DLLs; every program file's origin
   WRITTEN-OFFER.txt, SOURCES.txt (including both original commit hashes), SHA256SUMS.txt
+With --platforms mac (the Mac package alone): no Windows files (msys2, binaries manifest, Shotcut patches);
+WRITTEN-OFFER.txt is release/source/WRITTEN-OFFER-mac.txt and mac-sources.tsv is release/macos's record at the tools
+commit (the tar of those sources is made on the build Mac: release/macos/mac_sources.py tar).
 Each snapshot's report (what was kept, what was left out and why) is written beside the folder, not in it.
 Exit code 0 when both snapshots are clean or only review items remain (read them in the reports).
 """
@@ -99,17 +102,28 @@ def sha256(path):
     return h.hexdigest()
 
 
-def check_linux_sources(repo, commit):
+def check_linux_sources(repo, commit, recipes=("release/linux/build-engine.sh",), label="Linux"):
     """The Linux recipes and the patch set shipped alongside the snapshots must exist in the binary's tools ref."""
-    for rel in ("release/linux/build-engine.sh", *("release/source/mlt-patches/" + name for name in MLT_PATCHES)):
+    record = None
+    for rel in (*recipes, *("release/source/mlt-patches/" + name for name in MLT_PATCHES)):
         result = subprocess.run(["git", "-C", repo, "cat-file", "blob", commit + ":" + rel],
                                 capture_output=True, creationflags=snap.NO_WINDOW)
         if result.returncode or not result.stdout:
-            raise SystemExit(f"Missing Linux build source at {commit}: {rel}")
+            raise SystemExit(f"Missing {label} build source at {commit}: {rel}")
         if rel.endswith(".patch"):
             packed = Path(HERE, "mlt-patches", Path(rel).name).read_bytes()
             if packed.replace(b"\r\n", b"\n") != result.stdout.replace(b"\r\n", b"\n"):
-                raise SystemExit(f"Linux source patch differs from the release tooling copy: {rel}")
+                raise SystemExit(f"{label} source patch differs from the release tooling copy: {rel}")
+        if rel == MAC_RECORD:
+            record = result.stdout
+    return record
+
+
+# The Mac package (macOS on Apple chips; only with --platforms mac): its recipes, and the record of the engine's and
+# libraries' sources (release/macos/mac_sources.py), which goes in the folder as it is at the tools commit.
+MAC_RECIPES = ("release/macos/build-deps.sh", "release/macos/build-engine.sh", "release/macos/build-shotcut-edit.py",
+               "release/macos/get-qt.sh", "release/macos/mac_sources.py")
+MAC_RECORD = "release/macos/mac-sources.tsv"
 
 
 def main(argv=None):
@@ -121,11 +135,12 @@ def main(argv=None):
     ap.add_argument("--tools-repo", required=True)
     ap.add_argument("--tools-ref", required=True)
     ap.add_argument("--mlt-repo", default=os.path.join(ROOT, "engine-patches", "mlt-build", "mlt"))
-    ap.add_argument("--platforms", choices=("windows", "linux", "both"), default="windows",
-                    help="which binaries this source describes (default: windows)")
+    ap.add_argument("--platforms", choices=("windows", "linux", "both", "mac"), default="windows",
+                    help="which binaries this source describes (default: windows; mac: the Mac package alone)")
     a = ap.parse_args(argv)
     windows = a.platforms in ("windows", "both")
     linux = a.platforms in ("linux", "both")
+    mac = a.platforms == "mac"
     out = os.path.abspath(a.out)
     if os.path.exists(out):
         raise SystemExit("%s exists; choose a new folder" % out)
@@ -143,9 +158,11 @@ def main(argv=None):
     tools_commit = snap.resolve_commit(a.tools_repo, a.tools_ref)
     if linux:
         check_linux_sources(a.tools_repo, tools_commit)
+    mac_record = check_linux_sources(a.tools_repo, tools_commit, MAC_RECIPES + (MAC_RECORD,), "Mac") if mac else None
     snap.check_build_root(a.tools_repo, snap.linked_files())
     mlt_commit = snap.resolve_commit(a.mlt_repo, MLT_COMMIT)
-    source_files = (SOURCE_FILES if windows else ()) + (("WRITTEN-OFFER-linux.txt",) if linux else ())
+    source_files = ((SOURCE_FILES if windows else ()) + (("WRITTEN-OFFER-linux.txt",) if linux else ())
+                    + (("WRITTEN-OFFER-mac.txt",) if mac else ()))
     shotcut_patches = [os.path.join("shotcut-patches", p) for p in (SHOTCUT_PATCHES if windows else ())]
     for name in (*source_files, *(os.path.join("mlt-patches", p) for p in MLT_PATCHES), *shotcut_patches):
         snap.require_file(os.path.join(HERE, name), "Restore the release source inputs in the tooling checkout.")
@@ -172,6 +189,8 @@ def main(argv=None):
         else:
             dest = "WRITTEN-OFFER.txt" if not windows else name
             shutil.copyfile(os.path.join(HERE, name), os.path.join(out, dest))
+    if mac:
+        Path(out, os.path.basename(MAC_RECORD)).write_bytes(mac_record.replace(b"\r\n", b"\n"))
 
     with open(os.path.join(out, "SOURCES.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""letitedit {v}: the corresponding source
@@ -196,6 +215,17 @@ Linux x86-64 .run package: release/linux/build-engine.sh builds its MLT engine f
 with all eight patches in mlt-patches/, including 0007 in the Linux framework and 0008 in its SDL2 module. release/linux/build-editor.sh,
 stage.sh and package/make-package.sh build the editor and assemble the .run. The engine build records its
 dependency revisions in its own SOURCES.txt.
+""")
+        if mac:
+            f.write("""
+Mac package (Apple chips, macOS 14 or newer): release/macos/build-engine.sh builds its MLT engine from the pinned
+commit above with all eight patches in mlt-patches/; build-deps.sh builds the libraries from pinned, checksummed
+release tarballs; get-qt.sh installs the Qt Project's own Qt 6.11.2 for macOS; build-editor.sh and stage.sh build the
+editor and assemble letitedit.app, and package/make-payload.sh and package/make-dmg.sh the disk image
+(release/macos/README.md).
+mac-sources.tsv                   every part's and library's source, with its address and commit or SHA-256
+                                  (release/macos/mac_sources.py); the tar of them all,
+                                  letitedit-<version>-macos-engine-sources.tar, is attached to the release
 """)
         if windows:
             f.write("""

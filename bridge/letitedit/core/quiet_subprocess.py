@@ -36,6 +36,8 @@ def install():
         return
     if sys.platform != 'win32':
         drop_app_libraries(os.environ)
+        if sys.platform == 'darwin':
+            add_mac_paths(os.environ)
         _install_elsewhere()
         return
     if os.environ.get('LETITEDIT_VISIBLE_CONSOLES'):
@@ -66,6 +68,21 @@ def drop_app_libraries(env):
             env[name] = os.pathsep.join(kept)
         else:
             del env[name]
+
+
+MAC_PROGRAM_FOLDERS = ('/opt/homebrew/bin', '/usr/local/bin', '~/.local/bin')
+
+
+def add_mac_paths(env):
+    """macOS gives a program opened from Finder or the Dock a PATH of the system's folders only: the places people's own
+    programs are (Homebrew, the AIs' installers, Node) are added at its end, so they are found and so are the programs
+    they start (an npm-installed AI needs `node`)."""
+    have = [folder for folder in env.get('PATH', os.defpath).split(os.pathsep) if folder]
+    for folder in MAC_PROGRAM_FOLDERS:
+        folder = os.path.expanduser(folder)
+        if folder not in have and os.path.isdir(folder):
+            have.append(folder)
+    env['PATH'] = os.pathsep.join(have)
 
 
 def _install_elsewhere():

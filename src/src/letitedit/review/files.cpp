@@ -18,9 +18,10 @@
 // Review: the notes' pictures and files, saving and loading a review, submitting it.
 // (Split out of reviewmode.cpp; the classes are declared in reviewwindow.h.)
 
-#include "reviewwindow.h"
-#include "proxymanager.h"
+#include "letitedit/mac/macwords.h"
 #include "letitedit/player/renderedpreview.h"
+#include "proxymanager.h"
+#include "reviewwindow.h"
 #include <QTemporaryDir>
 
 namespace ReviewMode {
@@ -574,7 +575,8 @@ QString ReviewWindow::noteLine(const Note &n, int number) const
         if (!n.audio.isEmpty())
             line += QStringLiteral(" Recording: %1.").arg(n.audio);
         if (n.words.isEmpty() && !n.audio.isEmpty())
-            line += QStringLiteral(" (Its words could not be written down on this PC: listen to the recording.)");
+            line += letitedit::onThisComputer(QStringLiteral(
+                " (Its words could not be written down on this PC: listen to the recording.)"));
     } else {
         line += n.frame < 0 ? QStringLiteral("Whole video: ")
                             : QStringLiteral("At %1 (%2 s): ").arg(stamp(n.frame / m_fps)).arg(n.frame / m_fps, 0, 'f', 2);

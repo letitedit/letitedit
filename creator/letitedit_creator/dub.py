@@ -2,6 +2,13 @@
 module voices each line with Kokoro TTS (local, Apache-2.0), fits it into the original line's time
 slot (gentle tempo change, never chipmunk), and builds one dub audio file for the timeline."""
 
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
 import numpy as np
 
 from . import common, words as wordmod
@@ -16,6 +23,54 @@ LANGS = {  # language -> (kokoro lang code, default voice male, female)
     "en-gb": ("en-gb", "bm_george", "bf_emma"),
 }
 _k = None
+ESPEAK_PATH_BYTES = 150     # espeak-ng 1.52 keeps its data folder's path in 160 bytes
+
+
+def espeak_data_path(data, copy):
+    """A path to espeak-ng's data that it can hold: `data` itself when short enough, else a copy of that folder at
+    `copy`. espeak-ng cuts a longer path and then ends the whole process; an installed Linux or Mac copy's tool
+    environment (<root>/.letitedit-versions/runtime.<id>/env/...) passes it in a deep enough folder. A link wouldn't do:
+    phonemizer resolves the path it is given. The copy (about 20 MB) is made again when `data` is another folder."""
+    if len(os.fsencode(os.path.realpath(data))) <= ESPEAK_PATH_BYTES:
+        return str(data)
+    copy = Path(copy)
+    if len(os.fsencode(os.path.join(os.path.realpath(copy.parent), copy.name))) > ESPEAK_PATH_BYTES:
+        raise RuntimeError(f"The dubbing voice can't be used here: this folder's path is too long for it ({copy}).")
+    stamp = copy / "copied-from"
+    want = os.path.realpath(data)
+    try:
+        if stamp.read_text(encoding="utf-8") == want:
+            return str(copy)
+    except OSError:
+        pass
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    new = Path(tempfile.mkdtemp(prefix=f".{copy.name}-", dir=copy.parent))
+    try:
+        cloned = sys.platform == "darwin" and not subprocess.run(   # a clone on an APFS disk
+            ["/bin/cp", "-cR", want + "/.", str(new)], capture_output=True).returncode
+        if not cloned:
+            shutil.copytree(want, new, dirs_exist_ok=True)
+        (new / stamp.name).write_text(want, encoding="utf-8")
+        if copy.is_symlink():
+            copy.unlink()
+        shutil.rmtree(copy, ignore_errors=True)
+        try:
+            os.rename(new, copy)
+        except OSError:                          # another process made it meanwhile
+            if stamp.read_text(encoding="utf-8") != want:
+                raise
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    return str(copy)
+
+
+def _espeak_config():
+    if sys.platform == "win32":                 # Windows is as it was
+        return None
+    import espeakng_loader
+    from kokoro_onnx.config import EspeakConfig
+    return EspeakConfig(data_path=espeak_data_path(espeakng_loader.get_data_path(),
+                                                   common.LETITEDIT_ROOT / "cache" / "espeak-ng-data"))
 
 
 def kokoro():
@@ -24,7 +79,8 @@ def kokoro():
         from kokoro_onnx import Kokoro
         if not MODEL.exists():
             raise FileNotFoundError(f"{MODEL} missing (dubbing voice model)")
-        _k = Kokoro(str(MODEL), str(VOICES))
+        config = _espeak_config()
+        _k = Kokoro(str(MODEL), str(VOICES), **({"espeak_config": config} if config else {}))
     return _k
 
 

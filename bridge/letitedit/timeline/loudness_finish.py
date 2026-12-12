@@ -29,6 +29,7 @@ if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
+from letitedit.core import host  # noqa: E402
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 ROOT = _paths.CODE_ROOT
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
@@ -36,7 +37,7 @@ THREADS = str(max(1, min(4, (os.cpu_count() or 2) - 1)))
 
 
 def _tool(name):
-    for d in (ROOT / 'app', Path(shutil.which(name) or '').parent):
+    for d in (host.program_folder(ROOT / 'app'), Path(shutil.which(name) or '').parent):
         exe = Path(d) / (name + ('.exe' if os.name == 'nt' else ''))
         if exe.is_file():
             return str(exe)

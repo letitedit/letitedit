@@ -11,8 +11,10 @@ Each file is copied to <file>.before-letitedit-<time> before it is changed, writ
 What was written is kept in <install>\setup\registrations.json so that unregister() (run by the uninstaller) removes
 only letitedit's own entries - and only while they still point into this install.
 
-    python -I letitedit_setup.py detect | hardware | register [claude] [codex] | unregister | cleanup [--working-files]
-(register with no names: each of the two that is on this computer; the Linux installer runs it.)
+    python -I letitedit_setup.py detect | hardware | register [claude] [codex] | refresh | unregister
+                                 | cleanup [--working-files]
+(register with no names: each of the two that is on this computer; the Linux installer runs it. refresh renews the
+copied skills and Codex's plugin copy for the apps registered here; the Mac setup step runs it after an update.)
 """
 from __future__ import annotations
 
@@ -36,6 +38,9 @@ if os.name != 'nt' and (APP / '.prefix').is_symlink():
     APP = (APP / '.prefix').resolve()
 REG = APP / 'setup' / 'registrations.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+MAC = sys.platform == 'darwin'
+# Where a Mac's package managers put programs; an app opened from Finder has neither on its PATH.
+MAC_PROGRAMS = ('/opt/homebrew/bin', '/usr/local/bin')
 CODEX_MARKET = 'letitedit'
 CODEX_PLUGIN = f'letitedit@{CODEX_MARKET}'
 # The person's settings and working folders, removed only on explicit full removal. Studio's local jobs can hold
@@ -91,6 +96,8 @@ def detect_claude():
     places = (home() / '.local' / 'bin' / 'claude.exe', Path(os.environ.get('APPDATA', '')) / 'npm' / 'claude.cmd')
     if os.name != 'nt':         # the native installer's place, and an older local npm install (often not on PATH)
         places = (home() / '.local' / 'bin' / 'claude', home() / '.claude' / 'local' / 'claude')
+    if MAC:
+        places += tuple(Path(d) / 'claude' for d in MAC_PROGRAMS)
     for p in places:
         if p.is_file() and str(p) not in found:
             found.append(str(p))
@@ -109,8 +116,10 @@ def detect_codex():
     local = os.environ.get('LOCALAPPDATA', '')
     found += [p for p in glob.glob(os.path.join(local, 'OpenAI', 'Codex', 'bin', '*', 'codex.exe')) if p not in found]
     if os.name != 'nt':         # npm's per-user folders, often not on PATH
-        found += [str(p) for p in (home() / '.local' / 'bin' / 'codex', home() / '.npm-global' / 'bin' / 'codex')
-                  if p.is_file() and str(p) not in found]
+        places = (home() / '.local' / 'bin' / 'codex', home() / '.npm-global' / 'bin' / 'codex')
+        if MAC:
+            places += tuple(Path(d) / 'codex' for d in MAC_PROGRAMS)
+        found += [str(p) for p in places if p.is_file() and str(p) not in found]
     app = Path(local) / 'OpenAI' / 'Codex'
     cfg = codex_home() / 'config.toml'
     # a ~/.codex folder alone doesn't count: installing the skills can make one
@@ -554,6 +563,8 @@ def cleanup(working_files=False):
                 out['envs_removed'].append(n)
         for lock in Path(eb.ENVS_HOME).glob('.build-*.lock') if Path(eb.ENVS_HOME).is_dir() else []:
             lock.unlink()
+        if MAC:                  # the Python those environments were built from
+            eb.remove_pythons()
         if Path(eb.ENVS_HOME).is_dir() and not any(Path(eb.ENVS_HOME).iterdir()):
             Path(eb.ENVS_HOME).rmdir()
     except Exception as ex:  # noqa: BLE001
@@ -565,6 +576,8 @@ def cleanup(working_files=False):
                 shutil.rmtree(p, ignore_errors=True)
                 out['working_removed'].append(d)
         local = Path(os.environ['LOCALAPPDATA']) / 'letitedit' if os.environ.get('LOCALAPPDATA') else None
+        if local is None and MAC:                    # the editor's per-user folders there
+            local = home() / 'Library' / 'Application Support' / 'letitedit'
         if local is None and os.name != 'nt':        # the editor's per-user folders there (XDG data)
             local = Path(os.environ.get('XDG_DATA_HOME') or home() / '.local' / 'share') / 'letitedit'
         for d in WORKING_LOCAL if local else ():
@@ -577,6 +590,37 @@ def cleanup(working_files=False):
             if p.exists():
                 p.unlink()
                 out['working_removed'].append(f)
+    return out
+
+
+def refresh():
+    """After an update in place: the apps registered here point at the same paths, but hold copies of the skills (and
+    Codex a copy of the plugin) from the version before. Renews those copies; no settings file is rewritten."""
+    out = {}
+    r = _reg()
+    for key, registered, config in (('claude', claude_registered, claude_config), ('codex', codex_registered, None)):
+        rec = r.get(key)
+        if not rec:
+            continue
+        cfg = Path(rec['config'])
+        state = registered(cfg)
+        if not (state or '').startswith('this install'):
+            out[key] = {'skipped': 'its settings no longer point here'}
+            continue
+        try:
+            skills = rec.get('skills')
+            if skills and SKILLS.is_dir():
+                names = _skills_installer().install([Path(skills['dir'])])[skills['dir']]
+                for gone in set(skills.get('names') or []) - set(names):
+                    remove_skills({'dir': skills['dir'], 'names': [gone]})
+                rec['skills'] = {'dir': skills['dir'], 'names': names}
+            if key == 'codex':
+                rec['plugin_cache'], rec['installed_by'] = install_codex_plugin(cfg.parent)
+            out[key] = {'renewed': (rec.get('skills') or {}).get('names') or []}
+        except Exception as ex:  # noqa: BLE001
+            out[key] = {'error': f'{type(ex).__name__}: {ex}'}
+    if out:
+        _save_reg(r)
     return out
 
 
@@ -605,6 +649,10 @@ def main(argv):
         print('\n'.join(hardware()['lines']))
     elif cmd == 'register':
         print(json.dumps(register(argv[1:]), indent=1))
+    elif cmd == 'refresh':
+        r = refresh()
+        print(json.dumps(r))
+        return 1 if any('error' in v for v in r.values()) else 0
     elif cmd == 'unregister':
         print(json.dumps(unregister()))
     elif cmd == 'cleanup':

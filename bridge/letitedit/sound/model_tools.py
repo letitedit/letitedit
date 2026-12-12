@@ -936,7 +936,9 @@ def _job(name, op, timeout=3600, **args):
                 try:
                     reply = w._call_locked(op, timeout=timeout, **args)
                 except WorkerError as e:
-                    if not e.oom:
+                    # a job sized by JOB_SIZE (music) has already gone down its own ways inside the worker, each after
+                    # room was made: trying them all again would only load the models again (T466 review, finding 12)
+                    if not e.oom or (name, op) in JOB_SIZE:
                         raise
                     # out of GPU memory: everything else of this process off the GPU, this worker's cache cleared,
                     # one more try

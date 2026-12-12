@@ -429,31 +429,37 @@ endif()
 if(APPLE)
   target_sources(shotcut PRIVATE macos.mm macos.h
     widgets/metalvideowidget.h widgets/metalvideowidget.mm)
+  # letitedit: the setup step and its panel, Move to Applications, the login shell's PATH, Uninstall letitedit...
+  target_sources(shotcut PRIVATE letitedit/mac/macletitedit.cpp letitedit/mac/macletitedit.h)
+  # letitedit: the previews play through the engine, not AVPlayer, so a headset's microphone isn't asked for
+  target_sources(shotcut PRIVATE letitedit/mac/previewplayer.cpp letitedit/mac/previewplayer.h)
+  # letitedit: the bundle is letitedit.app with Contents/MacOS/letitedit and letitedit's icon (release/macos/LAYOUT.md)
   set_target_properties(shotcut PROPERTIES
-    OUTPUT_NAME "Shotcut"
+    OUTPUT_NAME "letitedit"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in)
   find_library(FOUNDATION Foundation)
   find_library(COCOA Cocoa)
-  target_link_libraries(shotcut PRIVATE ${FOUNDATION} ${COCOA})
-  set(APP_ICON ${CMAKE_SOURCE_DIR}/packaging/macos/shotcut.icns)
+  find_library(COREAUDIO CoreAudio)
+  target_link_libraries(shotcut PRIVATE ${FOUNDATION} ${COCOA} ${COREAUDIO})
+  set(APP_ICON ${CMAKE_SOURCE_DIR}/packaging/macos/letitedit.icns)
   target_sources(shotcut PRIVATE ${APP_ICON})
   set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
   # Create a symlink to the qml folder after building
   # These are skipped for release because it breaks the app bundling and is only for development.
   if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Shotcut.app/Contents/Resources/shotcut)
-    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/src/qml ${CMAKE_CURRENT_BINARY_DIR}/Shotcut.app/Contents/Resources/shotcut/qml SYMBOLIC)
-    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/filter-sets ${CMAKE_CURRENT_BINARY_DIR}/Shotcut.app/Contents/Resources/shotcut/filter-sets SYMBOLIC)
-    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/voices ${CMAKE_CURRENT_BINARY_DIR}/Shotcut.app/Contents/Resources/shotcut/voices SYMBOLIC)
-    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/elements ${CMAKE_CURRENT_BINARY_DIR}/Shotcut.app/Contents/Resources/shotcut/elements SYMBOLIC)
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/letitedit.app/Contents/Resources/shotcut)
+    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/src/qml ${CMAKE_CURRENT_BINARY_DIR}/letitedit.app/Contents/Resources/shotcut/qml SYMBOLIC)
+    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/filter-sets ${CMAKE_CURRENT_BINARY_DIR}/letitedit.app/Contents/Resources/shotcut/filter-sets SYMBOLIC)
+    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/voices ${CMAKE_CURRENT_BINARY_DIR}/letitedit.app/Contents/Resources/shotcut/voices SYMBOLIC)
+    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/elements ${CMAKE_CURRENT_BINARY_DIR}/letitedit.app/Contents/Resources/shotcut/elements SYMBOLIC)
   endif()
 
   install(TARGETS shotcut BUNDLE DESTINATION ${CMAKE_INSTALL_PREFIX})
-  install(DIRECTORY qml DESTINATION ${CMAKE_INSTALL_PREFIX}/Shotcut.app/Contents/Resources/shotcut/)
-  install(DIRECTORY ${CMAKE_SOURCE_DIR}/filter-sets DESTINATION ${CMAKE_INSTALL_PREFIX}/Shotcut.app/Contents/Resources/shotcut/)
-  install(DIRECTORY ${CMAKE_SOURCE_DIR}/voices DESTINATION ${CMAKE_INSTALL_PREFIX}/Shotcut.app/Contents/Resources/shotcut/)
-  install(DIRECTORY ${CMAKE_SOURCE_DIR}/elements DESTINATION ${CMAKE_INSTALL_PREFIX}/Shotcut.app/Contents/Resources/shotcut/)
+  install(DIRECTORY qml DESTINATION ${CMAKE_INSTALL_PREFIX}/letitedit.app/Contents/Resources/shotcut/)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/filter-sets DESTINATION ${CMAKE_INSTALL_PREFIX}/letitedit.app/Contents/Resources/shotcut/)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/voices DESTINATION ${CMAKE_INSTALL_PREFIX}/letitedit.app/Contents/Resources/shotcut/)
+  install(DIRECTORY ${CMAKE_SOURCE_DIR}/elements DESTINATION ${CMAKE_INSTALL_PREFIX}/letitedit.app/Contents/Resources/shotcut/)
 endif()
 
 if(UNIX AND NOT APPLE)

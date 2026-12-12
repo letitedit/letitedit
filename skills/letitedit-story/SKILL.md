@@ -15,6 +15,8 @@ updated after the first watch (letitedit-rough). The person's brief and referenc
 **Inputs:** `brief.json` (goal, `mode`, `driver`, `feel`, `reference`, deliverables with `target_s`, audience,
 `desired_response`, `must_keep`, `claims`, `ending`, `narration`, `protected`), `log.json`, and the lead mode's
 playbook in letitedit-modes (structure options, pace profile, openings, endings, failures for that kind of video).
+With `research.md` (facts from the web, lines `- F1 | the fact | claim: ... | source | read <date>`): a beat that
+uses one names its id (`facts: ["F2"]`), and its `claim` goes into `brief.json` `claims` exactly as written.
 Record a sub-playbook you follow in `playbook`: `repair` (story-vlog's DIY and repair playbook), `before_after`
 (montage-transformation), or null. letitedit-craft owns the craft used here (S1-S6 spine, P1 and P3 gears, C1 and C6
 scenes, T1-T3 tension). No `mode` in the brief: infer it from the log and the goal, say which, and ask only if two

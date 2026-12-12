@@ -32,9 +32,9 @@ def register(mcp, Image):
                             kind: str | None = None, add: list[str] | None = None, remove: str | None = None,
                             sheet: bool = True) -> list:
         r"""My assets: a folder where the person keeps their own logo, intro, outro, colours, clips, sounds, pictures and fonts
-        (Documents\letitedit\My assets, or `my_assets_dir` in settings.json), the same folder whichever video is open, which
-        stays when letitedit is reinstalled. The person's files are only read; adding copies a file in, removing moves
-        its copy to the folder's hidden .letitedit
+        (Documents\letitedit\My assets, on a Mac Movies/letitedit/My assets, or `my_assets_dir` in settings.json), the same
+        folder whichever video is open, which stays when letitedit is reinstalled. The person's files are only read;
+        adding copies a file in, removing moves its copy to the folder's hidden .letitedit
 emoved.
         - nothing: what is there - per item an id, a ref (`mine:<id>`, which letitedit_assets, styles, pop-ups and
           graphics accept like any asset - licence 'own', no credit line; an edit's `clip` or `image` takes the item's `path`), its kind (logo, intro, outro, clip, sound, picture,

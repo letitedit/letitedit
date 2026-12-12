@@ -1,0 +1,139 @@
+--- a/src/audio/coreaudio/SDL_coreaudio.h
++++ b/src/audio/coreaudio/SDL_coreaudio.h
+@@ -65,6 +65,7 @@
+ #ifdef MACOSX_COREAUDIO
+     AudioDeviceID deviceID;
+     SDL_atomic_t device_change_flag;
++    AudioObjectID output_aggregate; /* letitedit: the output-only device playback goes through, or 0 */
+ #else
+     SDL_bool interrupted;
+     CFTypeRef interruption_listener;
+--- a/src/audio/coreaudio/SDL_coreaudio.m
++++ b/src/audio/coreaudio/SDL_coreaudio.m
+@@ -30,6 +30,7 @@
+ #include "../SDL_sysaudio.h"
+ #include "SDL_coreaudio.h"
+ #include "../../thread/SDL_systhread.h"
++#include <unistd.h> /* letitedit: getpid() */
+ 
+ #define DEBUG_COREAUDIO 0
+ 
+@@ -721,6 +722,13 @@
+         SDL_WaitThread(this->hidden->thread, NULL);
+     }
+ 
++#ifdef MACOSX_COREAUDIO
++    if (this->hidden->output_aggregate != kAudioObjectUnknown) { /* letitedit: after the queue let go of it */
++        AudioHardwareDestroyAggregateDevice(this->hidden->output_aggregate);
++        this->hidden->output_aggregate = kAudioObjectUnknown;
++    }
++#endif
++
+     if (iscapture) {
+         open_capture_devices--;
+     } else {
+@@ -808,6 +816,73 @@
+     return 1;
+ }
+ 
++/* letitedit: playing to a device that also has inputs (a USB headset, many audio interfaces, a virtual Mac's sound
++   card) makes macOS ask for the microphone though nothing records: Core Audio counts every stream of the device the
++   queue plays to, inputs included, whatever API plays (seen on macOS 14 and 26). Playback goes instead through a
++   private multi-output ("stacked") aggregate device wrapping that device, which has output streams only. A device
++   without inputs (a Mac's built-in speakers, HDMI) is used directly, as before. */
++static SDL_bool device_has_input_streams(AudioObjectID devid)
++{
++    const AudioObjectPropertyAddress addr = {
++        kAudioDevicePropertyStreams,
++        kAudioDevicePropertyScopeInput,
++        kAudioObjectPropertyElementMain
++    };
++    UInt32 size = 0;
++    return (AudioObjectGetPropertyDataSize(devid, &addr, 0, NULL, &size) == noErr && size > 0) ? SDL_TRUE : SDL_FALSE;
++}
++
++static AudioObjectID create_output_only_device(CFStringRef devuid)
++{
++    static SDL_atomic_t counter;
++    char uidbuf[96];
++    CFStringRef agguid;
++    CFDictionaryRef sub, desc;
++    CFArrayRef subs;
++    CFNumberRef yes;
++    const int one = 1;
++    AudioObjectID agg = kAudioObjectUnknown;
++    OSStatus result;
++
++    SDL_snprintf(uidbuf, sizeof(uidbuf), "org.libsdl.coreaudio.output-only.%d.%d", (int)getpid(), SDL_AtomicAdd(&counter, 1));
++    agguid = CFStringCreateWithCString(NULL, uidbuf, kCFStringEncodingUTF8);
++    {
++        const void *keys[] = { CFSTR(kAudioSubDeviceUIDKey) };
++        const void *values[] = { devuid };
++        sub = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    }
++    subs = CFArrayCreate(NULL, (const void **)&sub, 1, &kCFTypeArrayCallBacks);
++    yes = CFNumberCreate(NULL, kCFNumberIntType, &one);
++    {
++        const void *keys[] = { CFSTR(kAudioAggregateDeviceNameKey), CFSTR(kAudioAggregateDeviceUIDKey),
++                               CFSTR(kAudioAggregateDeviceSubDeviceListKey), CFSTR(kAudioAggregateDeviceMainSubDeviceKey),
++                               CFSTR(kAudioAggregateDeviceIsPrivateKey), CFSTR(kAudioAggregateDeviceIsStackedKey) };
++        const void *values[] = { CFSTR("SDL output"), agguid, subs, devuid, yes, yes };
++        desc = CFDictionaryCreate(NULL, keys, values, 6, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    }
++    result = AudioHardwareCreateAggregateDevice(desc, &agg);
++    CFRelease(desc);
++    CFRelease(yes);
++    CFRelease(subs);
++    CFRelease(sub);
++    CFRelease(agguid);
++    if (result != noErr) {
++        return kAudioObjectUnknown;
++    }
++    if (device_has_input_streams(agg)) { /* not output-only after all: play to the device itself */
++        AudioHardwareDestroyAggregateDevice(agg);
++        return kAudioObjectUnknown;
++    }
++    return agg;
++}
++
++static void destroy_output_only_device(AudioObjectID agg)
++{
++    if (agg != kAudioObjectUnknown) {
++        AudioHardwareDestroyAggregateDevice(agg);
++    }
++}
++
+ static int assign_device_to_audioqueue(_THIS)
+ {
+     const AudioObjectPropertyAddress prop = {
+@@ -819,10 +894,30 @@
+     OSStatus result;
+     CFStringRef devuid;
+     UInt32 devuidsize = sizeof(devuid);
++    const AudioObjectID previous_aggregate = this->hidden->output_aggregate;
++    this->hidden->output_aggregate = kAudioObjectUnknown;
+     result = AudioObjectGetPropertyData(this->hidden->deviceID, &prop, 0, NULL, &devuidsize, &devuid);
++    if (result != noErr) {
++        destroy_output_only_device(previous_aggregate);
++    }
+     CHECK_RESULT("AudioObjectGetPropertyData (kAudioDevicePropertyDeviceUID)");
++    if (!this->iscapture && device_has_input_streams(this->hidden->deviceID)) {
++        const AudioObjectID agg = create_output_only_device(devuid);
++        if (agg != kAudioObjectUnknown) {
++            CFStringRef agguid = NULL;
++            UInt32 agguidsize = sizeof(agguid);
++            if (AudioObjectGetPropertyData(agg, &prop, 0, NULL, &agguidsize, &agguid) == noErr && agguid != NULL) {
++                CFRelease(devuid);
++                devuid = agguid;
++                this->hidden->output_aggregate = agg;
++            } else {
++                destroy_output_only_device(agg);
++            }
++        }
++    }
+     result = AudioQueueSetProperty(this->hidden->audioQueue, kAudioQueueProperty_CurrentDevice, &devuid, devuidsize);
+     CFRelease(devuid);  /* Release devuid; we're done with it and AudioQueueSetProperty should have retained if it wants to keep it. */
++    destroy_output_only_device(previous_aggregate); /* the queue left it: a new default device, or a failed open */
+     CHECK_RESULT("AudioQueueSetProperty (kAudioQueueProperty_CurrentDevice)");
+     return 1;
+ }

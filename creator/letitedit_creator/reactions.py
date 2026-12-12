@@ -16,7 +16,8 @@ from PIL import Image, ImageSequence
 from . import common, graphics as g
 from .overlay import OverlayWriter
 
-ELEMENTS = common.LETITEDIT_ROOT / "app" / "share" / "shotcut" / "elements"
+ELEMENTS = common.LETITEDIT_ROOT / "app" / ("letitedit.app/Contents/Resources" if common.vconf.IS_MAC else "share") \
+    / "shotcut" / "elements"
 KINDS = ("emojis", "graphics", "text", "transitions", "sounds")
 SOUNDS = ELEMENTS / "sounds"
 AUDIO = (".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aac")

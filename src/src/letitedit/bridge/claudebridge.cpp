@@ -240,13 +240,17 @@ bool ClaudeBridge::start()
     QSaveFile registry(folder + QStringLiteral("/editor.json"));
     if (registry.open(QIODevice::WriteOnly)) {
         QJsonObject entry{{"instance_id", m_instanceId},
-            {"pid", QCoreApplication::applicationPid()}, {"pipe", m_pipeName},
-            {"appdata", Settings.appDataLocation()},
-            {"my_looks", qEnvironmentVariable("LETITEDIT_MY_LOOKS",
-                m_instanceId == "main"
-                    ? QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
-                          .filePath(QStringLiteral("letitedit/My Looks"))
-                    : QDir(Settings.appDataLocation()).filePath(QStringLiteral("My Looks")))}};
+                          {"pid", QCoreApplication::applicationPid()},
+                          {"pipe", m_pipeName},
+                          {"appdata", Settings.appDataLocation()},
+                          {"my_looks",
+                           qEnvironmentVariable("LETITEDIT_MY_LOOKS",
+                                                m_instanceId == "main"
+                                                    ? QDir(aiWorkLocation())
+                                                          .filePath(
+                                                              QStringLiteral("letitedit/My Looks"))
+                                                    : QDir(Settings.appDataLocation())
+                                                          .filePath(QStringLiteral("My Looks")))}};
 #ifndef Q_OS_WIN
         // Linux and macOS: the socket file's full path, which a client connects to (release/linux/LAYOUT.md)
         entry.insert(QStringLiteral("socket"), m_server->fullServerName());

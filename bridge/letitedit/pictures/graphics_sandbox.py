@@ -27,7 +27,7 @@ _SHIPPED = {
     'letterbox.py': 'fd4180cb7554ee6feb1a15e4f124f882f14b8c424e22ef228d729797a1ac3b5a',
     'list_card.py': '3e521861abe6512d86aa4034f8ea78b500e03d293853ca7e6cbbfdf4ddb39fa8',
     'lower_third.py': 'f1bb3b59f878cb0865a7699291674f06888e54d2f6b0b4c9d79cfb32dae7e10b',
-    'popup.py': '16dce331e41e6fdd31d5499f8082447ec8c8b9db32781d2347d6b652f4aee841',
+    'popup.py': '299c58a0339bdcb3cdf75f2c6ea64dbfda3fa1a7686e2180aae6e8a9058947c4',
     'progress_bar.py': 'd71c58eb76defb7009ea6a415e1a64e3feb36b17a6187c6e763310c510dc5296',
     'text_pop.py': 'f5a510e7b7b4aa2b40fe41d7e1ab06302f17d31f2ffd6191f0eb1cd363eec187',
     'title_card.py': '3b7d261c53bc539399686bc256d69f89a840f7923e548f8c14e9c41474ef1294',

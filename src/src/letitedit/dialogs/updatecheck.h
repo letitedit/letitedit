@@ -19,7 +19,8 @@
 #define UPDATECHECK_H
 
 // At most once a day the main profile reads https://letitedit.app/latest.json. Windows reads the
-// top-level release and Linux reads its "linux" object, comparing against its own installed package.
+// top-level release, Linux reads its "linux" object and macOS its "mac" object, each comparing against its own
+// installed package.
 // A newer release adds a quiet status note and a Help menu entry. Preferences and the last check
 // live in <appdata>/update-check.json. Test windows can name a stand-in with LETITEDIT_UPDATE_URL.
 

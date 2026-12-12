@@ -282,7 +282,7 @@ StickersPanel::StickersPanel(MainWindow *window)
     m_searchRun = new LeToolRun(this);
     m_placeRun = new LeToolRun(this);
     m_previewRun = new LeToolRun(this);
-    m_player = new QMediaPlayer(this);
+    m_player = new PreviewPlayer(this);
     m_movie = new QMovie(this);
     m_movie->setScaledSize(QSize(kIcon, kIcon));
     connect(m_movie, &QMovie::frameChanged, this, [this]() {
@@ -292,9 +292,12 @@ StickersPanel::StickersPanel(MainWindow *window)
     });
     m_output = new QAudioOutput(this);
     m_player->setAudioOutput(m_output);
-    connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState s) {
-        m_play->setText(s == QMediaPlayer::PlayingState ? tr("Stop") : tr("Play"));
-    });
+    connect(m_player,
+            &PreviewPlayer::playbackStateChanged,
+            this,
+            [this](QMediaPlayer::PlaybackState s) {
+                m_play->setText(s == QMediaPlayer::PlayingState ? tr("Stop") : tr("Play"));
+            });
     m_debounce = new QTimer(this);
     m_debounce->setSingleShot(true);
     m_debounce->setInterval(280);

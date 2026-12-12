@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from letitedit.core import host  # noqa: E402
+
 from letitedit.sound.av_tools import NO_WINDOW, _decode, _ffmpeg, _gcc_phat, _r
 
 DEFAULTS = {
@@ -1044,7 +1046,7 @@ def _font(size):
     from PIL import ImageFont
     for f in ('segoeui.ttf', 'arial.ttf', 'DejaVuSans.ttf'):
         try:
-            return ImageFont.truetype(f, size)
+            return ImageFont.truetype(host.font_by_name(f), size)
         except OSError:
             continue
     return ImageFont.load_default()

@@ -32,6 +32,11 @@ and their usual folders; builds older than 140 are skipped). `python bridge\moti
 Puppeteer starts the browser with its own temporary profile, so the person's Edge or Chrome windows, profile and
 sign-ins are never touched.
 
+On a Mac the order is the same, with Edge or Chrome from /Applications or ~/Applications. With neither there, the first
+motion clip downloads the pinned chrome-headless-shell (`motion.MAC_SHELL`: 152.0.7977.30 for Apple chips, 97.5 MB from
+Google's own storage, size and SHA-256 checked) into `models/chrome-headless-shell`; an update keeps it, the uninstaller
+removes it, and nothing of it ships in the Mac package.
+
 Measured 30 Oct 2026 (`tools\motion\compare_browsers.py`, all 13 blocks at 540x960 30 fps, 1,953 frames; each run
 drew through ANGLE on Direct3D 11, the GPU HyperFrames' "auto" mode picks on this PC): Edge 156.0.4314.50 and Chrome
 156.0.8078.76 drew the same frames as the pinned headless Chrome 152.0.7977.30, 86% of them bit for bit; the rest

@@ -409,9 +409,14 @@ def cut(project, brief=None):
     f = broll_finding(broll_unused(script, (brief or {}).get('footage') or [], _log_shares(project)))
     if f:
         out.append(f)
-    slim = craft_checks.slivers(script, craft_checks.project_markers(project))
+    markers = craft_checks.project_markers(project)
+    slim = craft_checks.slivers(script, markers)
     out += slim
     facts += f"; {len(slim)} shot(s) under {craft_checks.SLIVER_S:g} s between two cuts"
+    ending = craft_checks.ending_flash(script, markers)       # #132: a split second of another shot at the very end
+    out += ending
+    if ending:
+        facts += f"; the last shot is on screen for {ending[0]['t1'] - ending[0]['at']:.2f} s"
     return {'findings': [{k: v for k, v in x.items() if k not in ('t1', 'fix')} for x in out], 'facts': facts,
             'measured_by': 'the timing map\'s motion lane on the source range of each visible shot, the cut\'s '
                            'cached words, and the visible shots\' lengths'}

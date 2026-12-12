@@ -19,6 +19,7 @@
 #define CONNECTAI_H
 
 #include <QDateTime>
+#include <QJsonObject>
 #include <QString>
 
 #include <functional>
@@ -28,10 +29,11 @@ class QObject;
 class QProgressDialog;
 
 // letitedit "Connect your AI": letitedit works through the AI subscription the person already has - Claude (Claude
-// Code) or ChatGPT (Codex). This finds either CLI wherever it was installed, checks the tool environment, picks the
-// one the chat panel uses, can also give the person's own Claude Code and Codex the letitedit tools and skills, and
-// tests the connection with one small real request. Config folders follow the CLIs' own CLAUDE_CONFIG_DIR and
-// CODEX_HOME.
+// Code), ChatGPT (Codex) or a connector AI from the list (Antigravity). Its window has one card per AI (the approved
+// design, #158): the status each AI's own program gives (installed, signed in, plan, update), one button for the next
+// step, and a gear with the program's version, Reconnect tools (the letitedit tools and skills for the person's own
+// Claude Code and Codex), Stop using in letitedit and Sign out. Test sends one small real request. Config folders
+// follow the CLIs' own CLAUDE_CONFIG_DIR and CODEX_HOME.
 namespace ConnectAi {
 
 QString claudeExe();
@@ -99,6 +101,22 @@ Status status(const QString &engine);
 void record(const QString &engine, bool ok, const QString &text);
 // "ready, tested today at 14:02" / "installed, not tested yet" / "needs attention: ..." in plain words.
 QString statusWords(const Status &status);
+
+// The last answer about an AI from its own program (bridge/app_tools.py ai-status, kept in the chat's folder as
+// ai-status/<id>.json): installed, version, latest, update ("", "available" or "needed"), signed_in (true, false or
+// null when it can't tell), plan and models. Empty before the first.
+QJsonObject savedStatus(const QString &engine);
+// Asks the AI's program again, in the background: no model, no allowance. models: a connector AI is also started once to read
+// the models it is offered now (about 15 s). done gets the answer, or {} when there was none.
+void refreshStatus(const QString &engine,
+                   QObject *context,
+                   bool models,
+                   const std::function<void(const QJsonObject &)> &done);
+// For the chat's menus: Claude Code's model list read again in the background when the saved one is an hour old (Codex
+// keeps its own; a connector AI's is saved by every chat start). done runs when a new list arrived.
+void refreshModelsIfOld(const QString &engine, QObject *context, const std::function<void()> &done);
+// "Stop using in letitedit" was chosen for this AI (panel.json "ais_off"): letitedit's chat and runs leave it out.
+bool switchedOff(const QString &engine);
 
 void show(MainWindow *window);
 // Adds "Connect Your AI..." to the AI menu.

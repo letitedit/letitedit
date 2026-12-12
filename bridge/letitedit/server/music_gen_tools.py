@@ -8,14 +8,18 @@ import json
 
 import letitedit.sound.music_gen as music_gen
 
-DOC = """Instrumental music written on this PC by ACE-Step 1.5 (MIT; the 2B turbo model, DiT-only, 48 kHz stereo) to a
-text description, then cut and joined on its own beats and bars (av_tools.fit_music, as letitedit_fit_music) to a length
-or to hit times. Nothing is uploaded. It runs on an NVIDIA card of 6 GB or more (letitedit_hardware says whether on this PC's); 6 GB is proven under a
-memory cap on an 8 GB card. With every model kept on the card 7.6 GB of it is used; on a card of 8 GB or less, or with
-too little of a bigger one free, the models wait in RAM between their steps: 6.1 GB at the peak with the music model
-left on the card (4-5 s per 30 s take), 3.2 GB (90 s 3.4, 180 s 4.0) with it moved in two halves (6-8 s); the same
-samples either way. The first load is 10-35 s. Up to 12 GB of the PC's RAM (19 GB committed) while it runs, all measured on an RTX 2070 SUPER.
-Other local models move to RAM first.
+DOC = """Instrumental music written on this PC by ACE-Step 1.5 (MIT; 48 kHz stereo) to a text description, then cut
+and joined on its own beats and bars (av_tools.fit_music, as letitedit_fit_music) to a length or to hit times. Nothing
+is uploaded. letitedit_hardware's line "music made here" says which engine runs here and how long it takes:
+- native (ACE-Step's planner writes the music's plan, then the turbo model plays it; audio.cpp): any PC with the
+  memory, on its processor. On a 4-thread processor with 16 GB (no graphics card): about 6 minutes
+  per 30 s of music, up to 7.7 GB of RAM (8.4 GB committed); with 17 GB or more free it takes the faster way, about
+  4 minutes and 11.8 GB. Its files (about 5.8 GB) download on first use; a take
+  whose music is short is looped on its bars rather than made again. A run starts only with
+  that much memory free (else a plain refusal: close programs, or use a library song or a written score).
+- python (the turbo model without the planner): PCs already set up with an NVIDIA card of 6 GB or more and 24 GB of
+  RAM: 4-8 s per 30 s take after a first load of 10-35 s, up to 12 GB of RAM (19 GB committed), measured on an RTX
+  2070 SUPER. Other local models move to RAM first.
 
 description: what the music is (genre, instruments, mood, energy...; up to 512 characters).
 length: seconds (default: the project's length with project=, else 30). bpm (30-300), key ('E minor', ...),
@@ -33,7 +37,9 @@ project: a .mlt; files then go to <project folder>\\made (else C:\\LetItEdit\\ca
 (.wav 32-bit float, .flac, .mp3, .m4a, .ogg).
 Returns: file, raw_file (the whole take, kept for refitting), length_s, bpm_asked and bpm (measured), pulse, beats,
 downbeats and sections of the file, fit (pieces, joints, hits with where each landed), alignment (per cut: nearest
-beat and downbeat and their offsets), model, licence, settings (every value used), timings, GPU use. Files are named
+beat and downbeat and their offsets), model, licence, settings (every value used, engine, lm: the planner used),
+timings, GPU use, memory (native: the run's peak RAM and committed memory), warning (native: how long it took to
+expect). A silent take is made once more with another seed (not when seed is given). Files are named
 'generated-music-...' with 'Generated music' metadata and a sidecar .json. A take with the same description and
 settings is reused from the cache (cached: true)."""
 

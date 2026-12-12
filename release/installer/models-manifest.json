@@ -16,6 +16,8 @@
   "models\\realesrgan\\SOURCE.md",
   "models\\scunet\\SOURCE.md",
   "models\\torch\\SOURCE.md",
+  "release\\installer\\records\\audiocpp-ace-step-SOURCE.md",
+  "release\\installer\\records\\audiocpp-engine-SOURCE.md",
   "release\\installer\\records\\ffmpeg-vidstab-SOURCE.md",
   "release\\installer\\records\\review-speech-SOURCE.md",
   "release\\installer\\records\\whisper-large-v3-turbo-SOURCE.md",
@@ -523,141 +525,141 @@
    ],
    "record": "models\\ace-step-1.5\\SOURCE.md",
    "revision": "19671f406d603126926c1b7e2adc169acbcade22",
-   "licence": "MIT - https://huggingface.co/ACE-Step/Ace-Step1.5 (license mit); code: https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE (MIT, pyproject license MIT); Qwen3-Embedding-0.6B inside is Apache-2.0 (https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)",
-   "origin": "https://huggingface.co/ACE-Step/Ace-Step1.5",
+   "licence": "MIT - https://huggingface.co/ACE-Music/Ace-Step1.5 (license mit); code: https://github.com/ACE-Music/ACE-Step-1.5/blob/main/LICENSE (MIT, pyproject license MIT); Qwen3-Embedding-0.6B inside is Apache-2.0 (https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)",
+   "origin": "https://huggingface.co/ACE-Music/Ace-Step1.5",
    "files": [
     {
      "path": ".gitattributes",
      "bytes": 1740,
      "sha256": "0a013ab5b4ca453b13b3a7b68978a2d5364eb956d2bac03d4e63225f274a6d68",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/.gitattributes"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/.gitattributes"
     },
     {
      "path": "README.md",
      "bytes": 5496,
      "sha256": "69d69b89e313706b93b420b13aa6232259b207a1cd19b0b70358d166e8e451a0",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/README.md"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/README.md"
     },
     {
      "path": "config.json",
      "bytes": 1968,
      "sha256": "74745ff704ea49164c3d2d1c99fc0670f3fc635a869f0aec2d1311e6a52d400a",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/config.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/config.json"
     },
     {
      "path": "acestep-v15-turbo/config.json",
      "bytes": 1968,
      "sha256": "74745ff704ea49164c3d2d1c99fc0670f3fc635a869f0aec2d1311e6a52d400a",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/config.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/config.json"
     },
     {
      "path": "acestep-v15-turbo/configuration_acestep_v15.py",
      "bytes": 212,
      "sha256": "5f15aa79fe793bba3c00b6992dd193a269954950603d5031ecd7703b0fa69da1",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/configuration_acestep_v15.py"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/configuration_acestep_v15.py"
     },
     {
      "path": "acestep-v15-turbo/model.safetensors",
      "bytes": 4787825604,
      "sha256": "3f6e0797fad420a39bd33979eb6e840e30989e34a3794e843d23b60ec6e422d7",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/model.safetensors"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/model.safetensors"
     },
     {
      "path": "acestep-v15-turbo/modeling_acestep_v15_turbo.py",
      "bytes": 108712,
      "sha256": "71b22e01b490bd9e149e4c0c5da2e1f512126f3ab3316e0ae97779af84d19512",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/modeling_acestep_v15_turbo.py"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/modeling_acestep_v15_turbo.py"
     },
     {
      "path": "acestep-v15-turbo/silence_latent.pt",
      "bytes": 3841215,
      "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/silence_latent.pt"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/acestep-v15-turbo/silence_latent.pt"
     },
     {
      "path": "Qwen3-Embedding-0.6B/added_tokens.json",
      "bytes": 707,
      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/added_tokens.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/added_tokens.json"
     },
     {
      "path": "Qwen3-Embedding-0.6B/chat_template.jinja",
      "bytes": 4116,
      "sha256": "87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/chat_template.jinja"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/chat_template.jinja"
     },
     {
      "path": "Qwen3-Embedding-0.6B/config.json",
      "bytes": 1359,
      "sha256": "bb23c1607cfe059a58d8f0196cf1cebb52082b1056b8e358a579da80a5759420",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/config.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/config.json"
     },
     {
      "path": "Qwen3-Embedding-0.6B/merges.txt",
      "bytes": 1671853,
      "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/merges.txt"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/merges.txt"
     },
     {
      "path": "Qwen3-Embedding-0.6B/model.safetensors",
      "bytes": 1191586416,
      "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/model.safetensors"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/model.safetensors"
     },
     {
      "path": "Qwen3-Embedding-0.6B/special_tokens_map.json",
      "bytes": 613,
      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/special_tokens_map.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/special_tokens_map.json"
     },
     {
      "path": "Qwen3-Embedding-0.6B/tokenizer.json",
      "bytes": 11423705,
      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/tokenizer.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/tokenizer.json"
     },
     {
      "path": "Qwen3-Embedding-0.6B/tokenizer_config.json",
      "bytes": 5404,
      "sha256": "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/tokenizer_config.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/tokenizer_config.json"
     },
     {
      "path": "Qwen3-Embedding-0.6B/vocab.json",
      "bytes": 2776833,
      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/vocab.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/Qwen3-Embedding-0.6B/vocab.json"
     },
     {
      "path": "vae/config.json",
      "bytes": 425,
      "sha256": "14e019904df567f26df750317a70e2bd08f9f8f3c40ff4a24c97d1cd3f20ccd2",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/vae/config.json"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/vae/config.json"
     },
     {
      "path": "vae/diffusion_pytorch_model.safetensors",
      "bytes": 337431388,
      "sha256": "da17edb604c40deaf09e9b24974e590d1ca83a374070e5d0884cfa4bed9a99b0",
      "hash_source": "record",
-     "url": "https://huggingface.co/ACE-Step/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/vae/diffusion_pytorch_model.safetensors"
+     "url": "https://huggingface.co/ACE-Music/Ace-Step1.5/resolve/19671f406d603126926c1b7e2adc169acbcade22/vae/diffusion_pytorch_model.safetensors"
     }
    ],
    "size_bytes": 6336689734,
@@ -676,12 +678,12 @@
    "dest": "models/ace-step-1.5-code",
    "layout": "single",
    "record": "models\\ace-step-1.5-code\\SOURCE.md",
-   "licence": "MIT (https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE).",
-   "origin": "https://github.com/ace-step/ACE-Step-1.5/archive/ca1e85fe9430179831e6bc6be790c332190a3866.zip",
+   "licence": "MIT (https://github.com/ACE-Music/ACE-Step-1.5/blob/main/LICENSE).",
+   "origin": "https://github.com/ACE-Music/ACE-Step-1.5/archive/ca1e85fe9430179831e6bc6be790c332190a3866.zip",
    "files": [
     {
      "path": "ACE-Step-1.5-ca1e85f.zip",
-     "url": "https://github.com/ace-step/ACE-Step-1.5/archive/ca1e85fe9430179831e6bc6be790c332190a3866.zip",
+     "url": "https://github.com/ACE-Music/ACE-Step-1.5/archive/ca1e85fe9430179831e6bc6be790c332190a3866.zip",
      "bytes": 9148700,
      "sha256": "108e45dffc7eb62af98d781c4159aa63a2b7a241186734e3e065279da7fc198d",
      "hash_source": "record",
@@ -690,6 +692,102 @@
    ],
    "size_bytes": 9148700,
    "size_text": "8.7 MB"
+  },
+  {
+   "id": "audiocpp-engine",
+   "title": "audio.cpp v0.9.7 sound engine",
+   "features": [
+    "music made here (letitedit_music_make, native engine)"
+   ],
+   "tiers": [
+    "gpu8",
+    "gpu4",
+    "cpu"
+   ],
+   "env": null,
+   "dest": "models/audiocpp-v0.9.7",
+   "layout": "single",
+   "record": "release\\installer\\records\\audiocpp-engine-SOURCE.md",
+   "licence": "Apache-2.0 (https://github.com/0xShug0/audio.cpp/blob/v0.9.7/LICENSE; LICENSE is in the archive). ggml inside: MIT.",
+   "origin": "https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.7",
+   "files": [
+    {
+     "path": "audio-v0.9.7-bin-windows-x64-cpu-portable.zip",
+     "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-windows-x64-cpu-portable.zip",
+     "bytes": 38205663,
+     "sha256": "d6eb194ad9e009d962ac0274825bb042e12d9db82976ca992d6c27cbc6bd078f",
+     "hash_source": "record",
+     "extract_to": ".",
+     "unpacked": "audiocpp_cli.exe"
+    }
+   ],
+   "size_bytes": 38205663,
+   "size_text": "36.4 MB",
+   "linux": {
+    "origin": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz",
+    "size_bytes": 73750946,
+    "size_text": "70.3 MB",
+    "files": [
+     {
+      "path": "audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz",
+      "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz",
+      "bytes": 73750946,
+      "sha256": "32b0e038296de3ebc4aff83d8b24d8cea4f620c9a7420cfacf1914895d7027f5",
+      "hash_source": "GitHub release digest, checked on the downloaded file (#179)",
+      "extract_to": ".",
+      "unpacked": "audiocpp_cli"
+     }
+    ]
+   },
+   "macos": {
+    "origin": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-macos-arm64-metal.tar.gz",
+    "size_bytes": 42090031,
+    "size_text": "40.1 MB",
+    "files": [
+     {
+      "path": "audio-v0.9.7-bin-macos-arm64-metal.tar.gz",
+      "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/audio-v0.9.7-bin-macos-arm64-metal.tar.gz",
+      "bytes": 42090031,
+      "sha256": "10a56675e169c68a3c61fbf87d9243e3cb549352e74babc919cdf93ab86f215f",
+      "hash_source": "GitHub release digest (T67)",
+      "extract_to": ".",
+      "unpacked": "audiocpp_cli"
+     }
+    ]
+   }
+  },
+  {
+   "id": "audiocpp-ace-step-1.5-turbo-q8",
+   "title": "ACE-Step 1.5 turbo with its planner (audio.cpp GGUF, Q8_0)",
+   "features": [
+    "music made here (letitedit_music_make, native engine)"
+   ],
+   "tiers": [
+    "gpu8",
+    "gpu4",
+    "cpu"
+   ],
+   "env": null,
+   "dest": "models/audiocpp-models/ACE-Step1.5-GGUF/turbo",
+   "layout": "single",
+   "requires": [
+    "audiocpp-engine"
+   ],
+   "record": "release\\installer\\records\\audiocpp-ace-step-SOURCE.md",
+   "revision": "680397a54fcb7164b8bbcbb6c124b15f225f0806",
+   "licence": "MIT (ACE-Step 1.5 code and weights: https://huggingface.co/ACE-Music/Ace-Step1.5, https://github.com/ACE-Music/ACE-Step-1.5/blob/main/LICENSE); the Qwen3-Embedding-0.6B text encoder inside is Apache-2.0 (https://huggingface.co/Qwen/Qwen3-Embedding-0.6B). audio.cpp's own list: docs/model_licenses.md, `ace_step`, MIT, commercial use yes.",
+   "origin": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+   "files": [
+    {
+     "path": "ace-step-1.5-turbo-q8_0.gguf",
+     "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/680397a54fcb7164b8bbcbb6c124b15f225f0806/ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf",
+     "bytes": 6185468096,
+     "sha256": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63",
+     "hash_source": "record"
+    }
+   ],
+   "size_bytes": 6185468096,
+   "size_text": "5.8 GB"
   },
   {
    "id": "dots-tts-soar",

@@ -9,15 +9,16 @@
  * folder, C:/LetItEdit on the build PC.
  */
 
-#include "letitedit/workspace/panelwheel.h"
-#include <QComboBox>
 #include "letitedit/chat/aichatpanel.h"
-#include "letitedit/panels/mystyle.h"
 #include "letitedit/chat/aichatsettings.h"
-#include "letitedit/chat/newvideotools.h"
 #include "letitedit/chat/aicodexprobe.h"
+#include "letitedit/chat/newvideotools.h"
 #include "letitedit/chat/stagesessionsline.h"
+#include "letitedit/mac/macwords.h"
+#include "letitedit/panels/mystyle.h"
+#include "letitedit/workspace/panelwheel.h"
 #include "util.h"
+#include <QComboBox>
 
 #include <QStandardPaths>
 
@@ -1563,9 +1564,13 @@ static void aiChatAssistantMessage(AiChat *c, const QJsonObject &msg)
     }
     if (!aiEngineIsConnector(c->engine) && (text.contains(QLatin1String("Not logged in")) || text.contains(QLatin1String("/login")))) {
         c->live = -1;
-        aiChatAdd(c, QStringLiteral("error"),
-                  QStringLiteral("Claude Code on this PC isn't signed in yet. Click \"Sign in\": a window opens with "
-                                 "Claude Code; type /login there and finish in the browser. Then send your message again."));
+        aiChatAdd(c,
+                  QStringLiteral("error"),
+                  letitedit::onThisComputer(
+                      QStringLiteral("Claude Code on this PC isn't signed in yet. Click \"Sign "
+                                     "in\": a window opens with "
+                                     "Claude Code; type /login there and finish in the browser. "
+                                     "Then send your message again.")));
         c->signIn->show();
         text.clear();
     }
@@ -2782,7 +2787,7 @@ bool aiVoiceWriteWav(const QByteArray &pcm, const QAudioFormat &f, const QString
 
 static void aiVoiceTranscribe(AiChat *c, const QString &wav, bool remove)
 {
-    aiVoiceSetStatus(c, QStringLiteral("Transcribing on this PC..."));
+    aiVoiceSetStatus(c, letitedit::onThisComputer(QStringLiteral("Transcribing on this PC...")));
     aiVoiceSend(c, QJsonObject{{"cmd", "transcribe"}, {"wav", QDir::toNativeSeparators(wav)}, {"delete", remove}});
 }
 
@@ -3184,8 +3189,12 @@ void aiChatPickEngine(AiChat *c, const QString &engine)
     }
     const QString name = aiEntry(engine).value("picker").toObject().value("label").toString(engine);
     if (!aiEngineHere(aiChatSettings(), engine))
-        aiChatAdd(c, QStringLiteral("note"), QStringLiteral("(%1 isn't on this PC yet: Menu > AI > Connect Your AI shows "
-                                                            "how to get it)").arg(ConnectAi::programName(engine)));
+        aiChatAdd(c,
+                  QStringLiteral("note"),
+                  letitedit::onThisComputer(
+                      QStringLiteral("(%1 isn't on this PC yet: Menu > AI > Connect Your AI shows "
+                                     "how to get it)"))
+                      .arg(ConnectAi::programName(engine)));
     else if (c->busy)
         aiChatAdd(c, QStringLiteral("note"), QStringLiteral("Your next message goes to %1 in a new chat.").arg(name));
     QTimer::singleShot(0, c->dock, [c]() { aiChatRefreshChoices(c); }); // not inside the menu item's own signal
@@ -3244,6 +3253,10 @@ static void aiChatRefreshChoices(AiChat *c)
     if (!c->engineButton)
         return;
     aiChatDiscoverCodexModels(c);
+    // Claude Code's and a connector AI's model lists, read again from the program when old (#158)
+    ConnectAi::refreshModelsIfOld(aiChatEngineId(aiChatSettings()), c->dock, [c]() {
+        QTimer::singleShot(0, c->dock, [c]() { aiChatRefreshChoices(c); });
+    });
     const QJsonObject s = aiChatSettings();
     const QString engineNow = aiChatEngineId(s);
     const QString starKey = QStringLiteral("default_%1_model").arg(engineNow);
@@ -3416,8 +3429,11 @@ static void aiChatCheckSignIn(AiChat *c)
             c->terminalNotice->show();
         } else if (answer == 0) {
             c->signedOutShown = true;
-            c->terminalNotice->setText(QStringLiteral("%1 on this PC isn't signed in. Click \"Sign in\" and finish there.")
-                                           .arg(ConnectAi::programName(engine)));
+            c->terminalNotice->setText(
+                letitedit::onThisComputer(
+                    QStringLiteral(
+                        "%1 on this PC isn't signed in. Click \"Sign in\" and finish there."))
+                    .arg(ConnectAi::programName(engine)));
             c->terminalNotice->show();
             c->signIn->show();
         } else if (c->signedOutShown) {
@@ -3729,8 +3745,9 @@ static QHBoxLayout *aiChatBuildChoiceRow(AiChat *c, QWidget *panel)
     choices->addStretch(1);
     aiChatBuildSettingsMenu(c, panel);
     choices->addWidget(c->modeButton);
-    c->engineButton->setToolTip(QStringLiteral("Which AI you talk to: letitedit runs your own program on this PC, on your "
-                                               "own plan. Switching starts a new conversation."));
+    c->engineButton->setToolTip(letitedit::onThisComputer(
+        QStringLiteral("Which AI you talk to: letitedit runs your own program on this PC, on your "
+                       "own plan. Switching starts a new conversation.")));
     c->effortButton->setToolTip(QStringLiteral("How hard the AI thinks before it answers. Higher effort is smarter but "
                                                "slower and uses more of your plan. A change applies from your next "
                                                "message and keeps the conversation."));
@@ -3872,9 +3889,10 @@ static void aiChatBuildTalk(AiChat *c, MainWindow *window, QWidget *panel)
     const QJsonObject voice = aiVoiceSettings();
     c->talk = new QPushButton(QStringLiteral("Hold to talk"), panel);
     c->talk->setObjectName(QStringLiteral("aiChatTalk"));
-    c->talk->setToolTip(QStringLiteral("The microphone records only while this (or its key) is held; the recording is "
-                                       "transcribed on this PC and deleted, then sent like a typed message. The reply "
-                                       "is read aloud. Menu > Help > Actions and Shortcuts changes the key."));
+    c->talk->setToolTip(letitedit::onThisComputer(QStringLiteral(
+        "The microphone records only while this (or its key) is held; the recording is "
+        "transcribed on this PC and deleted, then sent like a typed message. The reply "
+        "is read aloud. Menu > Help > Actions and Shortcuts changes the key.")));
     c->talk->setVisible(voice.value("enabled").toBool(true));
     c->recordLimit = new QTimer(c->dock);
     c->recordLimit->setSingleShot(true);

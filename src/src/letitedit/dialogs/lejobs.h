@@ -39,7 +39,13 @@ inline int leThreads()
 inline QString leRenderLockPath()
 {
     const QString own = qEnvironmentVariable("LETITEDIT_RENDER_LOCK");
-    return !own.isEmpty() ? QDir::fromNativeSeparators(own) : QDir::homePath() + QStringLiteral("/Videos/render.lock");
+#ifdef Q_OS_MAC
+    const QString usual = QDir::homePath()
+                          + QStringLiteral("/Movies/render.lock"); // a Mac has no Videos folder
+#else
+    const QString usual = QDir::homePath() + QStringLiteral("/Videos/render.lock");
+#endif
+    return !own.isEmpty() ? QDir::fromNativeSeparators(own) : usual;
 }
 
 // The command that runs program under the lock: python render_lock.py run --name ... -- program args. Empty when the

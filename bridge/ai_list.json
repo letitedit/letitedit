@@ -18,14 +18,14 @@
       ],
       "reinstall": "open a terminal and run: npm install -g @anthropic-ai/claude-code (or follow https://docs.claude.com/en/docs/claude-code/setup)",
       "editing_tools": {
-        "_about": "Claude Code's own tools in an editing session (New video's chat, a Studio job), when the switch is on (settings.json editing_builtins_off, or LETITEDIT_EDITING_BUILTINS_OFF). Kept: keep. Off: drop, plus every other tool the probe saw this PC's Claude Code offer (ai_clis.probe_editing_tools, cached beside the chat's history as claude-tools.json). shell_fallback is Claude Code's shell on a Windows PC without Git Bash: it is turned off only when the probe saw Bash offered. ai_clis.py and the editor's newvideotools.h read this.",
+        "_about": "Claude Code's own tools in an editing session (New video's chat, a Studio job), when the switch is on (settings.json editing_builtins_off, or LETITEDIT_EDITING_BUILTINS_OFF). Kept: keep. Off: drop, plus every other tool the probe saw this PC's Claude Code offer (ai_clis.probe_editing_tools, cached beside the chat's history as claude-tools.json). shell_fallback is Claude Code's shell on a Windows PC without Git Bash: it is turned off only when the probe saw Bash offered. ai_clis.py and the editor's newvideotools.h read this. Web search and page reading are kept: the AI may research whenever the person is talking to it, mid-edit included; New video's unattended steps turn them off in claude_session.command, except its own research step (web_research.py).",
         "flag": "--disallowedTools",
-        "keep": ["Bash", "Read", "Write", "Edit", "Grep", "Glob", "Skill", "ToolSearch"],
+        "keep": ["Bash", "Read", "Write", "Edit", "Grep", "Glob", "Skill", "ToolSearch", "WebSearch", "WebFetch"],
         "shell_fallback": "PowerShell",
         "drop": ["Agent", "Task", "Workflow", "ScheduleWakeup", "ListAgents", "ReportFindings", "SendMessage", "TaskStop",
                  "TaskOutput", "Monitor", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification",
                  "EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode", "AskUserQuestion", "DesignSync",
-                 "NotebookEdit", "TodoWrite", "WebSearch", "WebFetch"]
+                 "NotebookEdit", "TodoWrite"]
       },
       "routing": {
         "_about": "Auto model routing within this AI: the model and effort for each role when the person's model choice is Auto (saved as \"auto\"), or when they never chose one and the switch is on (settings.json auto_routing; LETITEDIT_AUTO_ROUTING wins). plan: story, rough cut, fine-cut decisions, the critic and the chat; routine: mechanical finishing. A saved effort is kept for plan, and routine never thinks harder than plan. max: every role, when the gear's Max on every stage is on (panel.json routing_max). A model outside model_pattern is never used: Auto never leaves this AI. ai_clis.py and the editor's aichatsettings.cpp read this.",
@@ -99,6 +99,23 @@
         {"value": "high", "label": "High", "button": "High thinking", "tip": "More careful, for bigger edits"},
         {"value": "xhigh", "label": "Extra high", "button": "Extra high thinking", "tip": "The most careful; not every model offers it"}
       ],
+      "routing": {
+        "_about": "As Claude's routing above: Hydrogen plans (the story, the cuts, the review and the chat), Neon does routine finishing. The models are the list's fallback names; what the account is offered decides (acp_client.choose picks the nearest).",
+        "model_pattern": "^gemini-[a-z0-9.-]+$",
+        "roles": {"plan": {"model": "gemini-4-hydrogen", "effort": "medium"}, "routine": {"model": "gemini-4-neon", "effort": "medium"}},
+        "max": {"model": "gemini-4-hydrogen", "effort": "xhigh"},
+        "auto": {"label": "Auto (letitedit picks)", "button": "Auto", "tip": "letitedit picks the model for each step: Hydrogen for the story, the cuts, the review and this chat; Neon for routine finishing. Your thinking choice applies to Hydrogen. Always Gemini on your Google account."}
+      },
+      "connect_notice": {
+        "link": "Google account & data notice",
+        "title": "Before you use Antigravity",
+        "paragraphs": [
+          "Google’s terms say using another app to reach Antigravity can put your account at risk.",
+          "Google receives your requests, video transcripts and preview pictures. It may use them to improve its products. Human reviewers may read them and keep copies for up to 18 months. You can opt out in Google’s Antigravity settings.",
+          "On the free plan, your allowance can run out mid-video. You may wait up to about a week to continue."
+        ],
+        "accept": "I have read and accept this notice."
+      },
       "can": {"chat": true, "terminal": false, "background": false, "draw": true},
       "tool_call_limit_s": 180
     }
