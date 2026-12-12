@@ -34,6 +34,23 @@ To update, run the new package with the same install folder.
 You need a 64-bit Intel or AMD desktop, 4 GB of free space and internet access for the Python tools.
 The package has been tested on Ubuntu 22.04, 24.04 and 26.04, and on Fedora 41.
 
+## Install on Mac
+
+Download [letitedit for Mac with Apple chips (v1.0.0-beta-20261212.1)](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg) (if Safari asks whether to allow downloads, click
+**Allow**). Open it, drag **letitedit** onto **Applications**, then eject the letitedit disk (while it is open,
+**Open Anyway** can keep failing). This beta isn't signed by Apple yet, so the first open from Applications needs one
+confirmation:
+
+- **macOS 15 and newer:** open letitedit. At "letitedit" Not Opened, click **Done**. Open **System Settings >
+  Privacy & Security**, scroll down to "letitedit" was blocked to protect your Mac, and click **Open Anyway**. Click
+  **Open Anyway** again, then enter your Mac's password and click **OK**.
+- **macOS 14:** Control-click letitedit in Applications and choose **Open**. If the message has only **OK**, click it
+  and do it once more. When the message has an **Open** button, click **Open**.
+
+You need a Mac with an Apple chip (M1 or newer), macOS 14 or newer, about 2 GB of free space and internet access the
+first time it opens. To update, drag the new version onto Applications and choose **Replace**. macOS asks once more,
+the same way.
+
 <p align="center">
   <img src=".github/media/finished-short.jpg" alt="Six frames from a Short made in letitedit: word-pop captions, emoji and a drawn explainer scene" width="820">
   <br><sub>Frames from a Short letitedit made from a folder of phone clips, in the Word-pop Look.</sub>
@@ -151,6 +168,7 @@ The Windows download is **`v1.0.0-beta-20261211.1`**. Linux package availability
 |---|---|---|
 | Windows editor, chat and New video | Available; Claude Code, Codex or Antigravity | A code-signed installer |
 | Linux package (x86-64) | Available in [v1.0.0-beta-20261212.2](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-x86_64.run) | Antigravity |
+| Mac package (Apple chips, macOS 14 or newer) | Available in [v1.0.0-beta-20261212.1](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg) | Antigravity, an Apple-signed app |
 | Looks | 18 on Windows and Linux, plus the ones you learn | |
 | MCP, Python tools and Studio CLI | Available on Windows and Linux; AI edits without a window use Claude Code or Codex | Antigravity without a window |
 | Sandbox for AI-written code | Not in this beta | Planned |

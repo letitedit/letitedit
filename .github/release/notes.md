@@ -1,75 +1,81 @@
-letitedit 1.0.0-beta-20261212.2 for **Linux x86-64** is a free video editor you can use with your own AI.
-The Linux package has been tested on Ubuntu 22.04, 24.04 and 26.04, and on Fedora 41.
+letitedit 1.0.0-beta-20261212.1 for **Mac with Apple chips** (M1 or newer) is a free video editor you can use with your own AI.
+It needs macOS 14 Sonoma or newer. This first Mac beta is not signed by Apple yet, so macOS asks you to confirm it once.
 
 ### Install
 
-1. Download **[letitedit-1.0.0-beta-20261212.2-linux-x86_64.run](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-x86_64.run)** (556 MB).
-   To verify it, download the matching `.sha256` file and run `sha256sum -c letitedit-1.0.0-beta-20261212.2-linux-x86_64.run.sha256` in the same folder.
-   SHA-256: `e57e76646da7402b73901eeaa6d42a4c8a825754760341f1189c90ec2545661d`. All release files are also listed in `SHA256SUMS.txt`.
-2. Run `sh letitedit-1.0.0-beta-20261212.2-linux-x86_64.run` as your normal user. Allow 4 GB of free space and an internet connection while the installer sets up Python.
-3. Open **letitedit** from your app menu or run `letitedit`. The default installation folder is `~/.local/share/letitedit`.
+1. Download **[letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg)** (535 MB).
+   To verify it, download the matching `.sha256` file and run `shasum -a 256 -c letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg.sha256` in Terminal, in the
+   same folder. SHA-256: `f82b4d889e8800d6c3afcc15b904cead960e45abe551fbf0d883beeeddcb7228`. All release files are also listed in `SHA256SUMS.txt`.
+2. Open the downloaded file and drag **letitedit** onto **Applications**. (If Safari asks whether to allow downloads
+   from the site, click **Allow** first.) Then eject the letitedit disk (the eject button beside it in Finder's
+   sidebar): while it is still open, **Open Anyway** in step 3 can keep failing.
+3. Open **letitedit** from Applications. macOS stops it the first time, because this beta isn't signed by Apple yet:
+   - **macOS 15 Sequoia and newer:** a message says "letitedit" Not Opened: Apple could not verify "letitedit" is
+     free of malware. Click **Done** (not Move to Trash). Open **System Settings > Privacy & Security** and scroll
+     down to **Security**, where it says "letitedit" was blocked to protect your Mac. Click **Open Anyway**. In
+     Open "letitedit"?, click **Open Anyway** again, then enter your Mac's password and click **OK**.
+   - **macOS 14 Sonoma:** Control-click (or right-click) **letitedit** in Applications and choose **Open**. macOS
+     may first check it for up to a minute. If the message ("letitedit" can't be opened because Apple cannot check
+     it for malicious software) has only **OK**, click **OK** and Control-click **Open** once more. When the message
+     has an **Open** button, click **Open**.
 
-To use another folder, add `--dir <folder>` when installing. To update, run the new package with the same folder.
-The installer checks the replacement and keeps your previous version.
+   You do this once for each version you download. After that letitedit opens like any other app.
+4. The first time it opens, letitedit sets up its AI tools in the background (one to two minutes on a fast
+   connection; it needs the internet and about 3 GB of free space). You can edit by hand while it does.
+5. macOS should ask whether letitedit may use the microphone only when you press Record for a voiceover. If it asks
+   at another time, you can click **Don't Allow**: letitedit records only when you press Record. To record a
+   voiceover later, allow it in **System Settings > Privacy & Security > Microphone**.
 
-### New since the last Linux beta
+letitedit keeps its tools in `~/Library/Application Support/letitedit` and your videos in `~/Movies/letitedit`.
+To update, download the new version and drag it onto Applications, choosing **Replace**; macOS asks for step 3 once
+more. Your settings, videos and downloaded models stay.
 
-- **Your PC can make music now, with no graphics card.** Ask for AI-made music and letitedit runs ACE-Step 1.5 on the processor: about 4 to 9 minutes for 30 seconds of music on a PC with 16 GB of memory, after a one-time 5.8 GB download. It says how long it will take before it starts. If the processor or the free memory can't do it, your AI uses a song or writes a score instead and says why.
-- **Facts from the web.** When a video needs facts (a place, a product, a date), the planning AI and the chat can look them up and keep where each one came from.
-- **Connect Your AI is simpler:** one card per AI, and each card's list of models updates itself.
-- **Cleaner endings.** New video no longer ends on a split second of another shot.
-- **Library sounds, icons, emoji and songs keep their licence and credit** in an installed copy.
-- **Object and face tracking works on a fresh install.** It downloads its small model (38 MB) the first time.
-- **Dubbing works from a long install path** (a long user name or a folder you chose).
-- The same 18 Looks as the Windows beta.
+### What's in the Mac beta
+
+The same editor, tools and Looks as the Windows and Linux betas, with your own Claude Code or Codex.
 
 ### First-use downloads
 
-letitedit downloads models from their makers when you first use a feature. It says how big each download is. The main ones, with the Python packages they need:
-
-| Feature | Without an NVIDIA card | With an NVIDIA card (not tested on Linux yet) |
-|---|---|---|
-| Speech to text | 1.4 GB, English only | 6 GB or more on the card: 1.5 GB plus 2.9 GB of packages, many languages |
-| Shared package set for search, speakers, sound labels and voice separation (each adds its own model, up to 0.6 GB) | 0.4 GB | 3.9 GB |
-| Voices (Chatterbox) | 3.0 GB plus 0.4 GB of packages | 3.0 GB plus 3.1 GB of packages |
-| A voice copied from a sample (dots.tts) | doesn't run; your AI can use Chatterbox | 4.8 GB plus 4.2 GB of packages |
-| Local picture model | doesn't run; your AI looks at the frames | 8 GB card: 8.7 GB |
-| AI-made music (ACE-Step 1.5) | 5.8 GB, on the processor: about 4 to 9 minutes per 30 s of music | the same: 5.8 GB, on the processor |
-
-Text layers need no download on Linux. Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night and sharper-zoom fixes use simpler methods. AI-made music runs on the processor and needs about 9 GB of free memory while it runs. **letitedit makes music with that model only when you ask for AI-made music.**
+letitedit downloads models from their makers when you first use a feature, and says how big each download is.
+On a Mac the models run on the processor. Speech to text, search, speakers, sound labels, voice separation and voices
+are offered; the local picture model, a voice copied from a sample and AI-made music don't run on a Mac yet
+(your AI looks at the frames, uses Chatterbox voices, or writes a score or uses a song instead).
 
 ### Known limits in this beta
 
-- **The first open after a restart is slow.** On a slow Windows test PC the window took 20 to 30 seconds to answer. Linux was not measured.
-- **A finished Short can take an hour or more.** One 12-second test Short took 52 minutes. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
-- **New video runs in the chat on a default install.** letitedit tells you it is making the video in this window instead, and carries on. That way skips the separate web research step (the chat can still look facts up), some of the checks between stages, and carrying on by itself after a stop. A fix is planned.
-- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue the edit** if it isn't finished.
-- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or picture.
-- **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions. A system sandbox for it is planned.
-- **Some edits can read more of your files.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
-- **Type the file extension in "Save somewhere else".** If you leave it out, letitedit adds it after the overwrite question, so a file of that name can be replaced without asking.
-- **Caption checks are not complete.** The review may miss a wrong word or a wrong speaker. Watch the video before you post it.
-- **Clips from the Internet Archive and Wikimedia Commons can still get a sound claim** on the posting apps, and their search is slow at times.
-- **Antigravity isn't available on Linux yet.** Use Claude Code or Codex for the chat and New video.
-- **Shake fix uses a simpler method** than on Windows.
-- **NVIDIA cards are untested on Linux.** The models were tested on the processor. That includes AI-made music.
+- **Not signed by Apple yet.** You confirm it once (step 3). A signed version will follow.
+- **New video runs in the chat for now.** letitedit tells you it is making the video in this window instead, and
+  carries on. That way skips the separate web research step, some of the checks between stages, and carrying on by
+  itself after a stop. A fix is planned.
+- **A finished Short can take an hour or more.** Turbo is much quicker, but it skips the full review. Keep the Mac
+  awake and letitedit open until it finishes.
+- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can
+  say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue
+  the edit** if it isn't finished.
+- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or
+  picture.
+- **Caption checks are not complete.** Watch the video before you post it.
+- **Apple chips only, macOS 14 or newer.** Intel Macs aren't supported.
+- **Motion graphics** use Google Chrome or Microsoft Edge when the Mac has one; otherwise the first motion clip
+  downloads a headless Chrome from Google (97.5 MB).
+- **Antigravity isn't available on Mac yet.** Use Claude Code or Codex.
+- **Speed ramps with sound and the shake fix use simpler methods** than on Windows.
 
 ### Uninstall keeps your finished work
 
-Run `uninstall.sh` in the install folder. It keeps your settings, finished Studio jobs, New video runs and files you added there. It removes the program and its downloaded models. Add `--all` to remove the kept folders and settings too.
+In letitedit, choose **letitedit > Uninstall letitedit...**. If you already moved the app to the Trash, double-click
+**Uninstall letitedit.command** in `~/Library/Application Support/letitedit`. Either way it takes letitedit out of
+Claude Code's and Codex's settings, removes the program and its downloaded models, and keeps your settings, videos and
+My Looks unless you tick the box to remove them too.
 
 ### Source
 
-The tag's Source code archives include the editor, tools, Linux build scripts and MLT patches. The attached
+The tag's Source code archives include the editor, tools, Mac build scripts and MLT patches. The attached
 `mlt-63218a28-src.tar.gz` contains the MLT source. `shotcut-src-26.9.27.txz` is Shotcut's upstream source distribution.
 See `release/source/BUILD.txt` and `release/source/WRITTEN-OFFER.txt` for build and source details.
-The Ubuntu source packages of the libraries taken from Ubuntu are attached in one file:
-[letitedit-1.0.0-beta-20261212.2-linux-ubuntu-sources.tar](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-ubuntu-sources.tar).
-The sources of the engine built for this package (FFmpeg, OpenCV, x264, x265, MLT with Glaxnimate and the other parts),
-with the MLT patches and build scripts, are attached in one file:
-[letitedit-1.0.0-beta-20261212.2-linux-engine-sources.tar](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-engine-sources.tar).
-Qt and the other shared libraries and plugins each have a version, licence and source link in the inventory.
-For libvips the links are libvips and the repository that packages it, not each part built into it.
-[LINUX-SOURCES.txt](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/LINUX-SOURCES.txt)
+The sources of the engine and libraries built for this package (FFmpeg, OpenCV, x264, x265, MLT with Glaxnimate, GLib,
+Cairo, SoX and the other parts and libraries), with the MLT patches and build scripts, are attached in one file:
+[letitedit-1.0.0-beta-20261212.1-macos-engine-sources.tar](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-engine-sources.tar).
+Its `mac-sources.tsv` lists each part with its address and commit or SHA-256, and the address of Qt's source.
 
 Copyright (C) 2026 letitedit. letitedit is GPL version 3 or later. Bundled components retain their licences.
