@@ -36,7 +36,7 @@ The package has been tested on Ubuntu 22.04, 24.04 and 26.04, and on Fedora 41.
 
 ## Install on Mac
 
-Download [letitedit for Mac with Apple chips (v1.0.0-beta-20261212.1)](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg) (if Safari asks whether to allow downloads, click
+Download [letitedit for Mac with Apple chips (v1.0.0-beta-20261213.3)](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261213.3/letitedit-1.0.0-beta-20261213.3-macos-arm64.dmg) (if Safari asks whether to allow downloads, click
 **Allow**). Open it, drag **letitedit** onto **Applications**, then eject the letitedit disk (while it is open,
 **Open Anyway** can keep failing). This beta isn't signed by Apple yet, so the first open from Applications needs one
 confirmation:
@@ -170,7 +170,7 @@ The Windows download is **`v1.0.0-beta-20261213.1`**. Linux package availability
 |---|---|---|
 | Windows editor, chat and New video | Available; Claude Code, Codex or Antigravity | A code-signed installer |
 | Linux package (x86-64) | Available in [v1.0.0-beta-20261213.2](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261213.2/letitedit-1.0.0-beta-20261213.2-linux-x86_64.run) | Antigravity |
-| Mac package (Apple chips, macOS 14 or newer) | Available in [v1.0.0-beta-20261212.1](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg) | Antigravity, an Apple-signed app |
+| Mac package (Apple chips, macOS 14 or newer) | Available in [v1.0.0-beta-20261213.3](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261213.3/letitedit-1.0.0-beta-20261213.3-macos-arm64.dmg) | Antigravity, an Apple-signed app |
 | Looks | 18 on Windows and Linux, plus the ones you learn | |
 | MCP, Python tools and Studio CLI | Available on Windows and Linux; AI edits without a window use Claude Code or Codex | Antigravity without a window |
 | Sandbox for AI-written code | Not in this beta | Planned |
