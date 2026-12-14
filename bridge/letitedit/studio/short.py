@@ -805,6 +805,8 @@ def _wait_until(ctx, job, job_dir, check, done, what, stage):
             return w, run
         if not w.alive():
             _WINDOWS.pop(job['job_id'], None)
+            if stage == 'review':
+                _raise_late_window_failure(run, stage)
             raise state.StudioError('ai_failed', f"letitedit's window for this job stopped before {what}.",
                                     stage=stage)
         st = w.chat_state()
@@ -814,6 +816,8 @@ def _wait_until(ctx, job, job_dir, check, done, what, stage):
         else:
             idle_since = idle_since or time.time()
             if time.time() - idle_since > STALLED_S:
+                if stage == 'review':
+                    _raise_late_window_failure(run, stage)
                 said = str(st.get('last_answer') or st.get('status') or '')[:300]
                 raise state.StudioError('ai_failed', f'The AI stopped before {what}.' + (f' It said: {said}' if said
                                                                                         else ''),
@@ -1025,7 +1029,10 @@ def runner_prepare(ctx, job, job_dir, run, check):
     return True
 
 
-RUNNER_CODES = {'usage_limit': 'ai_limit', 'signin': 'ai_unavailable', 'ai_missing': 'ai_unavailable'}
+# the runner's stops in the contract's codes (anything else: ai_failed). export_failed: the final export failed; a retry
+# carries the same session on with one turn to export again (session_runner, #234), never the edit over
+RUNNER_CODES = {'usage_limit': 'ai_limit', 'signin': 'ai_unavailable', 'ai_missing': 'ai_unavailable',
+                'export_failed': 'render_failed'}
 
 
 def runner_stage(ctx, job_dir, job, stage, check=lambda: None):
@@ -1501,23 +1508,31 @@ def _exports(folder):
     return out
 
 
-def final_export(folder, since):
-    """The AI's last full export of this run (not a preview render), or None."""
-    best = None
-    for e in _exports(folder):
-        p = Path(e.get('output') or '')
-        if e.get('preview') or not p.is_file() or p.stat().st_mtime < since:
-            continue
-        if best is None or p.stat().st_mtime > best.stat().st_mtime:
-            best = p
-    return best
+def final_export(folder, since, project=None):
+    """The project's newest full export (phases.newest_full_export: its job finished and kept its file, even under
+    another name when the requested one was in use) when it was written since `since`, else None."""
+    import letitedit.app.phases as phases
+    if project is None:
+        works = list(Path(folder).glob('*.letitedit'))
+        if len(works) != 1:
+            return None
+        project = works[0].with_suffix('.mlt')
+    path = phases.newest_full_export(project)
+    try:
+        return path if path and path.stat().st_mtime >= since else None
+    except OSError:
+        return None
 
 
-def _review_bundle(folder, since):
+def _review_bundle(folder, since, export=None):
     best = None
-    for b in list(Path(folder).glob('* review/review_bundle.json')) + list(Path(folder).glob('*/* review/review_bundle.json')):
-        if b.stat().st_mtime >= since and (best is None or b.stat().st_mtime > best.stat().st_mtime):
-            best = b
+    candidates = list(Path(folder).glob('* review/review_bundle.json')) + list(Path(folder).glob('*/* review/review_bundle.json'))
+    for b in sorted(candidates, key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        if b.stat().st_mtime < since:
+            break
+        best = best or b
+        if not export or _review_covers(b, export):
+            return b
     return best
 
 
@@ -1530,29 +1545,25 @@ def _review_finished(bundle):
         return False
 
 
-def _same_file(a, b):
-    try:
-        return bool(a) and bool(b) and os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
-    except (OSError, ValueError):
+def _review_covers(bundle, export, verify=False):
+    """Whether this finished review proves the export: New video's one rule (phases.review_covers_final: the file's own
+    review, or a final_of check of it that matches; a preview's review never, not even one that started it), with a
+    verdict; verify also checks the bytes against the review's SHA-256."""
+    import letitedit.app.phases as phases
+    data = phases.review_covers_final(bundle, export)
+    if not data or not data.get('verdict'):
         return False
-
-
-def _review_covers(bundle, export):
-    """Whether the review is of the final export: it names it (the video it reviewed, or the final export it started
-    on a preview), or it was finished after that export was written."""
-    data = files.read_json(bundle) or {}
     video = data.get('video')
-    video = video.get('file') if isinstance(video, dict) else video
-    started = data.get('final_export') if isinstance(data.get('final_export'), dict) else {}
-    if _same_file(video, export) or _same_file(started.get('output'), export):
-        return True
-    try:
-        return bundle.stat().st_mtime >= export.stat().st_mtime
-    except OSError:
-        return False
+    if verify and isinstance(video, dict) and video.get('sha256'):
+        from letitedit.review import review_order
+        try:
+            return review_order.export_hash(export) == video['sha256']
+        except OSError:
+            return False
+    return True
 
 
-EXPORT_ENDED = ('done', 'failed', 'cancelled', 'interrupted')
+EXPORT_ENDED = ('done', 'failed', 'cancelled', 'interrupted', 'error')
 EXPORT_WORKING = ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking')   # a worker runs it
 
 
@@ -1560,7 +1571,6 @@ def exports_running(folder, since=0.0):
     """The export jobs writing into the video's folder that haven't ended, read from each job's status as
     render_queue.status reads it (a worker that has died is interrupted). A job with no status yet, or queued, counts
     while it was submitted in this run (since `since`): it is about to start; an older queued one never started."""
-    import letitedit.core.render_lock as render_lock
     import letitedit.timeline.render_queue as rq
     root, out = Path(folder).resolve(), []
     for spec_path in Path(rq.JOBS).glob('*/spec.json'):
@@ -1569,11 +1579,9 @@ def exports_running(folder, since=0.0):
             if not spec.get('output') or not Path(spec['output']).resolve().is_relative_to(root):
                 continue
             st = files.read_json(spec_path.parent / 'status.json') or {}
-            state_now = st.get('state') or 'queued'
+            state_now = rq.worker_status(st, spec_path.parent).get('state') or 'queued'
             if state_now in EXPORT_ENDED:
                 continue
-            if state_now in EXPORT_WORKING and not render_lock.pid_alive(st.get('pid')):
-                continue                                     # interrupted
             if state_now not in EXPORT_WORKING and spec_path.stat().st_mtime < since:
                 continue                                     # queued before this run and never started
             out.append(spec_path.parent.name)
@@ -1582,21 +1590,23 @@ def exports_running(folder, since=0.0):
     return out
 
 
-def final_receipts(folder, since):
+def final_receipts(folder, since, project=None):
     """(True, '') when the run's final receipts are all written: the final export on disk with no export job of the
     video's folder still running, and a finished review of that export; else (False, what is missing)."""
     if exports_running(folder, since):
         return False, 'an export is still running'
-    export = final_export(folder, since)
+    export = final_export(folder, since, project)
     if export is None:
         return False, 'no final export yet'
-    bundle = _review_bundle(folder, since)
+    bundle = _review_bundle(folder, since, export)
     if bundle is None:
         return False, 'no review yet'
     if not _review_finished(bundle):
         return False, 'the review is still running'
     if not _review_covers(bundle, export):
-        return False, 'the final export is newer than its review'
+        if bundle.stat().st_mtime_ns < export.stat().st_mtime_ns:
+            return False, 'the final export is newer than its review'
+        return False, 'the review is for a different export'
     return True, ''
 
 
@@ -1640,7 +1650,7 @@ def wait_review(ctx, job_dir, job, attempt, check=lambda: None):
     if _run(ctx).get('backend') == BACKEND_RUNNER:
         runner_stage(ctx, job_dir, job, 'review', check)
         run = _run(ctx)
-        receipts_ok, why = final_receipts(run['folder'], run['since'])
+        receipts_ok, why = final_receipts(run['folder'], run['since'], run.get('project'))
         if not receipts_ok:
             raise state.StudioError('ai_failed', f'The review phase ended without its receipts: {why}.',
                                     stage='review')
@@ -1650,7 +1660,7 @@ def wait_review(ctx, job_dir, job, attempt, check=lambda: None):
 
     def done(run):
         w = _WINDOWS.get(job['job_id'])
-        if not run.get('folder') or not final_export(run['folder'], run['since']) \
+        if not run.get('folder') or not final_export(run['folder'], run['since'], run.get('project')) \
                 or not _review_bundle(run['folder'], run['since']):
             quiet['since'] = None
             return False
@@ -1658,7 +1668,7 @@ def wait_review(ctx, job_dir, job, attempt, check=lambda: None):
         if st.get('busy') or st.get('new_video_carry_pending') or st.get('review_conversation'):
             quiet['since'] = None
             return False
-        receipts_ok, why = final_receipts(run['folder'], run['since'])
+        receipts_ok, why = final_receipts(run['folder'], run['since'], run.get('project'))
         if why == 'an export is still running':
             quiet['since'] = None
             return False
@@ -1677,6 +1687,84 @@ def wait_review(ctx, job_dir, job, attempt, check=lambda: None):
     return None
 
 
+def _playable(master):
+    """(info, None) when the final export can be read and has a picture and a length; (None, 'unplayable') when ffprobe
+    ran and found none; (None, 'unchecked') when it couldn't be opened or checked just now (a lock, a timeout, no
+    ffprobe): never a reason to call the file broken."""
+    try:
+        with open(master, 'rb') as fh:
+            fh.read(1)
+    except OSError:
+        return None, 'unchecked'
+    return delivery.probe_checked(master)
+
+
+def _reopen_review(ctx):
+    """A retry of a runner-backed job carries its review phase on (the saved session; a failed final gets one turn to
+    export again) instead of checking the same files again: the review stage leaves the checkpoint."""
+    checkpoint = getattr(ctx, 'checkpoint', None)
+    if isinstance(checkpoint, dict) and hasattr(ctx, 'save'):
+        ctx.save(done=[name for name in checkpoint.get('done') or [] if name != 'review'])
+
+
+def _other_projects(run):
+    """Projects other than the job's prepared one with a full export in this attempt, inside the job's work folder:
+    the AI made its own project although the request said to use the prepared one."""
+    import letitedit.timeline.render_queue as rq
+    try:
+        mine = Path(run['project']).resolve()
+        work = Path(run['folder']).resolve().parent
+    except (KeyError, TypeError, OSError, ValueError):
+        return []
+    found = []
+    for spec_path in Path(rq.JOBS).glob('*/spec.json'):
+        spec = files.read_json(spec_path) or {}
+        try:
+            if spec.get('preview') or not spec.get('project') or \
+                    spec_path.stat().st_mtime < float(run.get('since') or 0):
+                continue
+            owner = Path(spec['project']).resolve()
+        except (OSError, ValueError, TypeError):
+            continue
+        if owner != mine and owner.is_relative_to(work) and owner not in found:
+            found.append(owner)
+    return found
+
+
+def _latest_full_export_failed(run):
+    """The error of the prepared project's latest full export when that job failed, was stopped or is gone, else
+    None (final_export then refuses an earlier file, #235)."""
+    import letitedit.timeline.render_queue as rq
+    record = files.read_json(Path(run['project']).with_suffix('.letitedit') / 'exports.json') or {}
+    for row in reversed(record.get('exports') or []):
+        if not isinstance(row, dict) or row.get('preview') or not row.get('job_id'):
+            continue
+        try:
+            st = rq.status(row['job_id'])
+        except KeyError:
+            return 'its export job is gone'
+        if st.get('state') in ('failed', 'error', 'cancelled', 'interrupted'):
+            return st.get('error') or st.get('message') or st['state']
+        return None
+    return None
+
+
+def _raise_late_window_failure(run, stage):
+    """A window-backed job that ends without a deliverable export: a retry there starts New video again, the whole
+    edit, so these never say retry yes."""
+    others = _other_projects(run) if run.get('project') else []
+    if others:
+        raise state.StudioError('ai_failed', f'The AI exported from a project it made itself ({others[0].name}) instead '
+                                'of the one this job prepared, so there is no export of the job\'s project to deliver. '
+                                "A retry starts the edit again from the beginning.", retry='after_change', stage=stage,
+                                detail=', '.join(str(p) for p in others))
+    failed = _latest_full_export_failed(run) if run.get('project') else None
+    if failed:
+        raise state.StudioError('render_failed', f"The video's last full export did not finish ({failed}). This job "
+                                "runs in letitedit's window, where a retry starts the edit again from the beginning.",
+                                retry='after_change', stage=stage)
+
+
 def export_files(ctx, job_dir, job, attempt, check=lambda: None):
     """Each platform's file from the AI's final export: the shape checked, under its size cap, its overlay items
     applied, cleaned of location, checked SDR (delivery.py). Saved in the run for the last stage."""
@@ -1684,11 +1772,68 @@ def export_files(ctx, job_dir, job, attempt, check=lambda: None):
     import letitedit.studio.media_privacy as media_privacy
     import letitedit.studio.overlays as overlays
     run = _run(ctx)
-    master = final_export(run['folder'], run['since'])
+    runner = run.get('backend') == BACKEND_RUNNER
+    master = final_export(run['folder'], run['since'], run.get('project'))
     if master is None:
+        if runner:
+            _reopen_review(ctx)
+            raise state.StudioError('render_failed', "The video's last full export failed or is missing, so there is "
+                                    'nothing to deliver. A retry carries the review on: the AI exports the video again '
+                                    'and the export is checked.', stage='export')
+        _raise_late_window_failure(run, 'export')
         raise state.StudioError('ai_failed', 'The AI ended without exporting the video.', stage='export')
+    info, why = _playable(master)
+    if why == 'unchecked':
+        raise state.StudioError('render_failed', f"letitedit couldn't check {master.name} just now (another program may "
+                                'hold it, or the check timed out). It is left as it is; a retry checks it again.',
+                                stage='export')
+    if info is None:
+        # a file that can't be read or played is a failed export, never something to review: set aside (kept),
+        # so the review phase finds no export of the cut and the AI exports again
+        if runner:
+            aside = master.with_name(f'{master.stem}.unplayable{master.suffix}')
+            try:
+                os.replace(master, aside)
+            except OSError:
+                pass
+            _reopen_review(ctx)
+            raise state.StudioError('render_failed', f'{master.name} can\'t be read or played, so it is not delivered. '
+                                    'A retry carries the review on: the AI exports the video again and the export is '
+                                    'checked.', stage='export', detail=f'set aside as {aside.name}')
+        raise state.StudioError('render_failed', f"{master.name} can't be read or played. This job runs in letitedit's "
+                                'window, where a retry starts the edit again from the beginning.',
+                                retry='after_change', stage='export')
+    bundle = _review_bundle(run['folder'], run['since'], master)
+    if not bundle or not _review_finished(bundle) or not _review_covers(bundle, master, verify=True):
+        if bundle and _review_finished(bundle) and _review_covers(bundle, master):
+            # the file's bytes are not the reviewed ones: once per job a retry checks the file as it is now (its
+            # review again, or final_of) and delivers it only if that passes; Channel reads `no` as final
+            if runner and not run.get('rechecked_bytes'):
+                run['rechecked_bytes'] = str(master)
+                _save_run(ctx, run)
+                try:
+                    os.replace(bundle, bundle.with_name('review_bundle.changed.json'))
+                except OSError:
+                    pass
+                _reopen_review(ctx)
+                raise state.StudioError('ai_failed', f'{master.name} changed after its review (its bytes are not the '
+                                        'reviewed ones), so it is not delivered yet. A retry carries the review on: the '
+                                        'file as it is now is reviewed (or checked with final_of) and delivered only '
+                                        'if that passes.', stage='export')
+            raise state.StudioError('ai_failed', f'{master.name} changed after its review (its bytes are not the '
+                                    'reviewed ones), so it is not delivered. '
+                                    + ('It was already checked again once in this job.' if runner else
+                                       "This job runs in letitedit's window, where a retry starts the edit again "
+                                       'from the beginning.'),
+                                    retry='no' if runner else 'after_change', stage='export')
+        if runner:
+            _reopen_review(ctx)
+            raise state.StudioError('ai_failed', f'The finished review must be for {master.name}. A retry carries the '
+                                    'review on so that file is reviewed.', stage='export')
+        raise state.StudioError('ai_failed', f'The finished review must be for {master.name}. This job runs in '
+                                "letitedit's window, where a retry starts the edit again from the beginning.",
+                                retry='after_change', stage='export')
     presets = {p['id']: p for p in capabilities.platforms_list()}
-    info = delivery.probe(master) or {}
     plats = _platforms(job, run)
     given = None
     if job.get('from_job'):
@@ -1696,7 +1841,7 @@ def export_files(ctx, job_dir, job, attempt, check=lambda: None):
         given = overlays.carried(r.get('text_items'))
     provisional = {'output': {'files': [{'platform': p['id'], 'status': 'made'} for p in plats]},
                    'provenance': {'assets': []}, 'music': {'tracks': []}}
-    project = _project_of(run['folder'])
+    project = Path(run['project']) if run.get('project') else _project_of(run['folder'])
     parts = read_project(job, job_dir, project, master, run.get('sources'))
     provisional.update(provenance=parts['provenance'], music=parts['music'])
     decided = overlays.decide(_overlay_job(job, run), provisional, duration_s=info.get('duration_s'), given=given)
@@ -1753,6 +1898,8 @@ def export_files(ctx, job_dir, job, attempt, check=lambda: None):
                 m['srt'] = _rel(job_dir, srt)
             if cover:
                 m['cover'] = _rel(job_dir, cover)
+    if master != final_export(run['folder'], run['since'], run.get('project')):
+        raise state.StudioError('ai_failed', 'The export changed while the platform files were being made.', stage='export')
     run['made'], run['outs'], run['master'] = made, outs, str(master)
     delivered_overlay_check(job_dir, job, run, project, master, decided, plats)
     _save_run(ctx, run)
@@ -1879,7 +2026,7 @@ def final_result(ctx, job_dir, job, attempt, check=lambda: None):
     import letitedit.studio.overlays as overlays
     run = _run(ctx)
     master = Path(run['master'])
-    project = _project_of(run['folder'])
+    project = Path(run['project']) if run.get('project') else _project_of(run['folder'])
     parts = read_project(job, job_dir, project, master, run.get('sources'))
     shared = shared_fields(job, job_dir, project, parts, master, files_made=run.get('made') or [], preview=False,
                            since=run['since'])
@@ -2295,11 +2442,20 @@ def rules_field(job, job_dir, folder, since, master, preview):
     return out
 
 
-def review_field(folder, since, preview):
+def plain_review(md):
+    """Only the part meant for the person. Studio applies its own length limit in review_field."""
+    if md.is_file():
+        text = md.read_text(encoding='utf-8', errors='replace')
+        m = re.search(r'(?ims)^##\s*(?:for the person|in plain words|plain)[^\n]*\n(.+?)(?=^##\s|\Z)', text)
+        return m.group(1).strip() if m else ''
+    return ''
+
+
+def review_field(folder, since, preview, master=None):
     if preview:
         return {'verdict': 'not_reviewed', 'plain': 'A preview is the rough cut, not reviewed: the final is.'}
-    bundle = _review_bundle(folder, since)
-    if bundle is None:
+    bundle = _review_bundle(folder, since, master) if master else _review_bundle(folder, since)
+    if bundle is None or (master and (not _review_finished(bundle) or not _review_covers(bundle, master))):
         return {'verdict': 'incomplete', 'plain': 'No review of the final export was found.'}
     data = files.read_json(bundle) or {}
     if data.get('video', {}).get('sha256') and 'coverage' in data and 'files' in data:
@@ -2307,12 +2463,8 @@ def review_field(folder, since, preview):
         review_bundle.refresh_report(data, bundle.parent)
     rv = files.read_json(bundle.parent / 'review.json') or {}
     verdict = str(data.get('verdict') or rv.get('verdict') or (data.get('gate') or {}).get('verdict') or 'incomplete')
-    plain = ''
     md = bundle.parent / 'review.md'
-    if md.is_file():                                   # review.md's "For the person" section is the final word
-        text = md.read_text(encoding='utf-8', errors='replace')
-        m = re.search(r'(?ims)^##\s*(?:for the person|in plain words|plain)[^\n]*\n(.+?)(?=^##\s|\Z)', text)
-        plain = m.group(1).strip() if m else ''
+    plain = plain_review(md)
     counts = {k: 0 for k in ('critical', 'major', 'minor')}
     told = data.get('counts') if isinstance(data.get('counts'), dict) else None
     if told:                                           # the bundle's own count: the critic's and the checks' findings
@@ -2464,7 +2616,7 @@ def shared_fields(job, job_dir, project, parts, master, files_made, preview, sin
               'music': _music_field(job, parts),
               'rules': rules_field(job, job_dir, run_folder, since, master, preview),
               'choices': choices_field(job, run_folder, parts), 'text_items': parts['text_items']}
-    got = review_field(run_folder, since, preview)
+    got = review_field(run_folder, since, preview, master)
     if isinstance(got, tuple):
         review, md = got
         if md is not None:

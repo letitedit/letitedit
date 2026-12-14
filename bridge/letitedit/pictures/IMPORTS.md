@@ -29,6 +29,7 @@ package code does not import them; existing imports are named exceptions.
 - `letitedit.pictures.motion`
 - `letitedit.pictures.object_layer`
 - `letitedit.pictures.object_lift`
+- `letitedit.pictures.posts`
 - `letitedit.pictures.real_pictures`
 - `letitedit.pictures.reframe`
 - `letitedit.pictures.render3d`

@@ -22,7 +22,10 @@
 #include <MltProfile.h>
 #include <QList>
 #include <QPersistentModelIndex>
+#include <QPointer>
 #include <QRunnable>
+
+#include <memory>
 
 class AudioLevelsTask : public QRunnable
 {
@@ -42,12 +45,20 @@ protected:
 private:
     Mlt::Producer *tempProducer();
     QString cacheKey();
-    void notifyQObjects(const QPersistentModelIndex &index);
 
-    QObject *m_object;
-    QObject *m_qmlProducer;
-    typedef QPair<Mlt::Producer *, QPersistentModelIndex> ProducerAndIndex;
-    QList<ProducerAndIndex> m_producers;
+    // letitedit (#258): the timeline's model keeps a list of every QPersistentModelIndex, without a lock. This task runs
+    // on a worker thread, so it only carries the index: it is made, read and deleted on the window's thread.
+    typedef std::shared_ptr<QPersistentModelIndex> Index;
+    typedef QPair<Mlt::Producer *, Index> ProducerAndIndex;
+    static Index windowIndex(const QModelIndex &index);
+    void notifyQObjects(const Index &index);
+    QList<ProducerAndIndex> producers() const;
+
+    QPointer<QObject> m_object;
+    QPointer<QObject> m_qmlProducer;
+    QList<ProducerAndIndex>
+        m_producers; // start() adds to it while the task runs: read a copy from producers()
+    Mlt::Producer *const m_producer; // the first of them
     QScopedPointer<Mlt::Producer> m_tempProducer;
     bool m_isCanceled;
     bool m_isForce;

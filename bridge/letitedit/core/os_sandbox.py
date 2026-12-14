@@ -247,7 +247,7 @@ _PRODUCT_MODULES = {
         'pictures': 'graphics graphics_runner',
     },
     'timeline': {
-        'core': 'host paths quiet_subprocess os_sandbox proc media render_lock',
+        'core': 'host paths quiet_subprocess os_sandbox proc media render_lock engine_slots',
         'catalogs': 'fonts google_fonts', 'footage': 'speech',
         'timeline': 'adjust edit_code edit_effects edit_script edit_script_base edit_script_diff edit_script_project '
                     'edit_script_reading edit_script_transitions edit_sync made text_fonts timeline_model timeline_speech',

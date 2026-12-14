@@ -186,23 +186,28 @@ def _add_reading_time(result, before, after):
 
 
 def apply_project(project, changes=None, script_yaml=None, check=True, label=None, code=None, dry_run=False,
-                  actor=None, lease_s=None, wait_s=None):
+                  actor=None, lease_s=None, wait_s=None, pin=None, expected_hash=None):
     """letitedit_timeline_apply without MCP: (result, jpeg of the changed clips or None). dry_run: check the changes and
     say what they would do, writing nothing. actor / lease_s / wait_s: the edit lease and track owners
     (project_journal; defaults LETITEDIT_ACTOR, else 'claude'/'codex' by the app above, else 'agent', 600 s, 0 s).
     With settings.json self_checks on (server/self_checks.py), a score op is aimed at its measured music level before
     the apply, and the reply's self_check carries the score's and the captions' own checks (and, with
-    review_craft_checks on too, the picture under the words after a picture change: self_check.picture)."""
+    review_craft_checks on too, the picture under the words after a picture change: self_check.picture).
+    pin: {'window', 'revision'}, changes worked out on that state of that open window (a caption fit, #191): written
+    there or not at all (live_edit.WindowChanged; never the saved file); pin 'saved': worked out on the saved file,
+    refused (WindowChanged) when a window has the project open by now. expected_hash: the saved file's hash the changes
+    were worked out on (es.apply_changes checks it under the edit lease)."""
     records = {}
     result, jpeg = _apply_project(project, changes, script_yaml, check, label, code, dry_run, actor, lease_s, wait_s,
-                                  records)
+                                  records, pin, expected_hash)
     if records.get('ran'):
         import letitedit.server.self_checks as self_checks
         self_checks.after(records['path'], records['changes'], result, records, live=records.get('live'))
     return result, jpeg
 
 
-def _apply_project(project, changes, script_yaml, check, label, code, dry_run, actor, lease_s, wait_s, records):
+def _apply_project(project, changes, script_yaml, check, label, code, dry_run, actor, lease_s, wait_s, records,
+                   pin=None, expected_hash=None):
     import letitedit.timeline.project_journal as pj
     path = es._resolve(project)
     import letitedit.app.live_review as live_review
@@ -214,6 +219,19 @@ def _apply_project(project, changes, script_yaml, check, label, code, dry_run, a
             raise ValueError(refused)
     who = pj.actor(actor)
     live = _live_state(path)
+    if pin is not None and not dry_run:
+        import letitedit.app.live_edit as live_edit
+        found, row = live_edit.find_window(path)     # strict: an editor that doesn't answer may have it open
+        if found == 'unsure':
+            raise live_edit.WindowChanged("a letitedit window that may have this project open is not answering; nothing "
+                                          'was written')
+        live = row if found == 'open' else None
+        if pin == 'saved' and live:
+            raise live_edit.WindowChanged('the project was opened in letitedit after the plan was measured on the saved '
+                                          'file; nothing was written')
+        if pin != 'saved' and not (live and live.get('instance_id') == pin.get('window')):
+            raise live_edit.WindowChanged('the letitedit window the plan was measured in has closed or shows another '
+                                          'project; nothing was written')
     printed = None
     if code:
         import letitedit.timeline.edit_code as edit_code
@@ -253,7 +271,8 @@ def _apply_project(project, changes, script_yaml, check, label, code, dry_run, a
             before = es.read(path)
             state = {'state': 'saved'}
         if script_yaml:
-            after, notes = es.from_yaml(script_yaml), []
+            after = es.from_yaml(script_yaml)
+            notes = es.guard_framing(before, after)
         else:
             after, notes = es.edit(before, [dict(o) for o in changes or []])
         out = {'dry_run': True, 'written': False, 'changes': es.diff(before, after), 'notes': notes, 'read': state}
@@ -279,7 +298,8 @@ def _apply_project(project, changes, script_yaml, check, label, code, dry_run, a
                     pj.check(path, who, before, planned, requests)
                 carry = _carry_markers()        # off: the call is as it always was
                 result = live_edit.apply(live['instance_id'], changes, label=label,
-                                         **({'markers': carry} if carry else {}))
+                                         **({'markers': carry} if carry else {}),
+                                         **({'pin': pin} if isinstance(pin, dict) else {}))
                 pj.save_requests(path, who, requests)
             result['lease'] = lease
             pj.record(path, 'apply', who, label or result.get('undo_label'), result.get('changes'),
@@ -312,7 +332,7 @@ def _apply_project(project, changes, script_yaml, check, label, code, dry_run, a
         except ValueError:
             # Track structure changes can't go in as one live step; a saved project falls back to the
             # file apply below (the window reloads), an unsaved one must be saved first.
-            if live.get('modified'):
+            if live.get('modified') or isinstance(pin, dict):    # a pinned plan goes into its window or nowhere
                 raise
             preview = None
         if preview is not None:
@@ -327,9 +347,10 @@ def _apply_project(project, changes, script_yaml, check, label, code, dry_run, a
     before = es.read(path)
     if script_yaml:
         result = es.apply_changes(path, script=es.from_yaml(script_yaml), actor=who, label=label, lease_s=lease_s,
-                                  wait_s=wait_s)
+                                  wait_s=wait_s, expected_hash=expected_hash)
     else:
-        result = es.apply_changes(path, ops=changes or [], actor=who, label=label, lease_s=lease_s, wait_s=wait_s)
+        result = es.apply_changes(path, ops=changes or [], actor=who, label=label, lease_s=lease_s, wait_s=wait_s,
+                                  expected_hash=expected_hash)
     _follow_markers(path, before, path, who, result, saved=True)
     if not live:
         _follow_scenes(path, before, None if script_yaml else changes, label, who, result)
@@ -456,32 +477,43 @@ def undo_project(project, list_only=False, actor=None, lease_s=None, wait_s=None
     live = _live_state(path)
     if live:
         import letitedit.app.letitedit_instances as inst
-        from letitedit.app.letitedit_client import ShotcutBridge
+        from letitedit.app.letitedit_client import ShotcutBridge, BridgeError
+        import letitedit.app.live_edit as live_edit
+        import letitedit.sound.av_tools as av_tools
         with pj.writing(path, who, lease_s, wait_s) as lease:
             with inst.scope(live['instance_id']), ShotcutBridge(timeout=60) as b:
-                hist = (b.call('live_context') or {}).get('history') or {}
-                top = next((e for e in hist.get('entries', []) if e.get('index') == hist.get('cursor', 0) - 1), None)
-                label = (top or {}).get('label') or ''
-                if not (label.startswith(tuple(pj.LABEL_NAMES.values()) + (pj.label_prefix(who),)) or label == 'AI edit'):
-                    raise ValueError(f"The latest step in the letitedit window is the person's own ({label or 'nothing to undo'}); "
-                                     "not undoing it. Ask them, or apply a new edit that restores what you need.")
-                undid = b.call('undo')
-                import letitedit.sound.av_tools as av_tools
-                if label.endswith(f': {av_tools.FOLLOW_LABEL}'):   # the markers an edit carried (T345 C1): the edit too
-                    hist = (b.call('live_context') or {}).get('history') or {}
-                    top = next((e for e in hist.get('entries', []) if e.get('index') == hist.get('cursor', 0) - 1),
-                               None)
-                    below = (top or {}).get('label') or ''
-                    if below.startswith(tuple(pj.LABEL_NAMES.values()) + (pj.label_prefix(who),)) or below == 'AI edit':
-                        undid = b.call('undo')
-                        label = below
+                checked = True
+                for step in range(2):  # an older build may have moved markers in a separate step
+                    context = b.call('live_context') or {}
+                    if context.get('project') and not live_edit.same_path(context['project'], path):
+                        raise ValueError(live_edit.TIMELINE_CHANGED)
+                    expected = live_edit.undo_expectations(context)
+                    current = expected.get('expected_label', '')
+                    if not (current.startswith(tuple(pj.LABEL_NAMES.values()) + (pj.label_prefix(who),))
+                            or current == 'AI edit'):
+                        if step:
+                            break
+                        raise ValueError(f"The latest step in the letitedit window is the person's own "
+                                         f"({current or 'nothing to undo'}). Read the timeline again before retrying.")
+                    try:
+                        undid = b.call('undo', expected)
+                    except BridgeError as exc:
+                        if 'Edit conflict' in str(exc):
+                            raise ValueError(live_edit.TIMELINE_CHANGED) from exc
+                        raise
+                    checked = checked and bool(undid.get('checked'))
+                    label = current
+                    if not label.endswith(f': {av_tools.FOLLOW_LABEL}'):
+                        break
         where = f"letitedit window {live['instance_id']}"
         pj.record(path, 'undo', who, f'undo {label}', None, where=where)
-        import letitedit.app.live_edit as live_edit
         saved = live_edit.own_save(live, path, who)     # the Studio's own window only, never a person's (T298)
         import letitedit.pictures.code_scenes as code_scenes
         code_scenes.request_refresh(path)
         out = {'undid': undid, 'where': where, 'lease': lease}
+        if not checked:
+            out['warning'] = ("This older editor cannot check the step's label and position at the moment of Undo. "
+                              "Read the timeline again to confirm what changed.")
         if saved.get('save_failed'):                    # said in the reply and the journal, never silent (T329)
             out.update(save_failed=saved['save_failed'], note=live_edit.save_note(saved))
         return [out]

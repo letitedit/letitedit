@@ -74,7 +74,7 @@ def decode(source, destination, at=None, *, threads=4, heavy=True):
             # Auxiliary gain planes may have a grayscale ICC too; only an RGB profile describes base pixels.
             profiles = [p for p in icc_profiles(data) if p[16:20] == b'RGB ']
         except ValueError as exc:
-            raise state.StudioError('source_unreadable', 'The HEIC colour properties could not be read.',
+            raise state.StudioError('source_unreadable', 'The HEIC colour properties could not be read. Send an sRGB copy.',
                                     retry='after_change') from exc
         if len(profiles) > 1:
             raise state.StudioError('hdr_not_supported', 'This HEIC has ambiguous colour profiles. Send an sRGB '
@@ -108,9 +108,11 @@ def decode(source, destination, at=None, *, threads=4, heavy=True):
     else:
         info = delivery.probe(source)
         if not info:
-            raise state.StudioError('source_unreadable', 'The picture source could not be opened.', retry='after_change')
+            raise state.StudioError('source_unreadable', 'The picture source could not be opened. Check the file '
+                                    'or choose another source.', retry='after_change')
         if info.get('hdr') not in ('sdr',):
-            raise state.StudioError('hdr_not_supported', 'Send an SDR video for a still frame.', retry='after_change')
+            raise state.StudioError('hdr_not_supported', 'The video was not identified as SDR. Send an SDR video '
+                                    'for a still frame.', retry='after_change')
         # Frame extraction is two steps too: colour conversion follows the decoded intermediate.
         intermediate = destination.with_name(destination.stem + '-decoded.png')
         delivery._run([media.ffmpeg(), '-v', 'error', '-nostdin', '-y', '-threads', '4', '-ss', str(at or 0),

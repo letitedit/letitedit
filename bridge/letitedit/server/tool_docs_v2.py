@@ -21,7 +21,7 @@ def with_project_read(name, description):
 
 SHORT = {
     'letitedit_look_check': 'Read Look sources and device decisions against the current timeline, including punchins, sound_accents and, with sources.json, shot_sources and stickers. Missing, stale or weak evidence is major. A Look with nothing measured beside its recipe (a library Look) returns measured false and needs no receipts; a placed device is still checked on the timeline. Optional decisions save a byte-bound receipt; video checks observations and measures the export against the reference of a measured Look: pace by stretch, grade_likeness (colour strength, lean, brightness, tonal range and the lean of the shadows and the highlights of the footage shots, how much each changes from shot to shot, outliers by clip id and time; footage_limits names, per shot and measure, a gap the grade fit of those clips could not close, apart from the problems; held_back names the clips whose picture grade the face checks took part of the way, and the gaps that explains) and sound_shape (opening, level through the body, ending, sharp hits a minute and what they land on). pace_targets (shot lengths and cuts a minute of the reference) come with or without video. Provenance and relevance remain declarations. Long Look files and the whole result are named by path in the reply (requirements_in_files, full_result).',
-    'letitedit_caption_readability': '360px native-frame glyph contrast. inverted_then_white uses the selected Look colour policy, or 3:1 without one, excluding entrance/exit and exact two-frame negatives; apply saves one colour per caption and a picture-bound receipt without changing shape or motion. Legacy edge aids remain explicit options. Burned-in caption tracks get native: per cue, the contrast with the picture just outside its edge; with no kinetic tracks, the top level passed and reason are that measurement (measured: native). Kinetic items sharing a track with other items: unsupported: mixed tracks.',
+    'letitedit_caption_readability': '360px native-frame glyph contrast. inverted_then_white uses the selected Look colour policy, or 3:1 without one, excluding entrance/exit and exact two-frame negatives; apply saves one colour per caption and a picture-bound receipt without changing shape or motion. Legacy edge aids remain explicit options. Burned-in caption tracks get native: per cue, the contrast with the picture just outside its edge; with no kinetic tracks, the top level passed and reason are that measurement (measured: native). Kinetic items sharing a track with other items: unsupported: mixed tracks. For baked kinetic captions or declared single-line text stills, supply video to check each fully-on word and cue against the exported picture (measured: render). Missing word plans or unverifiable lettering cannot pass.',
     'letitedit_learn': 'Personal Looks and Themes outside the installation: prepare reference measurements, build portable graphic kits measured against their reference crops, return frozen placement edits, check rendered families and every-frame face overlap, save immutable revisions with where each Look fits (its kinds of video, format and needs), check whether clips fit a Look, or compare reference/result measurements.',
     'letitedit_guide': "The reference. No topic: the index (every tool in one line, how projects work). topic = a tool "
                      "name or a section ('edits', 'items', 'effects', 'code', 'python', 'import', 'engine'): that part in full; "
@@ -56,7 +56,7 @@ SHORT = {
                      "seconds); lines grouped by pause / max_words, or per_word.",
     'letitedit_library': "Music or sound effects on this PC (kind, query, bpm and length ranges): path, length, tempo; music also genre, mood, artist, licence, and, with an active supporter key, on-demand songs marked as such (fetch= brings one down). Songs holding long pure howl- or whistle-like tones are left out (whistle_tones_hidden counts them; with_whistle_tones=True lists them).",
     'letitedit_stock': "Search, preview or fetch stock. Video sources 'archive' (Prelinger and Universal newsreels) and 'commons' (Wikimedia Commons) need no key. Rows give ref, duration, size, credit, licence, page and sound status. Public-domain sound can trigger Content ID. Configured video and photos use a personal Pixabay or supporter key.",
-    'letitedit_real_picture': "Real pictures of named things (logo or app, person, place, book, product, animal, food) from open sources with no key (Wikipedia, Wikimedia Commons, Openverse, Open Library, or an address you found): search gives numbered candidates with licence and restrictions; fetch saves one beside the project with its record (source page, licence, author, when fetched), which exports and reviews list, with a line for what is made from it (cut-outs, pictures drawn from it, motion clips, graphics, code scenes); made_from records the real pictures behind a file you made yourself.",
+    'letitedit_real_picture': "Real pictures of named things (logo or app, person, place, book, product, animal, food) from open sources with no key (Wikipedia, Wikimedia Commons, Openverse, Open Library, or an address you found): search gives numbered candidates with licence and restrictions; fetch saves one beside the project with its record (source page, licence, author, when fetched), which exports and reviews list, with a line for what is made from it (cut-outs, pictures drawn from it, motion clips, graphics, code scenes); post draws a public post (X, Reddit) or a news article from its own public data, no sign-in, into a picture with its words' and lines' boxes, text and author, light or dark, parts left out and words marked as asked; made_from records the real pictures behind a file you made yourself.",
     'letitedit_fetch': "Fetch the video behind a link (one video, no sign-in; yt-dlp fetched on first use, pinned and checked) (or a part of a longer one, up to 30 minutes) as a reference video for Match a video I like and letitedit_learn: saved in the person's own working folders with its record (link, title, uploader, when fetched), never in the library.",
     'letitedit_note': "Read or write notes on a source file.",
     'letitedit_quality_gate': "Measure a rendered video against the letitedit quality gate (length, loudness, pace, "
@@ -85,14 +85,16 @@ SHORT = {
                        "platform, bitrates, sample rate): a job id, and the credit lines the video owes for library "
                        "assets it uses (the animated emoji are CC BY 4.0) to put in its description. preview=True: "
                        "drawn smaller by the export engine with the final's sound, cached apart from the final. wait_s: "
-                       "waits for the render and answers with letitedit_export_job's status of it.",
+                       "waits for the render and answers with letitedit_export_job's status of it. An unchanged export can "
+                       "copy a verified earlier file and reuse its file checks. Project checks run each time. result.reused_export names that job.",
     'letitedit_wait': 'The result of a call that answered "still working" (call_id), pictures included, or "still working" '
                       'again. A call answers "still working" past the AI\'s own limit on a tool call, or past about '
                       '25 minutes.',
     'letitedit_export_job': "An export job's status; wait_s waits; a finished one comes with a sheet (sheet_every_s), "
                           "picture_change (shot lengths, where the picture stays nearly still) and sound_change (loudness "
                           "over time, louder/quieter stretches) and tones (sustained narrow howl- or whistle-like tones in the finished sound); credits: the lines the video owes. Any other render "
-                          "can take the PC render lock through render_lock.py beside the installed tool server.",
+                          "can take the PC render lock through render_lock.py beside the installed tool server. "
+                          "A verified copy skips the sheet and change reports unless requested.",
     'letitedit_fonts': "Fonts on this PC (query, category): a sheet of each and its weights.",
     'letitedit_status': "What the PC is doing for letitedit: tool calls still running in this server, background jobs (running, queued, recent), export jobs, "
                       "who holds the PC render lock, GPU memory, free disk space, local models present.",
@@ -134,7 +136,7 @@ SHORT = {
                    "one undo step; revert, list; before/after measures and sheet.",
     'letitedit_3d': "Generated 3D clips of a model (.blend, .glb, .obj, .fbx ...) or built-in extruded title/logo rendered by Blender: list model parts, "
                   "preview, render camera moves with x-ray, highlights and callouts (MP4, alpha or frames; a timeline "
-                  "item), marked generated.",
+                  "item), marked generated. A PC without Blender gets letitedit's own copy on first use.",
     'letitedit_map': "Maps drawn on this PC from clips' GPS or coordinates (offline Natural Earth and GeoNames): a still or "
                    "animated route with labels and a moving marker, any size and style (a timeline item), marked "
                    "generated.",
@@ -147,7 +149,7 @@ SHORT = {
                         "saved scenes carry the named helpers. No WebGL: plain 2D stand-ins keep the scene visible.",
     'letitedit_object': "One object out of a shot as a layer (a tool, a part, a product): points on a frame, a mask to check, one clean outline the track carries, "
                         "or a plain reason when it bends, turns or leaves. {op: lift} brings it out over a new backdrop; {vfx: {effect: object}} outlines, recolours or keeps "
-                        "it in front of what's behind it.",
+                        "it in front of what's behind it. Without a graphics card, following it runs on the processor (slower).",
     'letitedit_image': "Pictures for a video, drawn by whichever AI or key on this PC can draw (Antigravity first when installed, signed in and allowed by the other-AI switch; then the AI's own image tool; the person's own image "
                        "API key; another AI on this PC, if the person turned that on), or a plain message when nothing can: prompt, references, "
                        "characters, edit, count, shape, transparent. Returns each file, its size, the scale-up on this video and the picture "

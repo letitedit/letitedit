@@ -19,7 +19,8 @@ def register(mcp, Image):
         the gate's measurements, the project's checks (words cut at clip edges including a word's last sound, a last line the source runs straight on from, graphics over captions; with
         project=), the brief's hard requirements (must-keep lines and moments, must-avoid material, exact claims,
         the ending, narration, protected ranges, length; with brief= or a brief.json / journal brief next to the
-        project) and, with critic='run', a review that sees all of it from a separate run of an AI on this PC: one
+        project), the editor's open requests, invalid times, unknown clips and missing reasons, and, with
+        critic='run', a review that sees all of it from a separate run of an AI on this PC: one
         other than the AI editing when it is available, else the same AI as a fresh session (engine: 'claude' or 'codex'
         to try first); critic=<review.json> uses an existing review. review.md says who reviewed, or why nobody could. Two full rounds
         per video, counted in its side folder: after that critic='run' reuses the last review and the measurements run again;
@@ -42,7 +43,8 @@ def register(mcp, Image):
         final export of the same timeline>: no new review; the final file is checked against the preview (length,
         loudness and true peak, black and frozen stretches, sound and picture in step, the same picture compared
         small, full-size frames in final-frames.jpg), and '<final> review' gets the preview's review with the
-        final as its video and what differs as findings. final=True, on a preview: the project's final export
+        final as its video and what differs as findings. A preview with tracked requests needs project= and
+        decisions matching the current review. final=True, on a preview: the project's final export
         (letitedit_export's defaults) starts once the measurements are done and renders while the critic reads when
         this bundle is past the round limit (rounds.final); on an earlier round it starts after the review when the
         verdict is ready, and otherwise it isn't started (a final made before the fixes would be replaced).

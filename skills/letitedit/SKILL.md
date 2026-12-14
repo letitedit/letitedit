@@ -83,10 +83,15 @@ words and the footage; say in one line what you inferred.
 - `deliverables`: `[{"kind": "short", "platforms": ["tiktok", "youtube_shorts", "instagram_reels"], "target_s":
   45}, {"kind": "long", "target_s": 480, "deliverable": "web"}]`; `deliverable` web (-14 LUFS) | podcast (-16) |
   broadcast (-23). "Just make something good": one 45 s Short and one 6-10 min long video, mode inferred.
+- Editor New video only (skip Studio jobs). In each cut's brief list every concrete request separately in
+  `asks`, e.g. `[{"id":"a1","text":"Match cut on the wheel"}]`. Split compound wishes. Use [] for none.
 - Hard wishes become checked fields: section 1b.
 
 ## 1b. The brief at every stage
 These fields and rules hold at every stage and in every revision.
+- Editor New video only (skip Studio jobs). Compare `asks` with the original words at every stage. Add missed
+  requests with fresh ids. Keep existing ids and text. Use `letitedit_journal` `ask:` notes for placed (m:ss or
+  clip id), declined or not_possible (why). Leave later work open.
 - `feel`: a few words for the intended feeling ("calm, warm", "urgent, funny"); sections may differ. The feel and the
   reference set the tempo, not the format: a Short can be calm and a documentary urgent.
 - `look`, once chosen: read a chosen Look in full with `letitedit_looks(action='get', id=<id>)` at the start of the

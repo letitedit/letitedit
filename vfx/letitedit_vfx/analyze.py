@@ -24,6 +24,7 @@ def _session(name):
     if name not in _sessions:
         import onnxruntime as ort
         path = config.MODELS / f"{name}.onnx"
+        config.fetch_model(path.name, {"depth_anything_v2_small": "depth (Depth Anything)"}.get(name, name))
         if not path.exists():
             raise FileNotFoundError(f"model {path} missing; run setup_vfx.py")
         try:

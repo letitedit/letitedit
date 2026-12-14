@@ -27,7 +27,7 @@ letitedit-fine at both review sub-steps (their fixes retime cuts, joins and hold
 
 SKILLS = {
     'letitedit': {
-        'body_sha1': '92d8d90f48ccfaa5015f9eabd4e1079245904668',
+        'body_sha1': 'e9cd1b9ca343a3099b2dc541c8b93b37f25f578b',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 1. Fix the brief': ('log_plan',),
@@ -73,17 +73,17 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-fine': {
-        'body_sha1': 'b21112511a889b985eaf12e153dd6e67151b77ce',
+        'body_sha1': '95feb4327a6e435d66c7fa92bbdd6cecd2da1d5f',
         'assessed': ('fine_cut', 'review_rounds', 'final_look'),
         'sections': {},
     },
     'letitedit-finish': {
-        'body_sha1': '7b0e3d38ead1f65cc293436494ac12c2f0d9589c',
+        'body_sha1': '068f77daba481eed786dc0d7355f366af58b8912',
         'assessed': ('finishing',),
         'sections': {},
     },
     'letitedit-gate': {
-        'body_sha1': '69c6019435b2d79e8874e489ec5f4a3173155854',
+        'body_sha1': '52197a0261dc02665a27d717cd50a101c89ac2ec',
         'assessed': ('review_rounds', 'final_look'),
         'sections': {},
     },
@@ -107,7 +107,7 @@ SKILLS = {
         },
     },
     'letitedit-graphics': {
-        'body_sha1': 'cde65ed4121b0ee28a6b1528b26db9742a5d2aa8',
+        'body_sha1': '691b9d6cbd689ac9bb6e2dbe01ceb035f80e4efa',
         'assessed': ('log_plan', 'rough_cut', 'fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 7. Hand-off': ('finishing', 'review_rounds', 'final_look'),
@@ -124,12 +124,12 @@ SKILLS = {
         'sections': {},
     },
     'letitedit-captions': {
-        'body_sha1': '394f0f1de88f0e650738e3a3aa480c1f0bf61b05',
+        'body_sha1': 'cfbc8d5fe086c3c2aee858c771ebe3216eb899ac',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {},
     },
     'letitedit-sound': {
-        'body_sha1': '47bca58966073642cd3889b9df60372b9c03cdb8',
+        'body_sha1': '5ef35c655feafb9039be252a68fcf3acb822c3e1',
         'assessed': ('fine_cut', 'finishing', 'review_rounds', 'final_look'),
         'sections': {
             '## 9. Loudness by deliverable (the one table)': ('finishing', 'review_rounds', 'final_look'),

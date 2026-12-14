@@ -8,7 +8,8 @@ headless by Blender, for when a shot can't be filmed. Every output is marked gen
 The model file is only read: a .blend (and single-file models) is copied to cache/render3d/models and the copy is
 opened (relative texture paths are pointed at the original folder); .gltf/.obj (multi-file) are imported from where
 they are, read only. Blender: LETITEDIT_BLENDER or C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe,
-run with -b --factory-startup -P render3d_blender.py.
+else any other Blender here or letitedit's own copy, downloaded on first use (blender_find.py); run with -b
+--factory-startup -P render3d_blender.py.
 
 spec (every field optional except model; defaults in DEFAULTS / MOVE_DEFAULTS):
     model, scene (a .blend's scene name), duration 4.0 s,
@@ -83,9 +84,12 @@ all        azimuth 30 (0 = camera on -Y looking +Y, Blender's front view; 90 = c
 
 
 def blender_exe():
-    if not BLENDER.exists():
-        raise FileNotFoundError(f'Blender not found at {BLENDER} (set LETITEDIT_BLENDER)')
-    return str(BLENDER)
+    """BLENDER when it is there; else another Blender on this PC, or letitedit's own copy fetched now on first use
+    (blender_find.ensure; a plain BlenderMissing when there is none and none may be downloaded, #168)."""
+    if BLENDER.exists():
+        return str(BLENDER)
+    import letitedit.core.blender_find as blender_find
+    return str(blender_find.ensure('3D renders (letitedit_3d)'))
 
 
 def _key(*parts):
@@ -121,7 +125,27 @@ def model_copy(path):
     return str(dst), str(p.parent)
 
 
-def _run_blender(job, work, timeout=BLENDER_TIMEOUT_S, progress=None):
+def _run_blender(job, work, timeout=BLENDER_TIMEOUT_S, progress=None, lock=None):
+    """Blender with render3d_blender.py on job. EEVEE on a PC without OpenGL (a virtual PC's basic display adapter) makes
+    Blender crash before it renders: it runs again on Cycles (the processor), and this process uses Cycles from then
+    on (blender_find.eevee_crashed). lock(engine) gives the PC lock a run on that engine needs (_lock by its estimate):
+    a short EEVEE request that took none still takes it for the longer Cycles run."""
+    import contextlib
+    import letitedit.core.blender_find as blender_find
+    lock = lock or (lambda engine: contextlib.nullcontext())
+    if job.get('engine', 'eevee') == 'eevee' and not blender_find.eevee_works():
+        job = {**job, 'engine': 'cycles'}
+    try:
+        with lock(job.get('engine', 'eevee')):
+            return _run_blender_once(job, work, timeout, progress)
+    except RuntimeError as ex:
+        if job.get('engine', 'eevee') != 'eevee' or not blender_find.eevee_crashed(str(ex)):
+            raise
+    with lock('cycles'):
+        return _run_blender_once({**job, 'engine': 'cycles'}, work, timeout, progress)
+
+
+def _run_blender_once(job, work, timeout=BLENDER_TIMEOUT_S, progress=None):
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     jf = work / 'job.json'
@@ -273,7 +297,9 @@ def out_format(s):
 def estimate_s(s, width, height, fps, frames=None):
     n = frames if frames is not None else max(1, round(s['duration'] * fps))
     k = (width * height) / (1920 * 1080)
-    per = PER_FRAME_S[s['engine']] * max(0.15, k) * (max(1, int(s.get('samples') or 32)) / 32
+    import letitedit.core.blender_find as blender_find
+    engine = 'cycles' if s['engine'] == 'eevee' and not blender_find.eevee_works() else s['engine']
+    per = PER_FRAME_S[engine] * max(0.15, k) * (max(1, int(s.get('samples') or 32)) / 32
                                                        if s['engine'] != 'workbench' else 1)
     return STARTUP_S + n * per
 
@@ -396,6 +422,11 @@ def _lock(name, est):
     return render_lock.slot(name, caller_pids=render_lock.ancestors())
 
 
+def _locks(name, s, width, height, fps, frames=None):
+    """lock(engine) for _run_blender: the PC lock when a run on that engine is estimated past LOCK_OVER_S."""
+    return lambda engine: _lock(name, estimate_s({**s, 'engine': engine}, width, height, fps, frames))
+
+
 def _stage_outputs(*made):
     from letitedit.core import paths
     paths.record_stage_outputs(*made)
@@ -424,9 +455,9 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
     total = max(1, round(s['duration'] * fps))
     work = CACHE / 'work' / f'{dg}-{int(time.time())}'
     t0 = time.monotonic()
-    est = estimate_s(s, width, height, fps)
-    with _lock(f'shotcut 3d render {Path(s["model"]).name}', est):
-        _run_blender(_job(s, width, height, fps, None, work), work, progress=progress)
+    blender_exe()           # a first-use download happens here, before the PC lock is taken (#168)
+    _run_blender(_job(s, width, height, fps, None, work), work, progress=progress,
+                 lock=_locks(f'shotcut 3d render {Path(s["model"]).name}', s, width, height, fps))
     info = json.loads((work / 'frames.json').read_text(encoding='utf-8-sig'))
     tmp = path.with_name(path.stem + '.part' + path.suffix) if f != 'png' else path
     enc = gc.Encoder(tmp, width, height, fps, f, crf=s['crf'], kind='3D render', title=describe(s),
@@ -457,7 +488,9 @@ def render(spec, width=1920, height=1080, fps=30.0, out_dir=None, out=None, fmt=
     _stage_outputs(path, side, sheet)
     return {'path': str(path), 'cached': False, 'alpha': f != 'mp4', 'format': f, 'frames': total,
             'seconds': round(time.monotonic() - t0, 1), 'sheet': sheet, 'spec': s, 'missing': info.get('missing'),
-            'engine': info.get('engine'), 'sidecar': side}
+            'engine': info.get('engine'), 'sidecar': side,
+            **({'note': "this PC has no OpenGL for Blender's EEVEE, so Cycles on the processor rendered it (slower)"}
+               if s['engine'] == 'eevee' and str(info.get('engine') or '').upper() == 'CYCLES' else {})}
 
 
 def preview(spec, width=640, height=360, fps=30.0, count=6, times=None, out=None, cols=3):
@@ -469,9 +502,9 @@ def preview(spec, width=640, height=360, fps=30.0, count=6, times=None, out=None
     dg = _key(digest(s, width, height, fps), frames)
     work = CACHE / 'work' / f'preview-{dg}-{int(time.time())}'
     t0 = time.monotonic()
-    est = estimate_s(s, width, height, fps, len(frames))
-    with _lock(f'shotcut 3d preview {Path(s["model"]).name}', est):
-        _run_blender(_job(s, width, height, fps, frames, work), work)
+    blender_exe()           # a first-use download happens here, before the PC lock is taken (#168)
+    _run_blender(_job(s, width, height, fps, frames, work), work,
+                 lock=_locks(f'shotcut 3d preview {Path(s["model"]).name}', s, width, height, fps, len(frames)))
     info = json.loads((work / 'frames.json').read_text(encoding='utf-8-sig'))
     ims, labels = [], []
     for row, im in _composite(s, work, info, width, height, fps, frames):

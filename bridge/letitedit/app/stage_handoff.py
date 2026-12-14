@@ -382,7 +382,7 @@ def fresh_request(path, live):
 
 def complete_request(path, live):
     """Expand the checked lean evidence into the same complete startup as a legacy stage."""
-    from letitedit.app import new_video_stages
+    from letitedit.app import new_video_stages, stage_start
     data = validate(path, live)
     inputs = data['inputs']
     artifacts = read_json(checked(data['artifacts']))
@@ -393,7 +393,7 @@ def complete_request(path, live):
         read_json(checked(inputs['request'])), data['next'], data['project']['path'],
         ai=data['ai']['engine'], handover=path, timeline=live.get('timeline'),
         look=live.get('look') or read_json(checked(inputs['look'])), skills=data['skills'], evidence=evidence,
-        lean=True, max_bytes=live.get('stage_start_max_bytes', 512_000))
+        lean=True, max_bytes=live.get('stage_start_max_bytes', stage_start.MAX_BYTES))
 
 
 def current(work, live):

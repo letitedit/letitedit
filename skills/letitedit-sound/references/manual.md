@@ -125,7 +125,8 @@ check, not an ear judgment of the effect's character. Listen to the rendered cue
   around the edit (cut on bar lines so hits land, section energy, dips under speech, protected ranges). `mode='song'`
   analyses; `'plan'` proposes (pieces, joins, each hit's error, a preview mp3: listen); `'apply'` with `plan_id`
   writes it as one undo step; `'measure'` renders stems (music under speech, protected levels, where hits landed).
-  It plans from the saved file (save first) and replaces the clips on its track, Add music's included.
+  It plans from the saved file (refused while the person's window has unsaved changes: never save it for them, use
+  `{op: score}` or `letitedit_fit_music`, or tell them) and replaces the clips on its track, Add music's included.
 - `{op: score, zones, answer, levels, merge_gap, attack, release, end, level_voice}`: evens speech, then levels every Music
   track under it (defaults in section 4); it turns off a track's auto-duck. Score and soundtrack both write the
   music's gain keys: one of them per music track (score after soundtrack erases it); `{op: level}` suits either.

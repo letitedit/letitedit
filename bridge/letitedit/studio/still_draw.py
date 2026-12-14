@@ -12,6 +12,8 @@ import letitedit.studio.state as state
 import letitedit.studio.still_rules as still_rules
 
 SIZE = still_rules.SIZES
+STICKER_TEXT = 'There is no room for both the text and the sticker. Turn off sticker_room or use a simpler layout.'
+STICKER_FACE = 'The sticker space covers a face. Turn off sticker_room or choose another photo.'
 LAYOUTS = {
     'photo': {'id': 'photo', 'name': 'Photo Story', 'photos': '1', 'motion': False,
               'fields': {'title': 'optional single short line, at most 48 characters'}},
@@ -43,9 +45,11 @@ def clear_zone(targets, width, height):
         try:
             profile = platforms.load(pid)
         except (OSError, KeyError, ValueError) as exc:
-            raise state.StudioError('platform_unknown', f'Unknown platform {pid}.', retry='after_change') from exc
+            raise state.StudioError('platform_unknown', f'Unknown platform {pid}. Choose a listed platform.',
+                                    retry='after_change') from exc
         if not profile or not (profile.get('safe_zones') or {}).get('value'):
-            raise state.StudioError('platform_unknown', f'No covered-area profile for {pid}.', retry='after_change')
+            raise state.StudioError('platform_unknown', f'No covered-area profile for {pid}. Choose another platform.',
+                                    retry='after_change')
         for r in profile['safe_zones']['value']:
             covered.append((r['x'] * width, r['y'] * height, r['w'] * width, r['h'] * height))
     # Conservative generic Story zone when no platform was requested.
@@ -64,7 +68,8 @@ def largest_clear(covered, width, height):
                for y in ys for bottom in ys if bottom > y
                if not any(overlap((x, y, right - x, bottom - y), r) for r in covered)]
     if not options:
-        raise state.StudioError('render_failed', 'The requested platforms leave no clear text zone.', retry='after_change')
+        raise state.StudioError('render_failed', 'The requested platforms leave no clear text zone. Send separate jobs '
+                                'or choose another platform.', retry='after_change')
     x, y, w, h = max(options, key=lambda r: r[2] * r[3])
     return (math.ceil(x), math.ceil(y + 20), math.floor(w), math.floor(h - 40))
 
@@ -72,10 +77,10 @@ def largest_clear(covered, width, height):
 def normal_box(value):
     if not isinstance(value, list) or len(value) != 4 or any(not isinstance(v, (float, int)) or
                                                            not math.isfinite(v) for v in value):
-        raise state.StudioError('ai_failed', 'The AI returned an invalid picture box.', retry='yes')
+        raise state.StudioError('ai_failed', 'The AI returned an invalid picture box. Retry the job.', retry='yes')
     x, y, w, h = value
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1.001 or y + h > 1.001:
-        raise state.StudioError('ai_failed', 'The AI returned an out-of-range picture box.', retry='yes')
+        raise state.StudioError('ai_failed', 'The AI returned an out-of-range picture box. Retry the job.', retry='yes')
     return value
 
 
@@ -105,7 +110,7 @@ def crop_geometry(source_size, target, subject, faces):
     actual_faces = [(tx + (f[0] * sw - left) * scale, ty + (f[1] * sh - top) * scale,
                      f[2] * sw * scale, f[3] * sh * scale) for f in faces]
     if any(not contains(target, f) for f in actual_faces):
-        raise state.StudioError('render_failed', 'A face would be cropped.', retry='after_change')
+        raise state.StudioError('render_failed', 'A face would be cropped. Choose another photo.', retry='after_change')
     return source_box, actual_faces
 
 
@@ -123,7 +128,8 @@ def text_block(text, width, family, one_line=False, most=None, largest=78):
     """Fit without clipping/truncation. At least 48 px at 1080 width = 16 px at phone width 360. most: how many lines
     it may take (default 1 for a one-line title, else 5); largest: the size to start from."""
     if not isinstance(text, str) or not text.strip():
-        raise state.StudioError('invalid_job', 'A still text field is empty.', retry='after_change')
+        raise state.StudioError('invalid_job', 'A still text field is empty. Fill it in or remove it if optional.',
+                                retry='after_change')
     if one_line and ('\n' in text or len(text) > 48):
         raise state.StudioError('invalid_job', 'A photo Story takes one short line of at most 48 characters.',
                                 retry='after_change')
@@ -153,14 +159,15 @@ def text_block(text, width, family, one_line=False, most=None, largest=78):
 
 
 def place_text(canvas, item, zone, faces, family, prefer='bottom', one_line=False, occupied=(), most=None, hug=False,
-               largest=78):
+               largest=78, sticker=None):
     """hug: the panel is as wide as its words, centred in the zone, rather than as wide as the zone."""
     x, y, w, h = zone
     padding = 24
     lines, font, size, text_h, line_h = text_block(item['text'], w - 2 * padding, family, one_line, most, largest)
     block_h = text_h + 2 * padding
     if block_h > h:
-        raise state.StudioError('invalid_job', 'The words do not fit in the clear zone.', retry='after_change')
+        raise state.StudioError('invalid_job', 'The text is taller than the clear zone. Shorten it or choose a '
+                                'layout with more space.', retry='after_change')
     if hug:
         measure = ImageDraw.Draw(canvas)
         wide = math.ceil(max(measure.textlength(s, font=font) for s in lines.split('\n'))) + 2 * padding
@@ -171,11 +178,24 @@ def place_text(canvas, item, zone, faces, family, prefer='bottom', one_line=Fals
         ys.reverse()
     elif prefer == 'centre':
         ys.sort(key=lambda v: abs(v + block_h / 2 - (y + h / 2)))
-    box = next(((x, yy, w, block_h) for yy in ys
-                if not any(overlap((x, yy, w, block_h), f) for f in [*faces, *occupied])), None)
+
+    def clear(candidate, obstacles):
+        return not any(overlap(candidate, obstacle) for obstacle in obstacles)
+
+    candidates = [(x, yy, w, block_h) for yy in ys]
+    obstacles = [*faces, *occupied]
+    box = next((candidate for candidate in candidates if clear(candidate, obstacles)
+                and not (sticker and overlap(candidate, sticker))), None)
     if box is None:
-        raise state.StudioError('render_failed', 'Text cannot fit clear of faces. Shorten it or choose another photo.',
-                                retry='after_change')
+        if sticker and any(clear(candidate, obstacles) for candidate in candidates):
+            message = STICKER_TEXT
+        elif not any(clear(candidate, faces) for candidate in candidates):
+            message = 'The text would cover a face. Choose a photo with clear space for text.'
+        elif not any(clear(candidate, occupied) for candidate in candidates):
+            message = 'Other text fills the available space. Remove a text overlay or use a simpler layout.'
+        else:
+            message = 'Faces and other text leave no space. Remove a text overlay or choose another photo.'
+        raise state.StudioError('render_failed', message, retry='after_change')
     draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle((box[0], box[1], box[0] + box[2], box[1] + box[3]), radius=18, fill='#101820')
     for n, line in enumerate(lines.split('\n')):

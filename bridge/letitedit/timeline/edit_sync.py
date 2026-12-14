@@ -119,9 +119,10 @@ def item_len(it, fps=None):
         from letitedit.timeline.edit_script import fill_out
         fill_out(it)
     speed = float(it.get('speed', 1.0))
+    plays = max(1, int(it.get('repeat') or 1))
     if fps:
-        return (round(to_seconds(it['out']) * fps / speed) - round(to_seconds(it['in']) * fps / speed)) / fps
-    return (to_seconds(it['out']) - to_seconds(it['in'])) / speed
+        return plays * (round(to_seconds(it['out']) * fps / speed) - round(to_seconds(it['in']) * fps / speed)) / fps
+    return plays * (to_seconds(it['out']) - to_seconds(it['in'])) / speed
 
 
 def transition_len(it):

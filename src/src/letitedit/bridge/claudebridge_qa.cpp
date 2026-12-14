@@ -115,6 +115,9 @@ QJsonObject ClaudeBridge::qaKey(const QJsonObject &params)
     }
     if (!window)
         throw BridgeError("the editor window has no native window yet");
+    // #231: a key that opens a menu or a dialog waits in its event loop; the next requests (the key or button that
+    // closes it) are served inside it, as they would be for a person
+    const BridgeRequestQueue::Yield yield(m_queue);
     qApp->setProperty("letitedit:qaKey", true);
     if (type == QLatin1String("deactivate")) {
         QEvent deactivate(QEvent::WindowDeactivate);
@@ -180,6 +183,8 @@ QJsonObject ClaudeBridge::qaMouse(const QJsonObject &params)
                                                                         : Qt::LeftButton;
     const QPointF local = global - QPointF(window->geometry().topLeft());
     using Sync = QWindowSystemInterface::SynchronousDelivery;
+    // #231: a click that opens a menu or a dialog waits in its event loop; the next requests are served inside it
+    const BridgeRequestQueue::Yield yield(m_queue);
     auto send = [&](QEvent::Type t, Qt::MouseButtons state, Qt::MouseButton b) {
         QWindowSystemInterface::handleMouseEvent<Sync>(window, local, global, state, b, t);
     };

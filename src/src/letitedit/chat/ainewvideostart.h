@@ -116,9 +116,9 @@ static bool aiStageStartWanted(AiChat *c, const QString &message)
 static int aiStageStartRefused(AiChat *c, MainWindow *window, const QString &message, const QString &summary,
                                bool spoken, const QString &reason)
 {
-    c->stageStart = QJsonObject{{"state", QStringLiteral("refused")}, {"reason", reason},
+    c->stageStart = QJsonObject{{"state", QStringLiteral("refused")},
+                                {"reason", reason},
                                 {"max_bytes", double(aiStageStartMaxBytes(c))}};
-    aiChatSaveCurrent(c);
     const int sent = aiChatDispatch(c, window, message, summary, spoken, true);
     if (sent)
         aiChatAdd(c, QStringLiteral("note"),
@@ -169,16 +169,21 @@ static int aiStageStartBegin(AiChat *c, MainWindow *window, const QString &messa
         startup.remove(QStringLiteral("decision"));
         // a Studio job's prepared project: the run's folder, carry checks and seed are the bridge's from here on
         const QString folder = r.value(QStringLiteral("folder")).toString();
+        bool changed = false;
         if (!folder.isEmpty()
             && QDir::cleanPath(QDir::fromNativeSeparators(folder)).compare(
                    QDir::cleanPath(QDir::fromNativeSeparators(c->autonomousWriteDir)), Qt::CaseInsensitive) != 0) {
             c->autonomousWriteDir = folder;
             window->setProperty("letitedit:newVideoFolder", folder);
+            changed = true;
         }
         const QString original = r.value(QStringLiteral("original_request")).toString();
-        if (!original.isEmpty())
+        if (!original.isEmpty() && original != c->newVideoRequest) {
             c->newVideoRequest = original;
-        aiChatSaveCurrent(c);
+            changed = true;
+        }
+        if (changed)
+            aiChatSaveCurrent(c);
         aiLeanPython(c, QStringLiteral("bridge/new_video_first_stage.py"),
                      QJsonObject{{"action", "verify"}, {"startup", startup}, {"delivered", text}}, 90000,
                      [c, window, text, startup, message, summary, spoken, original, live, id](const QJsonObject &v) {
@@ -211,7 +216,6 @@ static int aiStageStartBegin(AiChat *c, MainWindow *window, const QString &messa
             }
             state["state"] = QStringLiteral("verified");
             c->stageStart = state;
-            aiChatSaveCurrent(c);
             aiVerbatimExpect(c, startup, original.isEmpty() ? QString() : original);
             c->refusal.clear();
             if (!aiChatDispatch(c, window, text, summary, spoken, true)) {

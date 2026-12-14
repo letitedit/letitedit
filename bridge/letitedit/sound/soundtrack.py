@@ -48,6 +48,9 @@ import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: 
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 
 
+NOT_SAVED = ("Never save the person's window for it: {op: score} and letitedit_fit_music work in the open window, or ask "
+             'the person to save, then plan again.')
+
 # ---- this module's parts: every name in them imported back, so each is the same object as before
 # the settings and the small helpers (times, decoding)
 from letitedit.sound.soundtrack_base import (  # noqa: E402,F401
@@ -235,7 +238,7 @@ def plan(project, song, sections=None, hits=None, protect=None, start=None, end=
     live = _live_state(path)
     if live and live.get('modified'):
         raise ValueError('This project is open in letitedit with unsaved changes: the plan would be made from the saved '
-                         'file. Save it in letitedit (or ask the person to), then plan again.')
+                         f'file. {NOT_SAVED}')
     ctx = _project_context(path, req)
     if req['start'] is None:
         req['start'] = 0.0
@@ -272,7 +275,7 @@ def plan(project, song, sections=None, hits=None, protect=None, start=None, end=
         'positions and in points are whole frames: timing includes up to half a frame of rounding '
         f'({500.0 / fps:.1f} ms here)',
         'no key detection: joins compare chroma (chords), not keys or modulations',
-        'a project open in letitedit with unsaved changes is refused (save first)',
+        'a project open in letitedit with unsaved changes is refused: the person saves it first',
         'automated measurement cannot certify taste or perfect intelligibility: listen to the joins and the mix',
     ]
     music_span = {'start': _r(req['start'], 4), 'end': _r(req['end'], 4)}
@@ -403,8 +406,7 @@ def apply(project, plan_or_id, force=False, measure_after=True, label=None, acto
                     'plan anyway.')
     live = _live_state(path)
     if live and live.get('modified'):
-        raise ValueError('This project is open in letitedit with unsaved changes. Save it in letitedit (or ask the person '
-                         'to), then plan again.')
+        raise ValueError(f'This project is open in letitedit with unsaved changes. {NOT_SAVED}')
     t0 = time.time()
     song = Path(pl['song']['song']).stem
     result, _ = timeline_tools.apply_project(path, pl['changes'], check=False, actor=actor,

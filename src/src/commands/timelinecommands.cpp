@@ -2235,6 +2235,7 @@ RemoveTrackCommand::RemoveTrackCommand(MultitrackModel &model, int trackIndex, Q
     if (producer && producer->is_valid()) {
         // Save track name.
         m_trackName = QString::fromUtf8(producer->get(kTrackNameProperty));
+        m_hide = producer->get_int("hide");
         // Save producer UUID.
         m_uuid = MLT.ensureHasUuid(*producer);
         // Save the track filters.
@@ -2271,21 +2272,22 @@ void RemoveTrackCommand::undo()
     m_model.insertTrack(m_trackIndex, m_trackType);
     m_model.setTrackName(m_trackIndex, m_trackName);
 
-    // Restore track contents from UndoHelper.
+    // Restore both hide bits before the first clip becomes available again.
+    const int mltIndex = m_model.trackList().at(m_trackIndex).mlt_index;
+    QScopedPointer<Mlt::Producer> producer(m_model.tractor()->track(mltIndex));
+    if (!producer || !producer->is_valid())
+        return;
+    producer->set("hide", m_hide);
+    MLT.setUuid(*producer, m_uuid);
     m_undoHelper.undoChanges();
-
-    // Re-attach filters.
-    int mlt_index = m_model.trackList().at(m_trackIndex).mlt_index;
-    QScopedPointer<Mlt::Producer> producer(m_model.tractor()->track(mlt_index));
-    Mlt::Playlist playlist(*producer);
-    if (playlist.is_valid() && m_filtersProducer && m_filtersProducer->is_valid()) {
-        MLT.setUuid(playlist, m_uuid);
-        MLT.copyFilters(*m_filtersProducer, playlist);
-        QModelIndex modelIndex = m_model.index(m_trackIndex);
-        emit m_model.dataChanged(modelIndex,
-                                 modelIndex,
-                                 QVector<int>() << MultitrackModel::IsFilteredRole);
-    }
+    if (m_filtersProducer && m_filtersProducer->is_valid())
+        MLT.copyFilters(*m_filtersProducer, *producer);
+    const QModelIndex index = m_model.index(m_trackIndex);
+    emit m_model.dataChanged(index,
+                             index,
+                             {MultitrackModel::IsMuteRole,
+                              MultitrackModel::IsHiddenRole,
+                              MultitrackModel::IsFilteredRole});
 }
 
 MoveTrackCommand::MoveTrackCommand(MultitrackModel &model,

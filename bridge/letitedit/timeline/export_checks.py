@@ -219,21 +219,23 @@ def export_record(project, video):
     return same[-1] if same else (None, None)
 
 
-def changed_since_export(project, video):
-    """(changed, how) of the saved project against what this video was exported from, by what the video is made of
+def changed_since_export(project, video, *, script=None):
+    """(changed, how) of the supplied script or saved project against this export, by what the video is made of
     (content_digest): True or False, or None when it can't be compared (how says why; 'no record' when exports.json
     keeps no export of this video)."""
     row, kept = export_record(project, video)
     if row is None:
         return None, 'no record'
-    return _changed_against(project, row, kept)
+    return _changed_against(project, row, kept, script)
 
 
-def _changed_against(project, row, kept):
+def _changed_against(project, row, kept, script=None):
     import letitedit.timeline.edit_script as edit_script
     here = Path(project).resolve().parent
     try:
-        script, moved = edit_script.read(project), project_moves(project)
+        if script is None:
+            script = edit_script.read(project)
+        moved = project_moves(project)
         now = content_digest(script, project_folder(project), moved)
         recorded = row.get('content_sha256')
         if recorded and now == recorded:

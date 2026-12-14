@@ -356,9 +356,10 @@ def write(project, request, unit, since=0.0):
     return {'json': str(path_json), 'md': str(path_md), 'gaps': gaps, 'sha256': record['md_sha256']}
 
 
-def verify(path, project, request=''):
+def verify(path, project, request='', *, accepted=None):
     """Before the next session starts: [] when the saved hand-off is the one rendered (its Markdown unchanged) and
-    still complete against the files now; else the gaps, in plain words."""
+    still complete against the files now. A review already under way checks the original accepted digest instead
+    of testing its predecessor against changes made during review."""
     record = _json(path)
     if not isinstance(record, dict):
         return [f'the hand-off record {path} (missing or unreadable)']
@@ -369,4 +370,8 @@ def verify(path, project, request=''):
         text = None
     if text is None or hashlib.sha256(text.encode('utf-8')).hexdigest() != record.get('md_sha256'):
         return [f'the hand-off {md} (missing, or changed since letitedit made it)']
+    if accepted:
+        if record.get('md_sha256') != accepted or record.get('format') != FORMAT:
+            return [f'the hand-off {md} (changed since the review started)']
+        return []
     return check(record, project, request)

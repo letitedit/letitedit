@@ -16,8 +16,8 @@ and its reply carries what those tools would have said:
 - **{op: captions, fit: {...}}** fits and checks its own captions. After the apply, caption_fit runs on the project
   with fit's arguments (letitedit_caption_fit's; tracks: the op's track) and apply=True, then caption_readability.
   The reply's self_check.captions holds both tools' replies and one verdict (caption_verdict). caption_fit's apply is
-  an undo step of its own. caption_fit reads the saved file, so in a window whose edit was not saved the fit is not
-  run and the reply says so.
+  an undo step of its own. In a window whose edit was not saved the pair is not run (the readability check reads the
+  saved file) and the reply says so: letitedit_caption_fit, called on its own, reads the window (#191).
 
 - **The picture under the words** (T349, with review_craft_checks on as well): after an apply that changes the
   picture (any op but score, level, captions, master and declick), the reply's self_check.picture holds the review's
@@ -184,8 +184,9 @@ def after_captions(path, op, result, live=None):
     import letitedit.server.caption_layout_tools as caption_layout_tools
     import letitedit.server.check_tools as check_tools
     if live and not result.get('saved'):
-        return {'fitted': False, 'reason': 'the edit is in an open window and not saved: caption_fit reads the saved '
-                                           'file, so it was not run'}
+        return {'fitted': False, 'reason': 'the edit is in an open window and not saved, so this check was not run: '
+                                           'call letitedit_caption_fit on the project (it reads the window, unsaved '
+                                           'changes included)'}
     args = dict(op['fit']) if isinstance(op.get('fit'), dict) else {}
     args.setdefault('tracks', [op['track']])
     args.update(apply=True, plan_id=None, expected_revision=None)

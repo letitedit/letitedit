@@ -24,6 +24,7 @@ def _birefnet():
     if _session is None:
         import onnxruntime as ort
         path = common.MODELS / "birefnet_lite.onnx"
+        common.vconf.fetch_model(path.name, "object cut-out (BiRefNet)")
         if not path.exists():
             raise FileNotFoundError(f"object cut-out model missing: {path} (run setup_creator.py)")
         # DirectML hangs the GPU on BiRefNet ("GPU will not respond") and a removed device breaks every

@@ -39,6 +39,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401,E402  (no console windows)
 import letitedit.core.render_lock as render_lock  # noqa: E402
+import letitedit.core.engine_slots as engine_slots  # noqa: E402  (#167: renders capped by free memory)
 from letitedit.core import host  # noqa: E402
 
 GIB = 1024 ** 3
@@ -53,6 +54,7 @@ AUDIO_ONLY = {'volume', 'panner', 'mono', 'channelcopy', 'audiolevel', 'audiowav
               'lift_gamma_gain_audio', 'audioseam'}
 HEAVY_FILTERS = 6              # picture filters at or above this: drawn from the start
 HEAVY_TRACKS = 4               # or this many shown picture tracks
+ENGINE_WAIT_S = 5.0            # #167: on a small PC short of memory a chunk waits this long, then waits its turn again
 PREVIEW_ENV = 'LETITEDIT_PLAYBACK_PREVIEW'   # 'always' draws every timeline; 'off' none
 
 
@@ -152,7 +154,7 @@ def plan_chunks(timeline, size, chunk_s=CHUNK_S):
     out = []
     for i, (a, b) in enumerate(bounds):
         # stable: the same chunk keys whether the editor's playback copies are in or not (T220)
-        fp = timeline.range_fingerprint(a, b, video=True, audio=False, visible_only=True, stable=True)
+        fp = timeline.range_fingerprint(a, b, video=True, audio=False, visible_only=True, stable=True, media='picture')
         out.append({'i': i, 'a': a, 'b': b, 'fp': fp, 'key': f'{fp}-{RECIPE}-{size[0]}x{size[1]}'})
     return out
 
@@ -191,7 +193,7 @@ def export_sources(timeline, chunks, chunks_dir=None, app=None):
             inside = [c for c in wanted.values() if a <= c['a'] and c['b'] <= b]
             if not inside:
                 continue
-            fp = timeline.range_fingerprint(a, b, video=True, audio=False)
+            fp = timeline.range_fingerprint(a, b, video=True, audio=False, media='picture')
             for path in sorted(folder.glob(f'{fp}-*.mp4')):
                 if '.partial.' in path.name:
                     continue
@@ -831,9 +833,15 @@ class Worker:
         progress = [0]
         log = self.work / 'encode.log'
         with log.open('w', encoding='utf-8', errors='replace') as sink:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       stdin=subprocess.DEVNULL, cwd=str(self.app), text=True, encoding='utf-8',
-                                       errors='replace', creationflags=render_lock.background_flags())
+            try:
+                # #167: a preview never waits long for memory while it holds the PC lock: it tries the chunk again later
+                with engine_slots.waiting(limit_s=ENGINE_WAIT_S):
+                    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                               stdin=subprocess.DEVNULL, cwd=str(self.app), text=True,
+                                               encoding='utf-8', errors='replace',
+                                               creationflags=render_lock.background_flags())
+            except engine_slots.EngineBusy:
+                return 'again'
 
             def pump():
                 buffer = ''

@@ -35,12 +35,13 @@ import threading
 import time
 from pathlib import Path
 from letitedit.core import host  # noqa: E402
+from letitedit.app import what_was_filmed  # noqa: E402
 
 SETTING = 'new_video_runner'
 ENV = 'LETITEDIT_NEW_VIDEO_RUNNER'
-RUNS_ENV = 'LETITEDIT_NEW_VIDEO_RUNS'        # where each run's AI starts (tests); default LOCALAPPDATA\letitedit
+RUNS_ENV = 'LETITEDIT_NEW_VIDEO_RUNS'        # where each run's AI starts (tests); default host.new_video_runs()
 SIZES = {'short': (1080, 1920), 'long': (1920, 1080)}
-VIDEO_EXT = {'.mov', '.mp4', '.m4v', '.mkv', '.avi', '.mts', '.m2ts', '.webm', '.mxf', '.wmv', '.3gp', '.mpg', '.mpeg'}
+VIDEO_EXT = what_was_filmed.VIDEO          # New video's one list of video files
 PROJECT_LINE = ("letitedit has already made this video's project: {path}. Use that existing project for the whole "
                 'video; do not create another. Keep its stage artifacts beside it.')
 
@@ -117,6 +118,19 @@ def facts(request, folder):
     return out
 
 
+def _nothing_to_use(info):
+    """The plain words when the footage this video was asked for is there but holds nothing New video can use (an
+    empty folder, or one letitedit can't list), else None."""
+    from letitedit.app import what_was_filmed
+    footage = info.get('footage') or []
+    if info.get('no_footage') or not footage or not all(Path(p).exists() for p in footage):
+        return None
+    if what_was_filmed.media_files(footage):
+        return None
+    return (f"letitedit found no videos, sounds or photos it can open in {'; '.join(footage)}. Choose the folder "
+            'with your footage (or check that letitedit may read it) and try again.')
+
+
 def why_not(request, folder, info=None):
     """None when the runner may take this New video, else the plain reason it stays in the window."""
     if not enabled():
@@ -191,17 +205,56 @@ def runner_request(request, project):
 
 
 def work_dir(project):
-    base = os.environ.get(RUNS_ENV) or str(host.local_data() / 'letitedit' / 'new-video-runs')
-    return Path(base) / hashlib.sha1(str(Path(project).resolve()).lower().encode('utf-8')).hexdigest()[:16]
+    """The folder this video's AI starts in (host.new_video_runs, outside letitedit's own folder). A run started before
+    12 Dec 2026 under <local_data>/letitedit/new-video-runs is used where it is, unless that is inside the install."""
+    name = hashlib.sha1(str(Path(project).resolve()).lower().encode('utf-8')).hexdigest()[:16]
+    if os.environ.get(RUNS_ENV):
+        return Path(os.environ[RUNS_ENV]) / name
+    old = host.local_data() / 'letitedit' / 'new-video-runs' / name
+    if old.is_dir():
+        from letitedit.studio import session_runner
+        if not session_runner.in_install(old):
+            return old
+    return host.new_video_runs() / name
 
 
-def _export_of(folder, since):
+def _export_of(folder, since, project=None):
     try:
         from letitedit.studio import short
-        found = short.final_export(folder, since)
+        found = short.final_export(folder, since, project)
         return str(found) if found else None
     except Exception:  # noqa: BLE001 - the end line simply names no file
         return None
+
+
+def _delivery(project, since):
+    """(export, plain review summary): the newest full export since `since` and, when it has a finished review of this cut
+    and these requests, its plain summary. Only the summary is used: the delivered file is #234's (phases.done)."""
+    from letitedit.studio import files, short
+    from letitedit.timeline import asks
+
+    export = None
+    try:
+        log = files.read_json(project.with_suffix('.letitedit') / 'exports.json') or {}
+        videos = (Path(e['output']) for e in log.get('exports') or []
+                  if isinstance(e, dict) and e.get('output') and not e.get('preview'))
+        video = max((p for p in videos if p.is_file()), key=lambda p: p.stat().st_mtime_ns, default=None)
+        if video is None:
+            return None, ''
+        if video.stat().st_mtime >= since:
+            export = str(video)
+        bundle = video.parent / f'{video.stem} review' / 'review_bundle.json'
+        if (short._review_finished(bundle)
+                and bundle.stat().st_mtime_ns >= max(video.stat().st_mtime_ns, project.stat().st_mtime_ns)):
+            data = files.read_json(bundle) or {}
+            named = (data.get('video') or {}).get('file')
+            if (named and Path(named).resolve() == video.resolve()
+                    and (data.get('export_identity') or {}).get('matches') is not False
+                    and asks.current(project, data)):
+                return str(video), short.plain_review(bundle.parent / 'review.md')
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass  # A missing report must not lose a fresh export.
+    return export, ''
 
 
 def _final_captions(project):
@@ -213,18 +266,11 @@ def _final_captions(project):
     captions = short.caption_cues(script.get('captions'))
     if captions:
         return captions
+    from letitedit.app import phases
     drawn = set()
-    for track in script.get('tracks') or []:
-        for item in track.get('items') or []:
-            graphic = item.get('graphic') if isinstance(item.get('graphic'), dict) else {}
-            if graphic.get('template') != 'word_captions':
-                continue
-            words = [str(w[0]) for w in (graphic.get('params') or {}).get('words') or []
-                     if isinstance(w, (list, tuple)) and w and str(w[0]).strip()]
-            if words:
-                start = short._secs(item.get('at'))
-                drawn.add((round(start, 3), round(start + short._secs(item.get('len')), 3),
-                           ' '.join(' '.join(words).split())))
+    for item, text in phases.word_captions(script):
+        start = short._secs(item.get('at'))
+        drawn.add((round(start, 3), round(start + short._secs(item.get('len')), 3), text))
     return sorted(drawn)
 
 
@@ -285,6 +331,11 @@ def run(options, emit, stop=None, runner_factory=None):
     if not request.strip():
         return fallback('the request was empty.')
     info = facts(request, folder)
+    empty = _nothing_to_use(info)
+    if empty:
+        event = {'event': 'stopped', 'code': 'no_media', 'message': empty}
+        emit(event)
+        return event
     why = why_not(request, folder, info)
     if why:
         return fallback(why)
@@ -322,6 +373,7 @@ def run(options, emit, stop=None, runner_factory=None):
         try:
             stop.check()
             state = runner.run_until(phase)
+            since = (state or {}).get('first_since') or since
         except session_runner.RunnerError as e:
             began = bool((runner._load() or {}).get('sessions')) if hasattr(runner, '_load') else True
             if e.kind == 'refused' and not began:
@@ -332,8 +384,21 @@ def run(options, emit, stop=None, runner_factory=None):
                      'project': str(project)}
             emit(event)
             return event
-    event = {'event': 'done', 'project': str(project), 'export': _export_of(project.parent, since),
+    since = (state or {}).get('first_since') or since
+    _, summary = _delivery(project, since)
+    if summary:
+        emit({'event': 'progress', 'message': summary})
+    event = {'event': 'done', 'project': str(project), 'export': _export_of(project.parent, since, project),
              'status': (state or {}).get('status')}
+    if event['status'] != 'preview_done':
+        # A folder may also hold a sibling cut. Deliver only this project's reviewed file.
+        video = phases.done('review_export', project, request, live=False).get('export')
+        if video is None:
+            event = {'event': 'stopped', 'code': 'phase_unfinished', 'project': str(project), 'phase': phase,
+                     'message': 'The full export or its finished review is missing.'}
+            emit(event)
+            return event
+        event['export'] = video
     if event['export']:
         srt = refresh_srt(project, event['export'])
         if srt:

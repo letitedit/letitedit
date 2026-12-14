@@ -19,6 +19,7 @@
 
 #include "Logger.h"
 #include "commands/subtitlecommands.h"
+#include "letitedit/bridge/playlistdiff.h"
 #include "mainwindow.h"
 #include "mltcontroller.h"
 #include "settings.h"
@@ -1002,4 +1003,48 @@ void SubtitlesModel::doReplaceItems(int trackIndex, const QList<Subtitles::Subti
     endResetModel();
     commitToFeed(trackIndex);
     emit modified();
+}
+
+void SubtitlesModel::doReplaceItemsMinimal(int trackIndex,
+                                           const QList<Subtitles::SubtitleItem> &items)
+{
+    if (trackIndex < 0 || trackIndex >= m_items.size()) {
+        LOG_ERROR() << "Invalid track Index" << trackIndex;
+        return;
+    }
+    QList<PlaylistDiff::Cue> now, next;
+    for (const auto &item : std::as_const(m_items[trackIndex]))
+        now.append({item.start, item.end, QByteArray::fromStdString(item.text)});
+    for (const auto &item : items)
+        next.append({item.start, item.end, QByteArray::fromStdString(item.text)});
+    bool tooBig = false;
+    const auto ops = PlaylistDiff::cueOps(now, next, 4000000, &tooBig);
+    if (tooBig) {
+        doReplaceItems(trackIndex, items);
+        return;
+    }
+    if (ops.isEmpty())
+        return;
+    const QModelIndex parent = index(trackIndex);
+    for (const auto &op : ops) {
+        switch (op.kind) {
+        case PlaylistDiff::CueOp::Remove:
+            beginRemoveRows(parent, op.index, op.index + op.count - 1);
+            m_items[trackIndex].remove(op.index, op.count);
+            endRemoveRows();
+            break;
+        case PlaylistDiff::CueOp::Insert:
+            beginInsertRows(parent, op.index, op.index + op.next.size() - 1);
+            for (int k = 0; k < op.next.size(); ++k)
+                m_items[trackIndex].insert(op.index + k, items.at(op.next.at(k)));
+            endInsertRows();
+            break;
+        case PlaylistDiff::CueOp::Change:
+            m_items[trackIndex][op.index] = items.at(op.next.first());
+            emit dataChanged(index(op.index, COLUMN_TEXT, parent),
+                             index(op.index, COLUMN_COUNT - 1, parent));
+            break;
+        }
+    }
+    commitToFeed(trackIndex);
 }

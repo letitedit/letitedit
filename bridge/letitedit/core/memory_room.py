@@ -18,6 +18,11 @@ A process that keeps helpers registers them:
   end_idle()                         this process's idle helpers end now
 memory_gb()                          (physical memory free, commit free) in GB; (None, None) where it can't be read.
                                      Commit free counts the page file's room to grow to its fixed cap (page_file_growth_gb)
+total_gb(), small_pc()               the PC's RAM in GB; True on a PC with SMALL_PC_GB or less (a 16 GB PC: #154)
+helper_idle_s(setting, default)      how long an idle model helper keeps its model: the setting (an environment
+                                     variable) when set, else SMALL_PC_IDLE_S on a small PC (#165), else default
+before_helper(name, need_gb)         a helper about to start, on a small PC: make_room for it first, so other idle
+                                     helpers end rather than two big models sitting in memory at once (#165)
 RENDER_GB, RESERVE_GB                about what one engine render commits, and what to leave for everything else
 ENGINE_ENV, PICTURE_ENGINE_ENV       the settings that lower what an engine render commits without changing what it
                                      makes: ENGINE_ENV for any render, PICTURE_ENGINE_ENV for one that makes no sound
@@ -62,6 +67,19 @@ RESPOND_S = 1.0           # how often a process with helpers looks for requests
 FRESH_S = 30.0            # a has/want file not refreshed this long is ignored (its process hung or died)
 POLL_S = 0.5
 QUIET_ROUNDS = 4          # rounds with nobody holding an idle helper before a short render stops waiting
+# #165: on a PC with 16 GB of RAM or less (Windows reports a little under 16), an idle model helper keeps its model about
+# a minute, not ten: #154 measured Chatterbox holding 9.8 GB, the picture model 8.3 GB and stems 5.7 GB for 600 s after
+# one job. A call within the minute still finds its helper warm.
+def _setting(name, default):
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return float(default)
+
+
+SMALL_PC_GB = _setting('LETITEDIT_SMALL_PC_GB', 16.5)
+SMALL_PC_IDLE_S = 60.0
+HELPER_ROOM_WAIT_S = 20.0  # the longest a helper about to start waits for other processes' idle helpers to end
 # T270: the page file's room to grow counts as free to promise only while its drive keeps letitedit's free room
 # (cache_budget.reserve_bytes: a few GB by default; the setting disk_keep_free_gb on a PC that keeps more).
 
@@ -121,12 +139,48 @@ def memory_gb():
     return available, commit
 
 
-def _memory_now():
-    """(physical memory free, commit free) as Windows reports them, the page file at its size right now. Off Windows:
-    the memory available, and that plus free swap."""
+def total_gb():
+    """The PC's physical memory in GB; None where it can't be read."""
     if not host.WINDOWS:
-        available, room = host.memory_free()
-        return (None, None) if available is None else (available / 2 ** 30, room / 2 ** 30)
+        total = host.memory_total()
+        return None if total is None else total / 2 ** 30
+    status = _status()
+    return None if status is None else status.total / 2 ** 30
+
+
+def small_pc():
+    """True on a PC with SMALL_PC_GB of RAM or less (LETITEDIT_SMALL_PC_GB; a 16 GB PC), where idle helpers end sooner
+    and engine renders are capped by free memory (#165, #167). False where the RAM can't be read."""
+    total = total_gb()
+    return total is not None and total <= SMALL_PC_GB
+
+
+def helper_idle_s(setting, default=600.0):
+    """Seconds an idle model helper keeps its model before it ends: the environment variable `setting` when set (a
+    person's or a test's choice), else SMALL_PC_IDLE_S on a small PC (#165), else default."""
+    value = os.environ.get(setting)
+    if value not in (None, ''):
+        with contextlib.suppress(ValueError):
+            return float(value)
+    return SMALL_PC_IDLE_S if small_pc() else float(default)
+
+
+def before_helper(name, need_gb):
+    """A model helper about to start (its process not running yet), on a small PC: when less than need_gb (about what
+    the helper commits, measured by #154) plus RESERVE_GB is free to promise, this process's other idle helpers end and
+    other letitedit processes are asked to end theirs (make_room, waiting at most HELPER_ROOM_WAIT_S). A busy helper is
+    never ended. Returns make_room's report, or None (not a small PC, or nothing to do). Never raises."""
+    try:
+        if not small_pc():
+            return None
+        return make_room(float(need_gb) + RESERVE_GB, f'the {name} helper', wait_s=HELPER_ROOM_WAIT_S)
+    except Exception as error:  # noqa: BLE001 - a courtesy: the helper starts either way
+        _log(f'before_helper {name}: {type(error).__name__}: {error}')
+        return None
+
+
+def _status():
+    """GlobalMemoryStatusEx's numbers (total, avail, avail_page in bytes), or None (not Windows, or unreadable)."""
     try:
         import ctypes
 
@@ -138,10 +192,20 @@ def _memory_now():
         status = Status()
         status.length = ctypes.sizeof(Status)
         if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None, None
-        return status.avail / 2 ** 30, status.avail_page / 2 ** 30
-    except Exception:  # noqa: BLE001 - not Windows, or no kernel32: nothing to manage
-        return None, None
+            return None
+        return status
+    except Exception:  # noqa: BLE001 - not Windows, or no kernel32
+        return None
+
+
+def _memory_now():
+    """(physical memory free, commit free) as Windows reports them, the page file at its size right now. Off Windows:
+    the memory available, and that plus free swap."""
+    if not host.WINDOWS:
+        available, room = host.memory_free()
+        return (None, None) if available is None else (available / 2 ** 30, room / 2 ** 30)
+    status = _status()
+    return (None, None) if status is None else (status.avail / 2 ** 30, status.avail_page / 2 ** 30)
 
 
 def folder():

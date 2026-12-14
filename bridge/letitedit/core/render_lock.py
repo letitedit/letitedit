@@ -1481,6 +1481,10 @@ def _install_tie_elsewhere(original):
 
 _install_tie()
 
+# #167: on a PC with 16 GB or less, an engine render (melt) starts only when the memory free holds it (engine_slots)
+import letitedit.core.engine_slots as engine_slots  # noqa: E402
+engine_slots.install()
+
 
 # ------------------------------------------------------------------ a process's identity, and a supervised start
 

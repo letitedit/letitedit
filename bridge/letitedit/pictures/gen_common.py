@@ -122,7 +122,20 @@ class Encoder:
                 base = Image.new('RGBA', im.size, self.matte[:3] + (255,))
                 base.alpha_composite(im)
                 im = base
-            self.proc.stdin.write(np.asarray(im, dtype='uint8').tobytes())
+            try:
+                self.proc.stdin.write(np.asarray(im, dtype='uint8').tobytes())
+            except (BrokenPipeError, OSError):      # the encoder stopped: say why, not "Broken pipe"
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                err = self.proc.stderr.read().decode('utf-8', 'replace').strip()
+                self.proc.stderr.close()
+                raise RuntimeError(f'ffmpeg encode failed at frame {self.n}: {err[-1500:] or "it stopped"}') from None
         self.n += 1
 
     def close(self):

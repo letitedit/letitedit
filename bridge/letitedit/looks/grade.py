@@ -802,6 +802,8 @@ def _footage(script):
     picture, graphic, colour, text, adjustment layer or made clip, nor the Look's own intro (played unchanged)."""
     import letitedit.server.core_tools as core_tools
     import letitedit.timeline.made as made
+    from letitedit.looks._graphic_layers import motion_spec
+    folder = Path(script.get('project') or '').parent
     intro = own_intro(script)
     for track in script['tracks']:
         if track.get('kind', 'video') != 'video':
@@ -809,7 +811,8 @@ def _footage(script):
         for item in track['items']:
             clip = item.get('clip')
             if (clip and 'id' in item and core_tools._kind(clip) == 'video' and not made.is_made(item)
-                    and not ({'graphic', 'color', 'adjust', 'text'} & set(item)) and not is_own_intro(clip, intro)):
+                    and not ({'graphic', 'color', 'adjust', 'text'} & set(item)) and not is_own_intro(clip, intro)
+                    and not motion_spec(folder / clip)):
                 yield track, item
 
 

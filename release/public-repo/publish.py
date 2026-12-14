@@ -3,7 +3,7 @@
 
     python -I release/public-repo/publish.py --public <make_public_repo.py's folder>                  (a dry run)
     python -I release/public-repo/publish.py --public <folder> --app-id <App ID or Client ID> --key <app.pem> --go
-        [--keep-private]
+        [--release-check <gate/release-check.json> for Windows] [--keep-private]
 
 A dry run is the default. It checks everything on this PC (the repo's git metadata, every Release file's size and
 SHA-256, that git here cannot reach anyone's sign-in) and prints every request and push the real run would make, in
@@ -73,6 +73,37 @@ def sha256(path):
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def require_release_check(assets, path):
+    installers = [row for row in assets if row["name"].lower().endswith(".exe")]
+    if not installers:
+        return
+    if not path or os.path.basename(path) != "release-check.json":
+        raise Refused("Windows --go needs --release-check <gate/release-check.json> from release_check.py")
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            receipt = json.load(handle)
+        with open(os.path.join(os.path.dirname(path), "summary.json"), "rb") as handle:
+            raw = handle.read()
+        summary = json.loads(raw.decode("utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise Refused("Cannot read the release check or promotion summary: %s" % exc) from exc
+    if not isinstance(receipt, dict) or receipt.get("passed") is not True or \
+            receipt.get("summary_sha256") != hashlib.sha256(raw).hexdigest() or not isinstance(summary, dict):
+        raise Refused("Missing, stale or failed release check; run release_check.py again")
+    scan = summary.get("defender_scan")
+    if summary.get("checks_ok") is not True and not (summary.get("checks_ok") is False and
+            receipt.get("accepted_reruns") is True and any(summary.get(key) for key in
+            ("unexpected_failures", "before_differences", "not_run"))):
+        raise Refused("Promotion did not pass; run a fresh promotion check and release_check.py")
+    if summary.get("mode") != "promote" or summary.get("error") or not isinstance(scan, dict) or \
+            scan.get("passed") is not True or type(summary.get("started_at")) is not int or \
+            not 0 < summary["started_at"] <= time.time() or receipt.get("started_at") != summary["started_at"] or \
+            not re.fullmatch("[0-9a-f]{64}", str(receipt.get("exe_sha256"))) or receipt["exe_sha256"] != summary.get("exe_sha256"):
+        raise Refused("Missing or failed Defender evidence; run a fresh promotion check and release_check.py")
+    if any(row["sha256"] != receipt.get("installer_sha256") for row in installers):
+        raise Refused("Windows installer SHA-256 differs from the passing release check; rescan this installer")
 
 
 def git_env(token=None):
@@ -448,7 +479,7 @@ def publish(rel, gh, push, say, keep_private=False, wait_s=2700, poll_s=20, slee
         for asset in draft.get("assets") or []:
             ok = asset["name"] in local and asset.get("state") == "uploaded" and \
                 os.path.exists(local[asset["name"]]) and asset.get("size") == os.path.getsize(local[asset["name"]])
-            if ok and defer_main and asset["name"] in expected_digests:
+            if ok and (defer_main or asset["name"].lower().endswith(".exe")) and asset["name"] in expected_digests:
                 ok = asset.get("digest") == expected_digests[asset["name"]]
             if not ok:
                 check(*gh.send("DELETE", "%s%s/releases/assets/%s" % (API, repo, asset["id"])), (204,),
@@ -459,8 +490,10 @@ def publish(rel, gh, push, say, keep_private=False, wait_s=2700, poll_s=20, slee
                 say("   %s is in the draft already" % asset_name)
                 continue
             gh.mint(inst["id"], name)      # a fresh token when the last one is near its hour: uploads are long
-            check(*gh.send("POST", "%s%s/releases/%s/assets?name=%s" % (UPLOADS, repo, draft["id"], asset_name),
-                           upload=local[asset_name]), (201,), "uploading %s" % asset_name)
+            uploaded = check(*gh.send("POST", "%s%s/releases/%s/assets?name=%s" % (UPLOADS, repo, draft["id"], asset_name),
+                                      upload=local[asset_name]), (201,), "uploading %s" % asset_name)
+            if not dry and asset_name.lower().endswith(".exe") and uploaded.get("digest") != expected_digests[asset_name]:
+                raise Refused("Uploaded installer digest differs or is missing; not pushing the tag")
 
         say("5. Push the tag %s (the workflow publishes the Release)" % tag)
         gh.mint(inst["id"], name)
@@ -592,6 +625,7 @@ def make_pusher(rel, say, dry, gh):
 def main(argv=None, out=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--public", required=True, help="the folder make_public_repo.py wrote (with release.json)")
+    ap.add_argument("--release-check", help="passing release-check.json beside the promotion summary (Windows --go)")
     ap.add_argument("--app-id", help="the organization's GitHub App: its App ID or Client ID")
     ap.add_argument("--key", help="the App's private key (.pem), kept outside every repository")
     ap.add_argument("--go", action="store_true", help="really publish (without it: a dry run that sends nothing)")
@@ -615,6 +649,8 @@ def main(argv=None, out=print):
     check_git_isolation()
     out("git here reads no system or user settings: no credential helper, no one's sign-in")
     rel = Release(a.public, a.private_terms, dry=dry)
+    if not dry:
+        require_release_check(rel.assets, a.release_check)
     out("%s -> github.com/%s, commit %s, files: %s" % (rel.tag, rel.repo, rel.commit[:10], ", ".join(rel.names)))
     gh = DryGitHub(rel, out) if dry else LiveGitHub(a.app_id, key, out)
     publish(rel, gh, make_pusher(rel, out, dry, gh), out, keep_private=a.keep_private, wait_s=a.wait_min * 60,

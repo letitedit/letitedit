@@ -278,11 +278,7 @@ def export(project, output, wait=True, loudness=-14.0, overwrite=False, sheet_ev
     if not wait:
         return job
     jid = job.get('job_id') or job.get('id')
-    while True:
-        st = rq.status(jid)
-        if st.get('state') in ('done', 'failed', 'interrupted', 'cancelled', 'error'):
-            break
-        time.sleep(5)
+    st = rq.wait_status(jid)
     sheet = None if sheet_every_s == 0 else check_tools._finished_sheet(st, sheet_every_s)
     if sheet:
         p = _out_dir('export') / 'final_sheet.jpg'

@@ -315,6 +315,8 @@ void MainWindow::removePauses()
     const bool english = preset.endsWith(".en") || QLocale::system().language() == QLocale::English;
     QTemporaryDir temp;
 
+    // #231: from here until the cuts are in, the AI's requests wait (the cuts are measured on this timeline)
+    const LongUiTask::Busy busy;
     QProgressDialog progress(tr("Listening to the talking..."), tr("Cancel"), 0, clips.size() * 2, this);
     progress.setWindowTitle(tr("Remove Pauses"));
     progress.setWindowModality(Qt::WindowModal);
@@ -416,6 +418,8 @@ void MainWindow::applyPauseCuts(MultitrackModel *model, const QList<QPair<int, i
     for (const auto &cut : cuts)
         removed += cut.second - cut.first;
     bool musicFitted = false, musicFaded = false;
+    // #231: no AI request lands inside this step while the music is fitted again
+    const LongUiTask::Busy busy;
     m_undoStack->beginMacro(tr("Remove pauses"));
     auto *command = new AiDeleteSectionsCommand(m_timelineDock, cuts, fps, music, tr("Remove pauses"));
     m_undoStack->push(command);

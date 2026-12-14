@@ -185,16 +185,36 @@ def run(final, preview, project=None, out=None, target_peak=-1.0):
     for path in (final, preview):
         if not path.is_file():
             raise FileNotFoundError(f'No video at {path}')
-    final_identity = identity(final)
     reviewed = preview.parent / f'{preview.stem} review'
     if not (reviewed / 'review_bundle.json').is_file():
         raise FileNotFoundError(f'{preview.name} has no review: letitedit_review_bundle on the preview first '
                                 f'(its review is in "{reviewed.name}")')
-    out = Path(out) if out else final.parent / f'{final.stem} review'
-    if out.resolve() != reviewed.resolve():
-        shutil.copytree(reviewed, out, dirs_exist_ok=True)
-    result = json.loads((reviewed / 'review_bundle.json').read_text(encoding='utf-8-sig'))
+    from letitedit.review import review_order
+    bundle = reviewed / 'review_bundle.json'
+    result = json.loads(bundle.read_text(encoding='utf-8-sig'))
+    video = result.get('video')
+    report = reviewed / 'review.md'
+    # The critic first receives a partial bundle. Only the finished review
+    # identifies the actual bytes, even if the next preview reused the name.
+    stale = f'Please review {preview.name} again. There is no completed review for this version.'
+    if (not isinstance(video, dict) or not video.get('file') or Path(video['file']).resolve() != preview
+            or not video.get('sha256') or not result.get('verdict')
+            or not report.is_file() or report.stat().st_mtime_ns < bundle.stat().st_mtime_ns
+            or (result.get('export_identity') or {}).get('matches') is False):
+        raise ValueError(stale)
+    from letitedit.timeline import asks
+    if not asks.current(project, result):
+        raise ValueError('Record a decision for each open request, then run this again. A request changed since the '
+                         'review needs a new review of the preview, with its project.')
+    before = preview.stat()
+    if review_order.export_hash(preview) != video['sha256']:
+        raise ValueError(stale)
+    final_identity = identity(final)
     check = compare(final, preview, target_peak)
+    after = preview.stat()
+    if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+        raise ValueError(stale)
+    out = Path(out) if out else final.parent / f'{final.stem} review'
     # by what the video is made of (T347): a move or a save of markers or notes after the preview is no change
     if project and Path(project).is_file() and review_bundle.export_freshness(project, preview)[0]:
         check['problems'].append({'what': 'the project changed after the preview was made: the final may not be the '
@@ -203,6 +223,12 @@ def run(final, preview, project=None, out=None, target_peak=-1.0):
     info = review_bundle._gate().probe(final)
     portrait = (info['height'] or 0) > (info['width'] or 0)
     duration = info['duration']
+    # Comparison may take minutes. Check again before copying any claim into the final's folder.
+    if not asks.current(project, result, duration):
+        raise ValueError('The requests or their locations changed. Review the current cut again before delivery.')
+    if out.resolve() != reviewed.resolve():
+        # Publish only the final's own verdict (written below), after all its checks finish (#235).
+        shutil.copytree(reviewed, out, dirs_exist_ok=True, ignore=shutil.ignore_patterns('review_bundle.json', 'review.md'))
     moments = [(0.5, 'opening'), (duration / 2, 'middle'), (max(0.0, duration - 0.6), 'ending')]
     moments += [(f['at_s'], f"final: {f['what'][:40]}") for f in check['problems'] if f.get('at_s') is not None][:5]
     frames = review_bundle.detail_page(review_bundle._gate().FFMPEG, final, moments, out / 'final-frames.jpg', portrait)

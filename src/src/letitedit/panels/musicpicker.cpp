@@ -20,6 +20,7 @@
 
 #include "Logger.h"
 #include "actions.h"
+#include "dialogs/longuitask.h"
 #include "docks/timelinedock.h"
 #include "letitedit/airoot.h"
 #include "letitedit/dialogs/lefeatures.h"
@@ -1143,6 +1144,9 @@ QString apply(MainWindow *window, const Options &given)
     }
     const int songFrames = song.get_length();
 
+    // #231: the progress dialog pumps events until the music is in; the AI's requests wait for it, as they do
+    // for a long task, so none lands between the measuring and the insert or inside Remove pauses' step
+    const LongUiTask::Busy busy;
     QProgressDialog progress(QObject::tr("Fitting the music to your video..."),
                              QObject::tr("Cancel"),
                              0,

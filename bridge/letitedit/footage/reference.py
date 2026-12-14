@@ -178,17 +178,32 @@ def _sound_kinds(video, every_s, window_s):
                          'groups': {g: sum(1 for v in groups.values() if v == g) for g in names}}}
 
 
-def _text_regions(grey, min_h=0.012, max_h=0.15, min_aspect=2.0, min_fill=0.45, min_contrast=50.0):
+def _text_regions(grey, min_h=0.012, max_h=0.15, min_aspect=2.0, min_fill=0.45, min_contrast=50.0, *, graphics=False):
     """Boxes (x0, y0, x1, y1 as fractions) of line-shaped high-contrast regions in a grey uint8 image."""
     import cv2
     H, W = grey.shape
     grad = cv2.morphologyEx(grey, cv2.MORPH_GRADIENT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-    _, bw = cv2.threshold(grad, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    joined = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, W // 70), 1)))
-    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    level, bw = cv2.threshold(grad, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    if graphics and level < 40:  # An ordinary soft shot can put the threshold down in hair or fabric texture.
+        _, bw = cv2.threshold(grad, 40, 255, cv2.THRESH_BINARY)
+    join = max(3, (min(W, H) if graphics else W) // 70)
+    joined = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (join, 1)))
+    # Letters inside the closed outline of a banner are internal contours.
+    mode = cv2.RETR_LIST if graphics else cv2.RETR_EXTERNAL
+    contours, _ = cv2.findContours(joined, mode, cv2.CHAIN_APPROX_SIMPLE)
     out = []
     for c in contours:
         x, y, w, h = cv2.boundingRect(c)
+        if graphics and min(w, h) >= max(6, min(W, H) * .025):
+            # A solid nameplate or a compact corner mark can have no letters at all.
+            corner = min(x, W - x - w) < W * .13 and min(y, H - y - h) < H * .18
+            badge = corner and .5 <= w / h <= 2.5 and max(w, h) <= min(W, H) * .25
+            panel = w >= max(3 * h, W * .15) and h <= .3 * H
+            if (badge or panel) and cv2.contourArea(c) >= (.55 if badge else .85) * w * h:
+                out.append((x / W, y / H, (x + w) / W, (y + h) / H))
+                continue
+        if graphics and (w < min(W, H) * .07 or h < 6):
+            continue
         if not (min_h * H <= h <= max_h * H) or w < min_aspect * h:
             continue
         if cv2.countNonZero(joined[y:y + h, x:x + w]) / float(w * h) < min_fill:
@@ -202,6 +217,11 @@ def _text_regions(grey, min_h=0.012, max_h=0.15, min_aspect=2.0, min_fill=0.45, 
 
 TEXT_SETTINGS = {'width': 640, 'min_h': 0.012, 'max_h': 0.15, 'min_aspect': 2.0, 'min_fill': 0.45,
                  'min_contrast': 50.0, 'min_area': 0.002}
+
+
+def picture_marks(grey):
+    """Text lines, banners and corner logos in a small source frame. No OCR or model."""
+    return _text_regions(grey, graphics=True)
 
 
 def text_of(png, settings=None):
@@ -266,6 +286,14 @@ def _picture(pngs, times, colours, text_settings):
              'closing, line-shaped boxes with high contrast); counts line-shaped high-contrast non-text too',
              'settings': st},
             per_frame)
+
+
+def logged_text(video, start, end):
+    """A cached log can flag text whose position couldn't be measured. Never start a log here."""
+    import letitedit.footage.shot_log as shot_log
+    entry = shot_log.log(str(video), build=False)
+    return any(s['from'] < end and s['to'] > start and s.get('text') and not shot_log._nothing(s['text'])
+               for s in (entry or {}).get('shots', ()))
 
 
 def _log_text(video):

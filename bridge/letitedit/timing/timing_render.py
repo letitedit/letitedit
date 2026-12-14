@@ -186,8 +186,8 @@ def preview(project, timeline=None, f0=0, f1=None, px=640, refresh=False, chunk_
     PREVIEWS.mkdir(parents=True, exist_ok=True)
     chunks = []
     for a, b in plan:
-        vfp = timeline.range_fingerprint(a, b, video=True, audio=False)
-        afp = timeline.range_fingerprint(a, b, video=True, audio=True)
+        vfp = timeline.range_fingerprint(a, b, video=True, audio=False, media='picture')
+        afp = timeline.range_fingerprint(a, b, video=True, audio=True, media='sound')
         v = CHUNKS / f'v-{vfp}-{tag}.mp4'
         w = CHUNKS / f'a-{afp}-{RENDER_VERSION}-{prof["frame_rate_num"]}-{prof["frame_rate_den"]}-48k.wav'
         chunks.append({'f0': a, 'f1': b, 'vfp': vfp, 'afp': afp, 'video': str(v), 'audio': str(w),

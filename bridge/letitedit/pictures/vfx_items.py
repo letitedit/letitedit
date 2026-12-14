@@ -236,6 +236,78 @@ EFFECTS = {
 BLENDER_TEMPLATE = {'tool_popup': 'tool_popup', 'bus_drive': 'bus_drive', 'explosion': 'explosion', 'blender': 'script'}
 BLENDER_SETTINGS = ('glow', 'quality', 'seed', 'flicker', 'shake', 'occlusion', 'depth_cut')
 FILE_PARAMS = ('background', 'sky')
+# the model files (under vfx\models) an effect needs that the default install doesn't carry: fetched on first use (#168)
+EFFECT_MODELS = {'erase': {'lama_fp32.onnx': 'lama'}, 'sky': {'skyseg.onnx': 'skyseg'},
+                 'explosion': {'depth_anything_v2_small.onnx': 'depth-anything-v2-small'}}
+
+
+def _models_dir():
+    return VFX_DIR / 'models'
+
+
+def availability():
+    """{effect: (state, words)} for the effects this PC doesn't have ready: state 'download' (got on first use: the
+    words say how big) or 'missing' (can't be made here: the words say why and what to do). #168: the default install
+    has no Blender, LaMa, sky or depth model, and those effects used to fail when called."""
+    out = {}
+    try:
+        import letitedit.core.model_fetch as mf
+        import letitedit.core.first_use as first_use
+        allowed = first_use.downloads_allowed()
+        for effect, files in EFFECT_MODELS.items():
+            gone = [model for f, model in files.items() if not (_models_dir() / f).is_file()]
+            if not gone:
+                continue
+            size = mf.human(sum(mf.status(m).get('size_bytes') or 0 for m in gone))
+            if allowed:
+                out[effect] = ('download', f'its model ({size}) downloads the first time it is used')
+            else:
+                out[effect] = ('missing', f"Its model ({size}) is not on this PC and downloads are turned off "
+                                          f"(settings.json model_downloads is '{first_use.downloads_setting()}'; 'auto' gets it on "
+                                          "first use).")
+    except Exception:  # noqa: BLE001 - no manifest or settings: each effect says so itself when it runs
+        pass
+    try:
+        import letitedit.core.blender_find as blender_find
+        if blender_find.find('portable') is None:
+            why = blender_find.unavailable()
+            words = (('missing', why) if why else
+                     ('download', f"Blender ({blender_find.PIN_SIZE}) downloads the first time one is used"))
+            for effect in BLENDER_TEMPLATE:
+                if effect not in out:
+                    out[effect] = words
+                else:       # the explosion: its depth model and Blender, both said
+                    state = 'missing' if 'missing' in (out[effect][0], words[0]) else 'download'
+                    out[effect] = (state, f'{out[effect][1]}; {words[1]}')
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _blender_exe():
+    """The Blender the effects render with: the vfx package's portable one, else another here, else letitedit's own
+    copy fetched now (blender_find; #168)."""
+    try:
+        return _vfx('config').blender_exe()
+    except FileNotFoundError:       # the default install has none
+        import letitedit.core.blender_find as blender_find
+        return blender_find.ensure('Blender effects', prefer='portable')
+
+
+def _ready(effect):
+    """Before an effect's work: what it needs that the install lacks, fetched now (a plain refusal when it can't be).
+    Called before the PC lock is taken, so a first-use download never holds up other renders."""
+    if effect not in EFFECT_MODELS and effect not in BLENDER_TEMPLATE:
+        return
+    why = availability().get(effect)
+    if why and why[0] == 'missing':
+        raise RuntimeError(f"The {effect} effect can't be made on this PC. {why[1]}")
+    gone = [model for f, model in EFFECT_MODELS.get(effect, {}).items() if not (_models_dir() / f).is_file()]
+    if gone:
+        import letitedit.core.first_use as first_use
+        first_use.need(models=gone, feature=f'the {effect} effect')
+    if effect in BLENDER_TEMPLATE:
+        _blender_exe()
 
 
 # ---------------------------------------------------------------------------- small helpers
@@ -516,6 +588,7 @@ def render_recipe(recipe_, width=1920, height=1080, fps=30.0, out_dir=None):
     if path.exists():
         return {'path': str(path), 'cached': True, 'alpha': alpha}
     out_dir.mkdir(parents=True, exist_ok=True)
+    _ready(effect)          # what the effect lacks is fetched (or refused) before the mattes and the PC lock (#168)
     tmp = path.with_name(f'{path.stem}.{uuid.uuid4().hex[:6]}.tmp{path.suffix}')
     try:
         # Every effect encodes video and the cut-outs run a GPU model (BiRefNet): one heavy job at a time on this PC, so
@@ -705,6 +778,7 @@ def render(effect, source, params, width, height, fps, out_path, length=None):
         raise ValueError(f'{effect} needs a source')
     if spec['source'] == 'none':
         length = float(length or spec['len'])
+    _ready(effect)
     work = CACHE / 'work' / f'{effect}-{uuid.uuid4().hex[:10]}'
     work.mkdir(parents=True, exist_ok=True)
     job = _Job(effect, src, given, int(width), int(height), fps, out_path, work, length)
@@ -1393,9 +1467,31 @@ def _blender_frames(job, template, frames, light=None):
             'render_width': _even(job.W * scale), 'render_height': _even(job.H * scale), 'fps': job.fps,
             'frames': int(frames), 'samples': tier['settings']['final_samples' if final else 'preview_samples'],
             'out_dir': str(rdir), 'light': light, 'seed': int(p.get('seed', 7)), 'engine': 'AUTO'}
+    import letitedit.core.blender_find as blender_find
+    if not blender_find.eevee_works():
+        bjob['engine'] = 'CYCLES'
+    while True:
+        st, proc, tail = _blender_run(bjob, rdir, template, config)
+        if proc.returncode == 0 and st.get('state') == 'done':
+            break
+        if bjob['engine'] != 'CYCLES' and blender_find.eevee_crashed(tail):
+            # no OpenGL on this PC: Blender died before its own fallback; again on Cycles (the processor)
+            bjob['engine'] = 'CYCLES'
+            job.notes.append('this PC has no OpenGL for Blender\'s EEVEE, so Cycles on the processor rendered it (slower)')
+            for old in rdir.glob('elem_*.png'):
+                old.unlink(missing_ok=True)
+            continue
+        raise RuntimeError(f"Blender render failed: {str(st.get('error', ''))[-2000:]}\n{tail[-1500:]}")
+    job.notes.append(f"Blender {st.get('engine')} at {bjob['render_width']}x{bjob['render_height']}")
+    return sorted(rdir.glob('elem_*.png'))
+
+
+def _blender_run(bjob, rdir, template, config):
+    """One Blender run of the vfx runner: (its status, the process, the log's tail)."""
     jf = rdir / 'blender_job.json'
     jf.write_text(json.dumps(bjob, indent=1), encoding='utf-8')
-    args = [str(config.blender_exe()), '-b', '--factory-startup', '--python',
+    (rdir / 'render_status.json').unlink(missing_ok=True)
+    args = [str(_blender_exe()), '-b', '--factory-startup', '--python',
             str(config.BLENDER_SCRIPTS / 'runner.py'), '--', str(jf)]
     guarded = template == 'script' and windows_job.enabled()
     if guarded:
@@ -1410,14 +1506,13 @@ def _blender_frames(job, template, frames, light=None):
               else json.loads(status.read_text(encoding='utf-8-sig')))
     except (OSError, ValueError):
         st = {'state': 'failed', 'error': 'no render status written'}
-    if proc.returncode != 0 or st.get('state') != 'done':
-        if guarded:
-            tail = (proc.stdout + proc.stderr)[-6000:].decode('utf-8', 'replace')[-1500:]
-        else:
-            tail = (rdir / 'blender.log').read_text(encoding='utf-8', errors='replace')[-1500:]
-        raise RuntimeError(f"Blender render failed: {str(st.get('error', ''))[-2000:]}\n{tail}")
-    job.notes.append(f"Blender {st.get('engine')} at {bjob['render_width']}x{bjob['render_height']}")
-    return sorted(rdir.glob('elem_*.png'))
+    if proc.returncode == 0 and st.get('state') == 'done':
+        return st, proc, ''
+    if guarded:
+        tail = (proc.stdout + proc.stderr)[-6000:].decode('utf-8', 'replace')
+    else:
+        tail = (rdir / 'blender.log').read_text(encoding='utf-8', errors='replace')[-6000:]
+    return st, proc, tail
 
 
 def _fx_blender_overlay(job):
@@ -1625,6 +1720,9 @@ def describe_one(name):
     if name not in EFFECTS:
         close = [e for e in EFFECTS if name.lower() in e.lower() or e.lower() in name.lower()]
         raise ValueError(f"unknown vfx effect {name!r}; effects: {', '.join(close or EFFECTS)}")
+    why = availability().get(name)
+    if why and why[0] == 'missing':
+        return f"{name}: not on this PC: {why[1]}"
     lines, out, on = describe().splitlines(), [], False
     for line in lines:
         head = line.split('  [', 1)[0] if '  [' in line and not line.startswith(' ') else None
@@ -1655,9 +1753,18 @@ def describe():
         'Renders are cached (re-applying an unchanged item is instant; changing params or the source re-renders). '
         'Tracking, erase, mattes and Blender take from seconds to minutes. Look at the result with '
         'letitedit_check_frames.',
-        '',
     ]
+    ready = availability()
+    gone = {n: w for n, (state, w) in ready.items() if state == 'missing'}
+    later = {n: w for n, (state, w) in ready.items() if state == 'download'}
+    for words in dict.fromkeys(gone.values()):
+        out.append(f"Not on this PC, so not listed: {', '.join(n for n in gone if gone[n] == words)}: {words}")
+    for words in dict.fromkeys(later.values()):
+        out.append(f"First use: {', '.join(n for n in later if later[n] == words)}: {words}")
+    out.append('')
     for name, e in EFFECTS.items():
+        if name in gone:
+            continue
         src = {'required': 'needs source', 'none': f"no source, len (default {e.get('len')} s)"}[e['source']]
         out.append(f"{name}  [{e['output']}, {src}]  {e['description']}")
         parts = []

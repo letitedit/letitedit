@@ -35,6 +35,7 @@ ROOT = HERE.parents[2]                       # the tools checkout
 INSTALLER = ROOT / 'release' / 'installer'
 sys.path.insert(0, str(INSTALLER))
 sys.path.insert(0, str(HERE))
+import check_assets  # noqa: E402
 import file_list  # noqa: E402  (iss_lines, is_excluded: the Windows installer's own reading)
 from activate_version import package_path  # noqa: E402
 
@@ -47,8 +48,6 @@ WINDOWS_ONLY = (
     r'{#Src}\release\env\requirements-bridge.txt', r'{#Src}\release\env\requirements-bridge-nodeps.txt',
     r'files\README-LETITEDIT.txt', r'files\licences-windows', r'{#Src}\release\source\WRITTEN-OFFER.txt',
 )
-SKIP_SUFFIXES = {'.ps1', '.vbs', '.cmd', '.bat', '.exe', '.dll'}     # inside folders copied whole (setup, ...)
-SKIP_TREES = ('skills', 'codex')            # product files kept as they are, whatever their kind
 
 
 def windows_only(source):
@@ -56,10 +55,10 @@ def windows_only(source):
     return any(s.startswith(w.lower()) for w in WINDOWS_ONLY)
 
 
-def entries():
+def entries(counts=None):
     """[(source pattern as written, DestDir relative to {app}, DestName or None, excludes, recurse, optional)]"""
     out = []
-    for line in file_list.iss_lines(INSTALLER / 'letitedit.iss'):
+    for line in file_list.iss_lines(INSTALLER / 'letitedit.iss', counts):
         m = re.match(r'Source: "([^"]+)"', line)
         if not m:
             continue
@@ -93,13 +92,46 @@ def expand(source, excludes, recurse):
         if recurse:
             for directory, _folders, names in os.walk(base, followlinks=True):
                 for n in names:
-                    if fnmatch.fnmatch(n, pattern.name):
+                    if fnmatch.fnmatch(n, pattern.name) and Path(directory, n).is_file():
                         found.append(Path(directory, n))
         elif base.is_dir():
             found = [f for f in base.glob(pattern.name) if f.is_file()]
         found = [f for f in found if not file_list.is_excluded(f, base, excludes)]
         return [(f, f.relative_to(base)) for f in found]
     return [(pattern, Path(pattern.name))] if pattern.is_file() else []
+
+
+def plan_files(editor, skip_names=(), skip_dirs=frozenset()):
+    """Check the actual Linux or Mac copy plan before touching the destination."""
+    global EDITOR
+    EDITOR = Path(editor) if editor else None
+    plan, missing, skipped = [], [], []
+    counts = {}
+    for source, dest, name, excludes, recurse, optional in entries(counts):
+        if windows_only(source):
+            skipped.append(source)
+            continue
+        start = len(plan)
+        for file, rel in expand(source, excludes, recurse):
+            target = Path(dest) / (name if name else rel)
+            if not file_list.portable(file, dest) or file.name in skip_names or skip_dirs.intersection(target.parts):
+                continue
+            if not package_path(target):
+                raise SystemExit(f'The package must leave writable path {target} to the user.')
+            plan.append((file, target))
+        count = len(plan) - start
+        if '*' in source or '?' in source:
+            counts[source] = {'portable': count}
+        if not count and not optional and not file_list.staged_at_build(resolve(source)):
+            missing.append(source)
+    actual = {source: totals['portable'] for source, totals in counts.items()}
+    missing.extend(file_list.check_counts(actual, skipped, 'portable'))
+    gone, total = check_assets.missing(ROOT, {target.as_posix() for _, target in plan})
+    if gone:
+        missing.append(f'{len(gone)} of {total} named asset files missing from the copy plan; first examples:')
+        missing.extend(gone[:5])
+    file_list.report_missing(missing)
+    return plan, missing, skipped
 
 
 def copy(src, dst):
@@ -129,27 +161,10 @@ def main(argv):
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--editor', help='the editor checkout, for the licences letitedit.iss takes from it')
     a = ap.parse_args(argv)
-    global EDITOR
-    EDITOR = Path(a.editor) if a.editor else None
     if not re.fullmatch(r'\d{8}\.\d+', a.build):
         raise SystemExit('--build must be YYYYMMDD.N')
     version = a.version or f'1.0.0-{a.build}'
-    plan, missing, skipped = [], [], []
-    for source, dest, name, excludes, recurse, optional in entries():
-        if windows_only(source):
-            skipped.append(source)
-            continue
-        files = expand(source, excludes, recurse)
-        if not files and not optional and not file_list.staged_at_build(resolve(source)):
-            missing.append(source)
-        for f, rel in files:
-            top = Path(dest).parts[0] if dest else ''
-            if f.suffix.lower() in SKIP_SUFFIXES and top not in SKIP_TREES:
-                continue
-            target = Path(dest) / (name if name else rel)
-            if not package_path(target):
-                raise SystemExit(f'The package must leave writable path {target} to the user.')
-            plan.append((f, target))
+    plan, missing, skipped = plan_files(a.editor)
     for need in (Path(a.app) / 'letitedit', Path(a.app) / 'melt', Path(a.uv), Path(a.node) / 'bin' / 'node',
                  Path(a.node) / 'LICENSE', Path(a.icon)):
         if not need.exists():

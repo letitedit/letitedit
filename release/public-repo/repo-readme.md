@@ -112,7 +112,8 @@ Conversion has limits; check the returned notes and the resulting timeline. Argu
 - **Your AI plan:** bring a signed-in Claude Code, Codex or Antigravity. The AI talks to its provider under your
   own plan and limits. letitedit adds no AI credits and needs no letitedit account.
 - **Your PC:** speech recognition, media analysis, effects and rendering use local software and free models.
-  Models and their environments download on first use; some are several GB, and the release
+  Windows setup starts downloading what a first video needs (about 2.4 GB) in the background. Other models and their
+  environments download on first use; some are several GB, and the release
   notes list the main sizes. Speed depends on your
   hardware and the feature. This is not a promise that every feature works offline.
 - **Learn sharing is on by default.** Saving a learned Look can send its cleaned settings and recipe to letitedit,
@@ -124,7 +125,8 @@ Conversion has limits; check the returned notes and the resulting timeline. Argu
   (about 4 to 9 minutes per 30 seconds of music) and needs about 9 GB of free memory. letitedit uses that model only when you ask for AI-made music.
   Your AI can write a score on any PC, or use the bundled songs.
 - **Optional extras:** motion graphics use your installed Edge or Chrome, with a graphics fallback without either.
-  Blender-based 3D needs a separate Blender installation. Public-domain and openly licensed clips from
+  3D effects use Blender: on Windows letitedit downloads its own copy (380 MB) the first time, unless you have one;
+  on Linux and Mac, install Blender 4.5 or newer yourself. Public-domain and openly licensed clips from
   the Internet Archive and Wikimedia Commons need no key (some need a credit); Pixabay needs your own free key.
   These extras are not needed for ordinary editing.
 - **Linux:** motion graphics need Chrome, Chromium or Edge installed; without one, motion items fall back to graphics.
@@ -195,6 +197,7 @@ is in [release/source/app-binaries-manifest.tsv](release/source/app-binaries-man
 | LaMa; Depth Anything V2 Small | Removing objects and depth for effects | Apache-2.0 |
 | Real-ESRGAN; SCUNet | Upscaling and denoising | BSD-3-Clause; Apache-2.0 |
 | FFmpeg 8.1 with vid.stab and libass (Windows) | Stabilising shaky footage and drawing text layers | GPL-3.0 |
+| Blender 4.5 (Windows, when you don't have one) | 3D titles and effects, run as a separate program | GPL-3.0-or-later |
 | GeoNames; Natural Earth | Place names and maps | CC BY 4.0 (credit needed); public domain |
 
 ### Motion, graphics, audio and fonts (in the installer)

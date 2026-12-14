@@ -26,13 +26,18 @@ def plain_blocker(answer):
     return ''
 
 
+def said_reason(line):
+    """The reason after "Blocked:", for a note when the run goes on."""
+    return line.split(':', 1)[1].strip(' *_')
+
+
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 _UNSUCCESSFUL = {'failed', 'error', 'cancelled', 'interrupted'}
 _TERMINAL = _UNSUCCESSFUL | {'done'}
 
 
-def _export_records(folder):
-    from letitedit.timeline.render_queue import effective_status
+def _export_records(folder, project=None, since=0):
+    from letitedit.timeline.render_queue import worker_status
 
     jobs = Path(os.environ.get('LETITEDIT_CACHE', str(_paths.CODE_ROOT / 'cache'))) / 'exports'
     records = []
@@ -42,14 +47,17 @@ def _export_records(folder):
             if not spec.get('output'):
                 continue
             output = Path(spec['output']).resolve()
-            project = spec.get('project')
-            if not output.is_relative_to(folder.resolve()) and not (
-                    project and Path(project).resolve().is_relative_to(folder.resolve())):
+            owner = Path(spec['project']).resolve() if spec.get('project') else None
+            if project and owner and owner != Path(project).resolve():
+                continue
+            if not output.is_relative_to(folder.resolve()) and not (owner and owner.is_relative_to(folder.resolve())):
                 continue
             created = spec_path.stat().st_mtime_ns
+            if created < since * 1_000_000_000:
+                continue
             status_path = spec_path.parent / 'status.json'
             try:
-                status = effective_status(json.loads(status_path.read_text(encoding='utf-8-sig')))
+                status = worker_status(json.loads(status_path.read_text(encoding='utf-8-sig')), spec_path.parent)
             except (OSError, ValueError):
                 status = {}    # unreadable work is unresolved, never a completed export
             records.append({'spec': spec, 'created': created,
@@ -60,9 +68,9 @@ def _export_records(folder):
     return sorted(records, key=lambda record: (record['created'], record['job_id']))
 
 
-def pending_exports(folder):
+def pending_exports(folder, *, project=None):
     """Only active/unresolved work; terminal failures have their own handoff gate below."""
-    latest = {record['output']: record for record in _export_records(Path(folder))}
+    latest = {record['output']: record for record in _export_records(Path(folder), project)}
     return {output for output, record in latest.items() if record['state'] not in _TERMINAL}
 
 
@@ -72,20 +80,18 @@ def _optional_export(record):
         return True
     project = record['spec'].get('project')
     if project:
-        from letitedit.timeline import project_journal
-        for entry in project_journal.entries(project, None):
-            text = str(entry.get('text') or '')
-            if entry.get('kind') == 'note' and text.startswith('render:') and \
-                    Path(text.split(':', 1)[1].strip()).resolve() == record['output']:
-                return True
+        from letitedit.app import phases
+        # a job submitted after the rough was watched is new work under its name (a final at the default name)
+        return any(path.resolve() == record['output'] and phases.still_watched(noted, record['created'] / 1e9)
+                   for path, noted in phases.watched_renders(project))
     return False
 
 
-def export_failures(folder):
+def export_failures(folder, *, project=None, since=0):
     """Required final failures only. Later same-output done jobs reconcile them without new probing.
     A later same-output active retry defers failure while pending work keeps completion closed.
     Original attempts remain on disk and in public export status, including optional failures."""
-    records = _export_records(Path(folder))
+    records = _export_records(Path(folder), project, since)
     latest = {record['output']: record for record in records}
     failures = []
     for record in records:
@@ -119,11 +125,31 @@ def final_review(root, since):
             continue
         if (data.get('rounds') or {}).get('final'):
             video = (data.get('video') or {}).get('file') if isinstance(data.get('video'), dict) else data.get('video')
-            found.append((bundle.stat().st_mtime, video))
+            found.append((bundle.stat().st_mtime, video, data))
     if not found:
         return None
+    _, video, report = max(found, key=lambda item: item[0])
+    owner = (report.get('brief') or {}).get('ask_project')
+    if owner:
+        from letitedit.timeline import asks
+        if Path(owner).name != owner or not asks.current(root / owner, report):
+            return {'decision': 'unfinished', 'reason': 'Review the current requests before delivery.'}
     return {'decision': 'finished', 'reason': 'the review rounds are used up: the last review was made',
-            'video': str(max(found)[1] or '')}
+            'video': str(video or '')}
+
+
+def _done_despite(folder, since, request, live):
+    """A phase whose outputs check out in code is done: its "Blocked:" line was about one request. A real stop
+    returns in the next phase, where nothing checks out. The older stage notes are the AI's own word: they never count."""
+    import letitedit.app.new_video_stages as new_video_stages
+    root = Path(folder) if folder else None
+    active = (live or {}).get('project')              # scoped as inspect() reads them: this project, this run
+    if request is None or not root or not root.is_dir() or not new_video_stages.phases_on() or \
+            export_failures(root, project=active, since=since) or pending_exports(root, project=active) or \
+            new_video_stages.stopped(folder, since):
+        return None
+    found = new_video_stages.next_session(folder, since, request, live=live)
+    return found if found and found.get('decision') == 'next_stage' else None
 
 
 def inspect(folder, since, answer, probe=None, stage_request=None, stage_state=None):
@@ -131,19 +157,24 @@ def inspect(folder, since, answer, probe=None, stage_request=None, stage_state=N
     a stage handed over gives {'decision': 'next_stage', 'request': ...} for a fresh conversation."""
     blocker = plain_blocker(answer)
     if blocker:
-        return {'decision': 'blocked', 'reason': blocker}
+        carried = _done_despite(folder, since, stage_request, stage_state)
+        return dict(carried, note=said_reason(blocker)) if carried else {'decision': 'blocked', 'reason': blocker}
     root = Path(folder)
     if not folder or not root.is_dir():
         return {'decision': 'unfinished'}
-    failures = export_failures(root)
+    active = (stage_state or {}).get('project')
+    failures = export_failures(root, project=active, since=since)
     if failures:
         return {'decision': 'blocked', 'reason': export_failure_reason(failures), 'exports': failures}
-    if pending_exports(root):
+    if pending_exports(root, project=active):
         return {'decision': 'unfinished', 'reason': 'Collect pending exports before handing over.'}
-    final = final_review(root, since)
-    if final:
-        return final
-    import letitedit.app.new_video_stages as new_video_stages
+    from letitedit.app import new_video_stages, phases
+    phased = (stage_request is not None and new_video_stages.phases_on()
+              and phases._field(stage_request, 'turbo') != 'on')
+    if not phased:
+        final = final_review(root, since)
+        if final:
+            return final
     if stage_request is not None and new_video_stages.lean_enabled() and pending_exports(root):
         return {'decision': 'unfinished', 'reason': 'Collect pending exports before a lean stage handoff.'}
     if new_video_stages.stopped(folder, since):          # a run that stops after a stage (a Studio preview)
@@ -157,14 +188,28 @@ def inspect(folder, since, answer, probe=None, stage_request=None, stage_state=N
         if books:
             done['bookkeeping'] = books
         return done
+    if phased:
+        # Check before starting another conversation. A last-round preview can name a final job
+        # while the full file still has no review of its own.
+        for work in root.glob('*.letitedit'):
+            project = new_video_stages._project_of(work)
+            if not project.is_file() or not (work / 'exports.json').is_file():
+                continue
+            if active and Path(active).resolve() != project.resolve():
+                continue
+            video = phases.done('review_export', project, stage_request).get('export')
+            modified = phases._mtime(video) if video else None
+            if modified is not None and modified >= since:
+                return {'decision': 'finished', 'video': video}
     if stage_request is not None:
-        import letitedit.app.new_video_stages as new_video_stages
         # the install's switch (settings.json new_video_stage_sessions, on by default): off, the run stays one conversation
         # phases (settings.json new_video_phases, on by default): the next phase starts when this one's outputs check out
         fresh = (new_video_stages.lean_enabled() or new_video_stages.enabled() or new_video_stages.phases_on()) and \
             new_video_stages.next_session(folder, since, stage_request, live=stage_state)
         if fresh:
             return fresh
+        if phased:
+            return {'decision': 'unfinished'}  # never search for any playable file in a phased run
     probe = probe or host.app_program('ffprobe', _paths.CODE_ROOT / 'app')
     pending = pending_exports(root)
     candidates = list(root.glob('*'))[:200]

@@ -149,10 +149,29 @@ static void aiRunnerEnd(AiChat *c, const QString &outcome, const QString &error 
     aiChatSaveCurrent(c);
 }
 
+// The runner stopped before it started anything (a footage folder with nothing to use): the video doesn't start, and
+// the window's AI doesn't make it either. Its end is quiet: the run is no longer this chat's.
+static void aiRunnerRefusedBeforeStart(AiChat *c, const QString &why)
+{
+    AiRunnerRun &r = aiRunnerRun();
+    const QString message = r.fallback.isEmpty() ? r.message : r.fallback;
+    const QString summary = r.summary;
+    const bool carry = !r.fallback.isEmpty();
+    r = AiRunnerRun{r.proc};
+    c->refusal = QStringLiteral("letitedit didn't start your video: %1").arg(why);
+    c->status->setText(c->refusal);
+    aiChatStartRefused(c, c->nextRequest, message, summary, c->refusal, carry);
+    aiChatSaveCurrent(c);
+}
+
 static void aiRunnerEvent(AiChat *c, MainWindow *window, const QJsonObject &e)
 {
     AiRunnerRun &r = aiRunnerRun();
     const QString kind = e.value(QStringLiteral("event")).toString();
+    if (r.preparing && aiRunnerBeforeStart(e) == 'r') {
+        aiRunnerRefusedBeforeStart(c, e.value(QStringLiteral("message")).toString());
+        return;
+    }
     if (kind == QLatin1String("fallback")) {
         if (r.preparing)
             aiRunnerFallback(c, window, e.value(QStringLiteral("reason")).toString(QStringLiteral("it couldn't start")));

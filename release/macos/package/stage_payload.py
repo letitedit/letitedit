@@ -45,32 +45,11 @@ def _load(name, path):
     return module
 
 
-linux = _load('letitedit_linux_stage_payload', LINUX / 'stage_payload.py')   # entries(), expand(), windows_only()
-package_path = linux.package_path
+linux = _load('letitedit_linux_stage_payload', LINUX / 'stage_payload.py')
 
 
 def plan_files(editor):
-    """[(source file, its path in the payload)], [missing sources], [left-out Windows sources]"""
-    linux.EDITOR = Path(editor) if editor else None
-    plan, missing, skipped = [], [], []
-    for source, dest, name, excludes, recurse, optional in linux.entries():
-        if linux.windows_only(source):
-            skipped.append(source)
-            continue
-        files = linux.expand(source, excludes, recurse)
-        if not files and not optional and not linux.file_list.staged_at_build(linux.resolve(source)):
-            missing.append(source)
-        for f, rel in files:
-            top = Path(dest).parts[0] if dest else ''
-            if f.suffix.lower() in linux.SKIP_SUFFIXES and top not in linux.SKIP_TREES:
-                continue
-            target = Path(dest) / (name if name else rel)
-            if f.name in SKIP_NAMES or SKIP_DIRS.intersection(target.parts):
-                continue
-            if not package_path(target):
-                raise SystemExit(f'The package must leave writable path {target} to the user.')
-            plan.append((f, target))
-    return plan, missing, skipped
+    return linux.plan_files(editor, SKIP_NAMES, SKIP_DIRS)
 
 
 def make_executable(p):

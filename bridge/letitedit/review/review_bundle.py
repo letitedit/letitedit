@@ -1722,6 +1722,26 @@ def _check_hearing(brief_result, deaf, cover, suppressed=()):
     cover('speech', 'not done', why, required=True, plain=deaf.get('plain') or '')
 
 
+def _request_texts(project, inputs, *, studio=False):
+    """The editor and runner can each keep part of the original description, independently of the brief."""
+    from letitedit.app import new_video_request
+    work = Path(project).with_suffix('.letitedit')
+    texts = [box.get('text') for box in (inputs or {}).get('inputs') or []]
+    for folder in ([work] if studio else [work, work.parent]):
+        try:
+            record = new_video_request.read(folder) or {}
+        except (OSError, ValueError):
+            continue
+        texts.extend((record.get('about'), record.get('custom')))
+        texts.extend(box.get('text') for box in (record.get('inputs') or {}).get('boxes') or [])
+    if studio:
+        try:
+            texts.append((work / 'studio-request.txt').read_text(encoding='utf-8-sig'))
+        except OSError:
+            pass
+    return list(dict.fromkeys(text.strip() for text in texts if isinstance(text, str) and text.strip()))
+
+
 def _check_brief(brief_data, project, cues, duration, kind, timeline, captions, info, findings, cover, said=None,
                  deaf=None, said_complete=False, drawn=(), drawn_uncertain=False):
     """Check the written requirements against the exported words and project."""
@@ -1734,28 +1754,15 @@ def _check_brief(brief_data, project, cues, duration, kind, timeline, captions, 
         if project:
             import letitedit.looks.look_inputs as look_inputs
             inputs = look_inputs.read(project)
-            # Request records can be partial: every saved source may carry a
-            # quotation that the others omit. Empty text supplies no provenance.
-            request_texts = [box.get('text') for box in (inputs or {}).get('inputs') or []]
-            from letitedit.app import new_video_request
-            try:
-                record = new_video_request.read(Path(project).with_suffix('.letitedit'))
-                if record is not None:
-                    request_texts += [record.get('about'), record.get('custom')]
-                    request_texts += [box.get('text') for box in (record.get('inputs') or {}).get('boxes') or []]
-            except (OSError, ValueError):
-                pass
-            try:
-                request_texts.append((Path(project).with_suffix('.letitedit') / 'studio-request.txt').read_text(encoding='utf-8-sig'))
-            except OSError:
-                pass
-            requested_from = '\n'.join(text.strip() for text in request_texts if text and text.strip()) or None
+            from letitedit.timeline import asks
+            studio = asks.studio(Path(project).with_suffix('.letitedit'))
+            requested_from = '\n'.join(_request_texts(project, inputs, studio=studio)) or None
             if look_inputs.no_footage(project):
                 written_from = look_inputs.about_text(inputs).strip() or None
         brief_result = brief_check.check(brief_data, cues or [], duration, kind, timeline, captions, _editor_words(timeline),
                                          written_from=written_from, fps=info.get('fps') or 30.0, said=said, deaf=deaf,
                                          said_complete=said_complete, transcript_ran=cues is not None, drawn=drawn,
-                                         drawn_uncertain=drawn_uncertain, requested_from=requested_from)
+                                         drawn_uncertain=drawn_uncertain, requested_from=requested_from, project=project)
         findings += brief_findings(brief_result)
         cover('brief', 'done', f"{brief_result['counts']['pass']} kept, {brief_result['counts']['fail']} broken, "
               f"{brief_result['counts']['unknown']} for the reviewer", required=True)
@@ -1987,7 +1994,23 @@ def _write_critic_bundle(video, kind, page_list, out, brief_data, checks, plan, 
 def _write_critic_brief(out, brief_data, project, guide):
     """Write the brief, chosen Look and supplied-media constraints for the critic."""
     brief_file = out / 'brief-for-critic.json'
-    for_critic = dict(brief_data or {})
+    from letitedit.timeline import asks
+    for_critic = dict(asks.for_review(brief_data, project) or {})
+    if project and not asks.studio(Path(project).with_suffix('.letitedit')) and not for_critic.get('turbo'):
+        from letitedit.looks import look_inputs
+        originals = _request_texts(project, look_inputs.read(project))
+        if originals:
+            for_critic['original_requests'] = originals
+    if 'asks' in for_critic or 'original_requests' in for_critic:
+        for_critic['asks_note'] = (
+            'Compare the original_requests to asks, even if the list is empty or missing. Split compound requests '
+            'and reference descriptions into concrete clauses. For each unmapped clause, quote it in a major brief '
+            'finding and request a new id. Vague goals need no entries. Check placements against the export and '
+            'report contradictions as major brief findings with evidence starting "Ask <id>:" and the discrepancy '
+            '(a time within 2 s is the same place). '
+            'A request to open the cut, state the verdict, tell the story or offer New hook openings is met at the '
+            'hand-over: leave it open, it is no finding. A reasoned omission is an editorial choice. Separate hard '
+            'requirements still apply.')
     look_id = for_critic.get('look')
     if look_id and look_id not in ('auto', 'none'):   # the chosen Look's recipe, so the critic judges against it
         try:
@@ -2629,7 +2652,8 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     # video any more, so it starts now and renders while the critic reads (the critic uses little of the PC). On an
     # earlier round the review may list fixes, after which this final would be replaced: it waits for the verdict.
     final_export = None
-    wants_final = bool(final and preview_of and project)
+    unresolved = any(row.get('problem') for row in (brief_result or {}).get('asks', []))
+    wants_final = bool(final and preview_of and project and not unresolved)
     if wants_final and limit_reached:
         final_export = _start_final(project, errors)
     looked, look_note = None, ''
@@ -2704,9 +2728,12 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
     findings.sort(key=lambda f: (SEVERITIES.index(f['severity']), f['at_s'] if f['at_s'] is not None else 1e9))
     # what this review means for the run: a bundle past the round limit is the last one (it re-measured this export
     # and took the one targeted look, if there was one to take): the video is handed over with what is left listed
-    final = bool(limit_reached)
+    final = bool(limit_reached) and not unresolved
     open_majors = [f for f in findings if f['severity'] in ('critical', 'major') and f.get('owner') != 'person']
-    if final and open_majors and review_memory.looks_left(memory):
+    if unresolved:
+        next_step = ('Record a decision for each open request, with a valid time, clip or "whole video" for '
+                     'placements and a reason for omissions. Review this cut again before delivery.')
+    elif final and open_majors and review_memory.looks_left(memory):
         # past the last round a critical or major still open is fixed and looked at, never delivered as it is: the
         # rounds cap the critic, not the fixes (T331 P12's retry handed over three open majors with two looks left)
         left = review_memory.looks_left(memory)
@@ -2749,6 +2776,7 @@ def _bundle(video=None, kind=None, project=None, brief=None, out=None, critic=No
         next_step = review_order.next_line(order) if order else None
         if critic_asked and os.environ.get(ROUND_SESSIONS_ENV) == '1':
             next_step = ((next_step + ' ') if next_step else '') + ROUND_SESSION_LINE
+    next_step = ' '.join(filter(None, (next_step, _handover_line(brief_result)))) or None
     for_you = [f for f in findings if f.get('owner') == 'person']
     findings = [f for f in findings if f.get('owner') != 'person']
     the_verdict = verdict(findings, coverage)
@@ -2859,6 +2887,7 @@ def markdown(r):
              _person_verdict(r), '', *([reviewer, ''] if reviewer and _person_text_fits(reviewer, r['duration_s']) else []),
              *[c['plain'] for c in r.get('coverage', []) if c['check'] == 'speech suppressed by effects' and c.get('plain')],
              *_person_for_you(r),
+             *_person_asks(r),
              '**What is working:** ' + _person_good(r), '',
              '**What was fixed or adjusted:** ' + _person_changes(r), '',
              *(['**What is left:** ' + left, ''] if left else []),
@@ -2964,6 +2993,43 @@ def _person_verdict(r):
             heard = "The review couldn't hear the speech in this video, so what is said wasn't checked."
         return heard if r['verdict'] == 'incomplete' and not stages_missing and not project_gaps else f'{said} {heard}'
     return said
+
+
+def _handover_line(brief_result):
+    """The requests a review leaves open because only the hand-over can meet them."""
+    waiting = [row['id'] for row in (brief_result or {}).get('asks', []) if row.get('later')]
+    return (f"Before you hand over, record ask {', '.join(waiting)} with letitedit_journal (placed, or a reason); "
+            'that needs no new review.') if waiting else ''
+
+
+def _person_asks(r):
+    """List every decision, including omissions that do not hold up delivery."""
+    done, omitted, unavailable, waiting, unresolved = [], [], [], [], []
+    for item in (r.get('brief') or {}).get('asks', []):
+        text = item['text']
+        problem = item.get('problem')
+        if item.get('status') == 'placed':
+            prefix = f"Ask {item['id']}:"
+            for finding in r.get('findings', []):
+                evidence = str(finding.get('evidence') or '')
+                if finding.get('source') == 'critic' and evidence.startswith(prefix):
+                    problem = evidence[len(prefix):].strip() or 'The reviewer could not confirm this.'
+                    break
+        if problem:
+            unresolved.append(f"{text} — {problem}")
+        elif item.get('later'):
+            waiting.append(text)
+        elif item['status'] == 'placed':
+            done.append(f"{text} ({item['where']})")
+        else:
+            group = unavailable if item['status'] == 'not_possible' else omitted
+            group.append(f"{text} — {item['reason']}")
+    lines = []
+    for title, items in (('Reported placements', done), ('Left out', omitted), ('Not possible', unavailable),
+                         ('Left for the hand-over', waiting), ('Still open', unresolved)):
+        if items:
+            lines += [f'**{title}**', *['- ' + ' '.join(item.split()) for item in items], '']
+    return lines
 
 
 def _person_for_you(r):

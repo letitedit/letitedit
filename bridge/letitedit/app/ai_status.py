@@ -346,14 +346,15 @@ def connector_status(ai, exe, settings, models=False):
 
 # ---------------------------------------------------------------------------------------------------- one AI
 
-def status(ai, settings=None, models=False, env=None, fetch=None):
-    """One AI's answer (see the module's docstring), saved for the editor. `fetch` stands in for npm in tests."""
+def status(ai, settings=None, models=False, env=None, fetch=None, program=None):
+    """One AI's answer (see the module's docstring), saved for the editor. `program`: the copy the editor shows (it
+    looks in places of its own), else ai_clis.find's. `fetch` stands in for npm in tests."""
     if ai not in ai_clis.AIS:
         raise LookupError(f'{ai} is not in the list of AIs.')
     settings = ai_clis.chat_settings() if settings is None else settings
     env = ai_clis.child_env(env)     # a separate run: nothing tells it that it sits inside another session
     previous = _previous(ai, env)
-    exe = ai_clis.find(ai, settings)
+    exe = str(Path(program)) if program and Path(program).is_file() else ai_clis.find(ai, settings)
     answer = {'ai': ai, 'installed': bool(exe), 'program': str(exe or ''), 'version': '', 'latest': '', 'update': '',
               'signed_in': None, 'plan': '', 'models': []}
     if exe:

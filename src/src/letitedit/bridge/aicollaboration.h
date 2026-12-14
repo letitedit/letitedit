@@ -3,16 +3,21 @@
 #include "commands/undohelper.h"
 #include "dialogs/longuitask.h"
 #include "docks/timelinedock.h"
-#include "models/subtitlesmodel.h"
-#include "models/markersmodel.h"
+#include "letitedit/bridge/aieditbatch.h"
+#include "letitedit/bridge/mlttrackedit.h"
+#include "letitedit/bridge/playlistdiff.h"
 #include "mltcontroller.h"
-#include <QSet>
-#include <QElapsedTimer>
-#include <QDebug>
-#include <QUndoCommand>
-#include <QtMath>
+#include "models/audiolevelstask.h"
+#include "models/markersmodel.h"
+#include "models/subtitlesmodel.h"
+#include "shotcut_mlt_properties.h"
 #include <algorithm>
 #include <memory>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QSet>
+#include <QUndoCommand>
+#include <QtMath>
 
 class AiDeleteSectionCommand : public QUndoCommand {
     TimelineDock *t;
@@ -153,32 +158,31 @@ public:
     }
 };
 
-// Replaces the effects of the whole video (track empty) or of one track (by name) with a new list, as one undo
+// Replaces the effects of the whole video (track empty) or of one track (by its resolved row) with a new list, as one undo
 // step. Captions (subtitle_feed, subtitle) and the engine's own loader filters are never touched.
 class AiSetFiltersCommand : public QUndoCommand {
 public:
     typedef QList<QPair<QByteArray, QByteArray>> Props;
 private:
     TimelineDock *t;
-    QString trackName;
+    int trackRow; // -1 for the master. Structure replays before contents and effects.
     QList<Props> before, after;
     std::unique_ptr<Mlt::Service> service() const {
         auto *m = t->model();
         if (!m->tractor())
             return nullptr;
-        if (trackName.isEmpty())
+        if (trackRow < 0)
             return std::make_unique<Mlt::Service>(m->tractor()->get_service());
-        for (int r = 0; r < m->rowCount(); ++r) {
-            if (m->index(r, 0).data(MultitrackModel::NameRole).toString() == trackName) {
-                std::unique_ptr<Mlt::Producer> track(m->tractor()->track(m->trackList().at(r).mlt_index));
-                return track && track->is_valid() ? std::make_unique<Mlt::Service>(track->get_service()) : nullptr;
-            }
-        }
-        return nullptr;
+        if (trackRow >= m->rowCount())
+            return nullptr;
+        std::unique_ptr<Mlt::Producer> track(
+            m->tractor()->track(m->trackList().at(trackRow).mlt_index));
+        return track && track->is_valid() ? std::make_unique<Mlt::Service>(track->get_service())
+                                          : nullptr;
     }
     bool managed(Mlt::Filter &f) const {
         const QString svc = QString::fromUtf8(f.get("mlt_service"));
-        if (trackName.isEmpty() && (svc == "subtitle_feed" || svc == "subtitle"))
+        if (trackRow < 0 && (svc == "subtitle_feed" || svc == "subtitle"))
             return false;
         return !f.get_int("_loader");
     }
@@ -226,9 +230,14 @@ private:
         MLT.refreshConsumer();
     }
 public:
-    AiSetFiltersCommand(TimelineDock *timeline, const QString &track, const QList<Props> &filters,
+    AiSetFiltersCommand(TimelineDock *timeline,
+                        int track,
+                        const QList<Props> &filters,
                         const QString &label)
-      : t(timeline), trackName(track), after(filters) {
+        : t(timeline)
+        , trackRow(track)
+        , after(filters)
+    {
         setText(label);
         before = capture();
     }
@@ -349,18 +358,142 @@ public:
     RenderHold &operator=(const RenderHold &) = delete;
 };
 
+using TimelineEditBatch = AiEditBatch<MultitrackModel, RenderHold>;
+
+// #78: one track of an AI edit made in place: the diff of the window's track (as it was read when the change was
+// prepared) against the AI's, the clips it puts in (parsed off the GUI thread), and the edit made from them at commit.
+struct AiNativeTrack
+{
+    QString name;
+    PlaylistDiff::Plan plan;
+    PlaylistDiff::Playlist base;
+    std::shared_ptr<Mlt::Producer>
+        subset; // a playlist of the clips the Insert ops put in, in plan.parse's order
+    std::unique_ptr<NativeTrackEdit::Edit> edit;
+    qint64 diffMs = 0, parseMs = 0;
+};
+
+// The timeline model told about a native edit row by row, as its own edits tell it (a friend of MultitrackModel).
+class AiNativeRows
+{
+public:
+    static NativeTrackEdit::MltPlaylistTarget::Hooks hooks(MultitrackModel &m, int row)
+    {
+        NativeTrackEdit::MltPlaylistTarget::Hooks h;
+        h.beginRemove = [&m, row](int first, int last) {
+            m.beginRemoveRows(m.index(row), first, last);
+        };
+        h.endRemove = [&m]() { m.endRemoveRows(); };
+        h.beginInsert = [&m, row](int first, int last) {
+            m.beginInsertRows(m.index(row), first, last);
+        };
+        h.endInsert = [&m]() { m.endInsertRows(); };
+        // every role: its in, out and length (the track lays its clips out again on a new length), its name
+        h.changed = [&m, row](int index) {
+            const QModelIndex clip = m.createIndex(index, 0, row);
+            emit m.dataChanged(clip, clip);
+        };
+        h.inserted = [&m, row](int index, Mlt::Producer &clip) {
+            Mlt::Producer &producer = clip.parent();
+            if (producer.get(kUuidPropertyTemp)) {
+                producer.set(kUuidProperty, producer.get(kUuidPropertyTemp));
+                producer.set(kUuidPropertyTemp, nullptr, 0);
+            }
+            AudioLevelsTask::start(producer, &m, m.createIndex(index, 0, row));
+        };
+        return h;
+    }
+    static std::unique_ptr<Mlt::Playlist> playlist(MultitrackModel &m, int row)
+    {
+        if (!m.tractor() || row < 0 || row >= m.trackList().size())
+            return nullptr;
+        std::unique_ptr<Mlt::Producer> track(m.tractor()->track(m.trackList().at(row).mlt_index));
+        if (!track || !track->is_valid())
+            return nullptr;
+        return std::make_unique<Mlt::Playlist>(*track);
+    }
+    // Make the edit from the prepared clips and check the live track is the one the diff read. An error: nothing changed.
+    static QString ready(MultitrackModel &m, int row, AiNativeTrack &native)
+    {
+        auto live = playlist(m, row);
+        if (!live)
+            return QStringLiteral("track %1 is gone").arg(native.name);
+        QMap<int, NativeTrackEdit::Held> prepared;
+        if (!native.plan.parse.isEmpty()) {
+            if (!native.subset)
+                return QStringLiteral("the clips for track %1 were not prepared").arg(native.name);
+            Mlt::Playlist subset(*native.subset);
+            prepared = NativeTrackEdit::preparedClips(subset, native.plan.parse);
+            if (prepared.size() != native.plan.parse.size())
+                return QStringLiteral("the clips for track %1 were not prepared").arg(native.name);
+        }
+        native.edit = std::make_unique<NativeTrackEdit::Edit>(native.plan.ops, prepared);
+        QString why;
+        if (!native.edit->isValid(&why))
+            return why;
+        NativeTrackEdit::MltPlaylistTarget target(*live);
+        if (!NativeTrackEdit::matches(target, native.base, &why))
+            return QStringLiteral("track %1: %2").arg(native.name, why);
+        return QString();
+    }
+};
+
 class AiReplaceTracksCommand : public QUndoCommand {
     TimelineDock *t;
     UndoHelper restore;
     QMap<int, QString> tracksXml;
     QMap<int, QList<Subtitles::SubtitleItem>> capsAfter, capsBefore;
     UndoHelper::PreparedTracks preparedTracks;
+    QMap<int, std::shared_ptr<AiNativeTrack>>
+        nativeTracks; // #78: rows changed in place (AiNativeRows::ready done)
+    QMap<int, QString> xmlTracks() const
+    {
+        QMap<int, QString> rest;
+        for (auto it = tracksXml.constBegin(); it != tracksXml.constEnd(); ++it)
+            if (!preparedTracks.contains(it.key()) && !nativeTracks.contains(it.key()))
+                rest.insert(it.key(), it.value());
+        return rest;
+    }
+    bool m_rebuilt = false; // the old path rebuilt tracks from XML (its undo is restore's)
+    void applyNative(bool redo)
+    {
+        auto *m = t->model();
+        QList<int> rows = nativeTracks.keys();
+        if (!redo)
+            std::reverse(rows.begin(), rows.end());
+        for (int row : std::as_const(rows)) {
+            auto live = AiNativeRows::playlist(*m, row);
+            const auto &native = nativeTracks.value(row);
+            if (!live || !native->edit)
+                continue;
+            NativeTrackEdit::MltPlaylistTarget target(*live, AiNativeRows::hooks(*m, row));
+            QString why;
+            // #78 review (B2): never replay by position on a track that isn't the one this step left
+            if (!(redo ? native->edit->redo(target, &why) : native->edit->undo(target, &why))) {
+                qWarning() << "AI native" << (redo ? "redo" : "undo") << "skipped track"
+                           << native->name << why;
+                emit t->showStatusMessage(
+                    QObject::tr("Track %1 changed since the AI's step, so it was left as it is.")
+                        .arg(native->name));
+            }
+        }
+        emit m->modified();
+    }
+
 public:
-    AiReplaceTracksCommand(TimelineDock *timeline, const QMap<int, QString> &xml,
-                           const QMap<int, QList<Subtitles::SubtitleItem>> &captions, const QString &label,
-                           const UndoHelper::PreparedTracks &after = {})
-      : t(timeline), restore(*t->model()), tracksXml(xml), capsAfter(captions),
-        preparedTracks(after) {
+    AiReplaceTracksCommand(TimelineDock *timeline,
+                           const QMap<int, QString> &xml,
+                           const QMap<int, QList<Subtitles::SubtitleItem>> &captions,
+                           const QString &label,
+                           const UndoHelper::PreparedTracks &after = {},
+                           const QMap<int, std::shared_ptr<AiNativeTrack>> &native = {})
+        : t(timeline)
+        , restore(*t->model())
+        , tracksXml(xml)
+        , capsAfter(captions)
+        , preparedTracks(after)
+        , nativeTracks(native)
+    {
         setText(label);
         restore.setHints(UndoHelper::RestoreTracks);
         auto *sub=t->subtitlesModel();
@@ -373,34 +506,43 @@ public:
     void redo() override {
         QElapsedTimer phase;
         phase.start();
-        RenderHold hold;
-        qInfo() << "AI prepared stop ms" << phase.restart();
+        const QMap<int, QString> rest = xmlTracks();
+        if (!nativeTracks.isEmpty()) {
+            applyNative(true);
+            qInfo() << "AI native apply ms" << phase.restart();
+        }
         if (!preparedTracks.isEmpty()) {
             restore.swapPreparedTracks(preparedTracks);
             qInfo() << "AI prepared swap ms" << phase.restart();
             emit t->model()->modified();
             qInfo() << "AI prepared modified ms" << phase.restart();
-            for(auto it=capsAfter.constBegin();it!=capsAfter.constEnd();++it)t->subtitlesModel()->doReplaceItems(it.key(),it.value());
-            t->setSelection();
-            return;
         }
-        QSet<int> scope;
-        for(auto it=tracksXml.constBegin();it!=tracksXml.constEnd();++it)scope<<it.key();
-        restore.recordBeforeState(scope);
-        UndoHelper applier(*t->model());
-        applier.setHints(UndoHelper::RestoreTracks);
-        applier.restoreTracksFromXml(tracksXml);
-        restore.recordAfterState();
-        for(auto it=capsAfter.constBegin();it!=capsAfter.constEnd();++it)t->subtitlesModel()->doReplaceItems(it.key(),it.value());
+        if (!rest.isEmpty()) {
+            QSet<int> scope;
+            for (auto it = rest.constBegin(); it != rest.constEnd(); ++it)
+                scope << it.key();
+            restore.recordBeforeState(scope);
+            UndoHelper applier(*t->model());
+            applier.setHints(UndoHelper::RestoreTracks);
+            applier.restoreTracksFromXml(rest);
+            restore.recordAfterState();
+            m_rebuilt = true;
+        }
+        for (auto it = capsAfter.constBegin(); it != capsAfter.constEnd(); ++it)
+            t->subtitlesModel()->doReplaceItemsMinimal(it.key(), it.value());
+        qInfo() << "AI captions ms" << phase.restart();
         t->setSelection();
     }
     void undo() override {
-        RenderHold hold;
+        for (auto it = capsBefore.constBegin(); it != capsBefore.constEnd(); ++it)
+            t->subtitlesModel()->doReplaceItemsMinimal(it.key(), it.value());
+        if (m_rebuilt)
+            restore.undoChanges();
         if (!preparedTracks.isEmpty()) {
             restore.swapPreparedTracks(preparedTracks);
             emit t->model()->modified();
-        } else
-            restore.undoChanges();
-        for(auto it=capsBefore.constBegin();it!=capsBefore.constEnd();++it)t->subtitlesModel()->doReplaceItems(it.key(),it.value());
+        }
+        if (!nativeTracks.isEmpty())
+            applyNative(false);
     }
 };

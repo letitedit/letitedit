@@ -80,7 +80,7 @@ Check: the plan names the shape and its step list matches the steps in the rende
 - **Readable at the delivered size.** When text the viewer must read is small at the deliverable's width (a desktop
   inside a phone frame almost always is), punch in on the active area for that step, after a brief whole-screen view
   to orient. Check: `letitedit_check_frames` at the deliverable width on every step; the critic reads the key text from
-  the frames; anything unreadable gets a zoom. [GEN]
+  the frames; anything unreadable gets a zoom (`detail: true` on it, so it is kept though it crops other text). [GEN]
 - **Zoom with intent:** orient wide, move in before the action, hold during it, move out when the area changes; one
   smooth move per change of area. Not: a zoom on every click, or a move during typing. Check: zoom moves per minute in
   the journal; the critic flags lost orientation or motion sickness. [GEN] [ITE 4s7WdcyV1H4 05:32]

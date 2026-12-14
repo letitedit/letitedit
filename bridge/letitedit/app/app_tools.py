@@ -449,7 +449,7 @@ def image_status(a):
 
 def ai_status(a):
     import letitedit.app.ai_status as ai_status_module
-    return ai_status_module.status(a.ai, models=a.models)
+    return ai_status_module.status(a.ai, models=a.models, program=a.program)
 
 
 COMMANDS = {'ai-status': ai_status, 'image-status': image_status, 'library-search': library_search, 'library-place': library_place, 'library-preview': library_preview,
@@ -482,6 +482,7 @@ def parser():
     p = sub.add_parser('ai-status')
     p.add_argument('--ai', required=True)
     p.add_argument('--models', action='store_true', help="a connector AI: start it once to read the models it offers now")
+    p.add_argument('--program', help='the copy of the AI the editor found (asked instead of looking again)')
     for name in ('motion-preview', 'motion-render'):
         p = sub.add_parser(name)
         p.add_argument('--spec', required=True, help='{block, params, duration} as JSON')

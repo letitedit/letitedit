@@ -99,13 +99,32 @@ def _read(project):
     return live_edit.read(project)
 
 
-def _write(project, ops, label, actor=None):
-    """A fix's change through letitedit_timeline_apply's route (T298): one undo step in an open letitedit window
-    (its unsaved changes kept; nothing saved or reloaded), else the saved file with a history copy. Returns the
-    apply's result with 'history' (the saved file's undo copy) or 'undo_label' (the window's Undo)."""
+IN_WINDOW = ('the project is open in a letitedit window: run this fix in the session instead (letitedit_fix with '
+             'job=false), where it lands as one undo step in that window. A background job never changes an open '
+             'window, nor the saved file behind it (#191); nothing was {done}.')
+
+
+def _in_window(project):
+    """Whether a letitedit window has the project open, or may have it (an editor that didn't answer, #191)."""
     import letitedit.app.live_edit as live_edit
     import letitedit.timeline.edit_script as es
-    if live_edit.window_for(project) is None:
+    try:
+        path = str(es.resolve_project(project))
+    except (FileNotFoundError, ValueError):
+        path = str(project)
+    return live_edit.find_window(path)[0] != 'none'
+
+
+def _write(project, ops, label, actor=None, queued=False):
+    """A fix's change through letitedit_timeline_apply's route (T298): one undo step in an open letitedit window
+    (its unsaved changes kept; nothing saved or reloaded), else the saved file with a history copy. Returns the
+    apply's result with 'history' (the saved file's undo copy) or 'undo_label' (the window's Undo).
+    queued (a background job): never the window, nor the saved file behind an open or unanswering one (#191)."""
+    import letitedit.app.live_edit as live_edit
+    import letitedit.timeline.edit_script as es
+    if queued and _in_window(project):
+        raise RuntimeError(IN_WINDOW.format(done='written'))
+    if queued or live_edit.window_for(project) is None:
         import letitedit.review.review_bundle as review_bundle
         refused = review_bundle.edit_after_handover(Path(str(project)).resolve())   # as letitedit_timeline_apply's route
         if refused:
@@ -123,7 +142,7 @@ def _undo_text(r):
     return f"undo: one step in the letitedit window ({r.get('undo_label') or 'AI edit'})"
 
 
-def _apply_effect(project, item_id, spec, actor=None):
+def _apply_effect(project, item_id, spec, actor=None, queued=False):
     import letitedit.timeline.edit_script as es
     script = _read(project)
     _, it = _item(script, item_id)
@@ -131,7 +150,15 @@ def _apply_effect(project, item_id, spec, actor=None):
     n = sum(1 for e in effects if isinstance(e, dict) and 'fix' in e)
     effects.insert(n, {'fix': spec})          # after the clip's other fixes, before its other effects
     return _write(project, [{'op': 'effects', 'id': item_id, 'effects': effects}], f"fix {spec['kind']} on {item_id}",
-                  actor)
+                  actor, queued)
+
+
+def _punch_check(script, item, spec):
+    """Decide before queuing or rendering a tracking punch, including one in a batch."""
+    if spec['kind'] != 'punch':
+        return False, None
+    from letitedit.looks import fx
+    return fx.check_punch(item, {'fix': spec}, script['profile'], [])
 
 
 def _prerender(project, item_id, spec, handles_s=1.0, progress=None):
@@ -173,7 +200,7 @@ def _has_kind(it, kind):
                for e in it.get('effects') or [])
 
 
-def _apply_many(project, ids, spec, handles_s=1.0, actor=None, progress=None, check=None):
+def _apply_many(project, ids, spec, handles_s=1.0, actor=None, progress=None, check=None, queued=False):
     """Make the repair for every clip in `ids`, then add all their fix effects as ONE change (one undo step).
     A clip that already has a fix of this kind is left as it is; a clip whose repair fails is named, the others go on.
     Returns {'done': [{id, steps}], 'kept': [ids], 'failed': [{id, error}], 'history'}."""
@@ -183,15 +210,20 @@ def _apply_many(project, ids, spec, handles_s=1.0, actor=None, progress=None, ch
         if check:
             check()
         try:
-            _, it = _item(_read(project), item_id)
+            script = _read(project)
+            _, it = _item(script, item_id)
             if 'clip' not in it:
                 raise ValueError(f'{item_id} is not a clip of a video or sound file')
             if _has_kind(it, spec['kind']):
                 kept.append(item_id)
                 continue
+            skip, note = _punch_check(script, it, spec)
+            if skip:
+                failed.append({'id': item_id, 'error': note})
+                continue
             sub = (lambda f, m=None, n=n: progress((n + f) / max(1, len(ids)), m)) if progress else None
             out, rng = _prerender(project, item_id, spec, handles_s, sub)
-            done.append({'id': item_id, 'steps': out['steps'], 'range': rng})
+            done.append({'id': item_id, 'steps': out['steps'], 'range': rng, 'note': note})
         except Exception as e:  # noqa: BLE001 - one clip's failure never stops the others
             failed.append({'id': item_id, 'error': str(e)})
     history = None
@@ -204,7 +236,7 @@ def _apply_many(project, ids, spec, handles_s=1.0, actor=None, progress=None, ch
             k = sum(1 for e in effects if isinstance(e, dict) and 'fix' in e)
             effects.insert(k, {'fix': spec})
             ops.append({'op': 'effects', 'id': d['id'], 'effects': effects})
-        r = _write(project, ops, f"fix {spec['kind']} on {len(done)} clips", actor)
+        r = _write(project, ops, f"fix {spec['kind']} on {len(done)} clips", actor, queued)
         history = r.get('history')
         undo = _undo_text(r)
     else:
@@ -222,6 +254,8 @@ def _many_text(spec, r, took_s=None):
         chose = ''.join(f", separate auto chose {s_['auto_separate']['chose']}" for s_ in d['steps']
                         if (s_.get('auto_separate') or {}).get('chose') is not None)
         lines.append(f"{d['id']}: {'cached' if last.get('cached') else 'made'}{chose}")
+        if d.get('note'):
+            lines.append(d['note'])
     if r['kept']:
         lines.append(f"already had a {spec['kind']} fix, left as they are: {', '.join(r['kept'])}")
     for f in r['failed']:
@@ -239,9 +273,11 @@ def job(ctx):
     {project, item, fix, handles_s, actor} or 'apply_many' {project, items, fix, handles_s, actor}."""
     inp = ctx.inputs
     prog = lambda f, m=None: ctx.progress(min(0.95, f), m)  # noqa: E731
+    if inp['mode'] != 'make' and _in_window(inp['project']):      # checked again at the write
+        raise RuntimeError(IN_WINDOW.format(done='made or written'))
     if inp['mode'] == 'apply_many':
         r = _apply_many(inp['project'], inp['items'], inp['fix'], inp.get('handles_s', 1.0), inp.get('actor'), prog,
-                        ctx.check)
+                        ctx.check, queued=True)
         return {'applied': bool(r['done']), 'project': inp['project'], 'history': r['history'],
                 'text': _many_text(inp['fix'], r), 'fixed': [d['id'] for d in r['done']], 'kept': r['kept'],
                 'failed': r['failed']}
@@ -251,9 +287,9 @@ def job(ctx):
         return {'file': r['file'], 'sheet': r.get('sheet'), 'engine': r['engine'], 'text': _brief(r)}
     out, rng = _prerender(inp['project'], inp['item'], inp['fix'], inp.get('handles_s', 1.0), prog)
     ctx.check()
-    applied = _apply_effect(inp['project'], inp['item'], inp['fix'], inp.get('actor'))
+    applied = _apply_effect(inp['project'], inp['item'], inp['fix'], inp.get('actor'), queued=True)
     return {'applied': True, 'project': str(inp['project']), 'history': applied.get('history'),
-            'undo': _undo_text(applied), 'steps': out['steps'], 'range': rng}
+            'undo': _undo_text(applied), 'steps': out['steps'], 'range': rng, 'notes': applied.get('notes')}
 
 
 def _list_project(project):
@@ -321,6 +357,9 @@ def _run_many(target, ids, spec, job, handles_s, actor, wait_s):
         a, b, sp = _item_range(it, handles_s, fix_post.probe(it['clip']))
         est += estimate_s(spec, b - a, float(prof['fps']) / sp, prof['width'], prof['height'])
     if job or (job is None and est > JOB_OVER_S):
+        if _in_window(target):
+            return {'text': IN_WINDOW.format(done='queued') + f' (estimate {est:.0f} s of work)', 'queued': False,
+                    'estimate_s': round(est)}
         st = jobs.submit(JOB_KIND, {'mode': 'apply_many', 'project': str(target), 'items': ids, 'fix': spec,
                                     'handles_s': handles_s, 'actor': _job_actor(actor)},
                          label=f"fix {spec['kind']} on {len(ids)} clips")
@@ -350,6 +389,8 @@ def _job_result(job_id, wait_s):
     if st.get('state') == 'done':
         text = out.get('text') or (f"job {job_id} done: {'applied, history copy (undo): ' + str(out.get('history')) if out.get('applied') else ''}"
                                     f"{(' file: ' + out['file']) if out.get('file') else ''}")
+        if out.get('notes'):
+            text += '\n' + '\n'.join(out['notes'])
         return {'text': text, 'job': {'job_id': job_id, 'state': 'done'},
                 **{k: out[k] for k in ('fixed', 'kept', 'failed', 'history', 'file', 'sheet') if k in out}}
     return {'text': f"job {job_id} {st.get('state')}: {st.get('message') or ''}"
@@ -410,6 +451,9 @@ def run_fix(target, item=None, fix=None, start=None, end=None, settings=None, ac
         import letitedit.timeline.edit_script as es
         script = _read(target)
         _, it = _item(script, item)
+        skip, note = _punch_check(script, it, spec)
+        if skip:
+            return {'text': note, 'applied': False, 'read': script['read']}
         prof = script['profile']
         info = fix_post.probe(it['clip'])
         a, b, sp = _item_range(it, handles_s, info)
@@ -417,6 +461,9 @@ def run_fix(target, item=None, fix=None, start=None, end=None, settings=None, ac
         gaps = _gaps_note(spec, it['clip'], es.to_seconds(it['in']), es.to_seconds(it['out']))
         gaps_line = f"\n{Path(it['clip']).name} {gaps}" if gaps else ''
         if job or (job is None and est > JOB_OVER_S):
+            if _in_window(target):
+                return {'text': IN_WINDOW.format(done='queued') + f' (estimate {est:.0f} s of work)' + gaps_line,
+                        'queued': False, 'estimate_s': round(est)}
             st = jobs.submit(JOB_KIND, {'mode': 'apply', 'project': str(target), 'item': item, 'fix': spec,
                                         'handles_s': handles_s, 'actor': _job_actor(actor)},
                              label=f"fix {spec['kind']} {item}")
@@ -439,6 +486,8 @@ def run_fix(target, item=None, fix=None, start=None, end=None, settings=None, ac
                 + ''.join(_auto_line(s_.get('auto_separate')) for s_ in out['steps'])
                 + f"\n{_undo_text(applied)}"
                 + ('' if any(s_.get('auto_separate') for s_ in out['steps']) else gaps_line))
+        if note:
+            text += '\n' + note
         return {'text': text, 'sheet': last.get('sheet'), 'steps': out['steps'], 'history': applied.get('history'),
                 'measures': last.get('measures'), 'read': script['read'], **({'gaps': gaps} if gaps else {})}
     # make: a repaired copy of a file range
@@ -527,7 +576,9 @@ def register(mcp, Image):
           one history copy); a clip that already has a fix of the same kind is left as it is, a clip whose repair
           fails is named and the others still get theirs. The reply has one line per clip.
         job: None = a background job (letitedit_jobs) when the estimated work is over 45 s (a batch: its total),
-          True/False = always/never. wait_s: seconds this call waits for its job (0 = answer at once); job_id: the
+          True/False = always/never. A project open in a letitedit window is never fixed by a background job: the
+          call says so and queues nothing; run it again with job=false (it then runs in this call and lands as one
+          undo step in the window). wait_s: seconds this call waits for its job (0 = answer at once); job_id: the
           result of a fix job, waiting up to wait_s for it to end.
         The effect can also be written by hand in letitedit_timeline_apply ({fix: {...}} among a clip's effects);
         fix effects run before the clip's other ffmpeg effects. In an open window the change is one undo step

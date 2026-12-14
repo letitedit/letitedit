@@ -12,7 +12,10 @@ What every job shares: where letitedit's files are, running programs, the PC ren
 - `render_lock`: The PC-wide one-render-at-a-time lock (Videos\render.lock by default, LETITEDIT_RENDER_LOCK overrides).
 - `audiocpp`: audio.cpp: one native runtime (C++ on ggml, Apache-2.0) for the local sound models that run without Python.  (no old name: imported as `letitedit.core.audiocpp`)
 - `call_records`: Session-owned MCP completion records, independent of the provider's reply connection.  (no old name: imported as `letitedit.core.call_records`)
+- `engine_slots`: Engine renders running at once on a PC with 16 GB or less, capped by free memory (#167).  (no old name: imported as `letitedit.core.engine_slots`)
 - `host`: What differs between Windows and Linux, in one place.  (no old name: imported as `letitedit.core.host`)
+- `fetch_lock`: Who is getting a model or building a model environment right now, across every letitedit process.  (no old name: imported as `letitedit.core.fetch_lock`)
+- `first_video_models`: What a first video needs from the internet, fetched in the background after setup, so the first video doesn't stop mid-run to download.  (no old name: imported as `letitedit.core.first_video_models`)
 - `long_paths`: Windows' 260-character path limit.  (no old name: imported as `letitedit.core.long_paths`)
 - `media`: Video and audio files through the bundled ffmpeg and ffprobe (in the install folder's app\).  (no old name: imported as `letitedit.core.media`)
 - `memory_room`: Memory the PC can promise, and letitedit's idle model helpers giving it back before a heavy render.  (no old name: imported as `letitedit.core.memory_room`)

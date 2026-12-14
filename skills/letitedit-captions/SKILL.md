@@ -154,9 +154,12 @@ captions; their design is letitedit-graphics' [JH 10:00; JH 3:55; GEN].
   fillers: false}` in `letitedit_timeline_apply`: cues from the edit's own words (run it again after re-cuts).
 - **Lay out:** `letitedit_caption_fit(project, platform, tracks, style, lock, placements, prefer, protected, faces,
   regroup, max_cps, keep_together, min_size_px, ...)` returns a proposal (changes, violations, unresolved, preview
-  frames); nothing changes until `apply=True` (or `plan_id` with `apply=True`). It reads the saved file and cached
-  transcripts only: save, and run `letitedit_words(project=...)`, first. With the project open in letitedit, a plan that
-  changes caption style is refused: save and close the window, then apply. See `letitedit_guide('letitedit_caption_fit')`.
+  frames); nothing changes until `apply=True` (or `plan_id` with `apply=True`). It reads the project as it is now (an
+  open letitedit window with its unsaved changes, else the saved file) and cached transcripts only: run
+  `letitedit_words(project=...)` first. In an open window a plan lands as one undo step, or not at all if the window
+  changed since the fit (fit again). An older build's window can't hand over its timeline and revision in one read,
+  so the fit is refused while it has the project open, nothing read or written. Never save the person's window to
+  get round it: tell the person (update letitedit, or save and close the project). See `letitedit_guide('letitedit_caption_fit')`.
 - **SRT:** a second, unburned track from the same words (`{op: captions, track: 'Subtitles', from_speech: true,
   chunk: 'sentence', burn_in: false}`); the person exports it from the Subtitles panel (Export SRT); with files,
   write it from the cues `letitedit_timeline_read` shows. Make one for every deliverable with speech (letitedit-finish

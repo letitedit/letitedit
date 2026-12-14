@@ -1747,13 +1747,32 @@ class RealShort(Base):
                          before, 'the footage folder was written to')
 
 
+def split_cli(command):
+    if not command.strip():
+        raise ValueError('expected a command')
+    if os.name != 'nt':
+        return shlex.split(command)
+    import ctypes
+    count = ctypes.c_int()
+    split = ctypes.WinDLL('shell32', use_last_error=True).CommandLineToArgvW
+    split.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    args = split(command.lstrip(), ctypes.byref(count))
+    if not args:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return args[:count.value]
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.cast(args, ctypes.c_void_p))
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('--target', choices=('fake', 'real'), default='fake')
-    ap.add_argument('--cli', help='the command line to test, quoted as one string')
+    ap.add_argument('--cli', type=split_cli, help='the command line to test, quoted as one string')
     a, rest = ap.parse_known_args(argv)
-    configure(a.target, shlex.split(a.cli, posix=False) if a.cli else None)
+    configure(a.target, a.cli)
     try:
         run = unittest.main(module=__name__, argv=[sys.argv[0]] + rest, exit=False, verbosity=2)
     finally:

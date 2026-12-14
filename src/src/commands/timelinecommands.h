@@ -791,6 +791,7 @@ private:
     int m_trackIndex;
     TrackType m_trackType;
     QString m_trackName;
+    int m_hide = 0;
     UndoHelper m_undoHelper;
     QScopedPointer<Mlt::Producer> m_filtersProducer;
     QUuid m_uuid;

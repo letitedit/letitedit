@@ -150,7 +150,10 @@ are on camera. [AOTC GNIP] [ITE xZnHgyeZlsU 20:22]
 strongest for the biggest moment, and log each in craft's device ledger. Upscale no more than about 1.25x on 1080p
 sources [GEN]. When: talking heads and static shots. Not: not on every sentence; not in calm or premium pieces
 unless the brief wants it; not the same punch pattern twice within about 30 s [GEN]. Check: punch count, spacing and
-a reason for each, counted from the timeline (scene detection can miss punch-ins).
+a reason for each, counted from the timeline (scene detection can miss punch-ins). Keep source text and logos whole.
+Set `user_requested: true` on an effect, fx item or fix only for an explicit zoom request.
+A punch that would cut a banner, caption or logo on the shot is left out, and the notes say so. A zoom made to show a
+detail (a step on a screen recording, a line of a page or post) takes `detail: true` and is kept.
 [ITE 4s7WdcyV1H4 10:54] [ITE art:why-repetition-in-editing-kills-impact] [OURS]
 
 A Look that measures speaker punches (scale 1.08-1.12) or slow pushes (1 to 1.10 over 1.5-3 s) gets them on earned

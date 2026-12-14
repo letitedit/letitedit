@@ -283,6 +283,7 @@ private:
     Mlt::Filter *ensureTrackVolumeFilter(Mlt::Producer *track);
 
     friend class UndoHelper;
+    friend class AiNativeRows; // letitedit #78: an AI edit made row by row (aicollaboration.h)
 
 private slots:
     void adjustBackgroundDuration();

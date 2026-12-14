@@ -26,6 +26,7 @@ import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: 
 
 import base64
 import difflib
+import errno
 import hashlib
 import json
 import math
@@ -900,6 +901,24 @@ def _sized_svg(src, px, color=None):
     return svg, (round(w * s), round(h * s))
 
 
+def _move_file(src, dst):
+    """os.replace, also when the two folders are on different disks (a Linux /tmp is often a RAM disk apart from the
+    person's home folder, where the cache lives): then the file is copied beside its place and renamed into it."""
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        part = f'{dst}.{os.getpid()}.part'
+        try:
+            shutil.copyfile(src, part)
+            os.replace(part, dst)
+        except BaseException:
+            Path(part).unlink(missing_ok=True)
+            raise
+        Path(src).unlink(missing_ok=True)
+
+
 def _melt_frames(jobs, w, h, fps=30, timeout=240):
     """Render [(file, frame, destination png)] at w x h in one engine run, in order. The glaxnimate reader ignores a
     clip's in point (it always starts at the animation's first frame), so a later frame is reached by drawing the
@@ -922,7 +941,7 @@ def _melt_frames(jobs, w, h, fps=30, timeout=240):
         for _, fr, dst in jobs:
             k += max(0, int(fr)) + 1
             Path(dst).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(outs[k], dst)
+            _move_file(outs[k], dst)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -988,7 +1007,7 @@ def lottie_frames(path, fps=30.0, px=512, count=None, start=0, aspect=None):
             raise RuntimeError(f'the export engine drew no frames of {path} ({(r.stderr or "").strip()[-300:]})')
         d.mkdir(parents=True, exist_ok=True)
         for f in frames:
-            os.replace(f, d / f.name)
+            _move_file(f, d / f.name)
         _atomic_write(done, json.dumps({'file': str(path), 'w': w, 'h': h, 'fps': fps, 'frames': len(frames)}))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

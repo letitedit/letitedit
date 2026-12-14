@@ -313,7 +313,14 @@ def note(project, text, who=None):
         raise ValueError('text is the note to add')
     text = str(text).strip()
     artifact = re.fullmatch(r'(brief|log|selects|story_plan|pickups|fine_pass|finish_pass|handover):\s*([\s\S]+)', text)
-    if artifact:
+    from letitedit.timeline import asks
+    if text.startswith('ask:') and not asks.studio(folder(project)):
+        change = json.loads(text[4:])
+        with _locked(project) as work:
+            brief = asks.saved(work)
+            asks.mark(brief, change)
+            _write_json(work / 'brief.json', brief)
+    elif artifact:
         name, body = artifact.groups()
         target = folder(project) / (name + ('.md' if name in ('pickups', 'fine_pass', 'finish_pass', 'handover')
                                             else '.json'))
@@ -325,7 +332,15 @@ def note(project, text, who=None):
                 raise ValueError(f'{name} needs valid JSON; correct the note and try again') from e
             if not isinstance(value, dict):
                 raise ValueError(f'{name} needs a JSON object; correct the note and try again')
-            if name == 'log':
+            if name == 'brief' and not asks.studio(target.parent):
+                with _locked(project) as work:
+                    previous = asks.saved(work)
+                    asks.check_places(previous, value)
+                    if 'asks' in previous:
+                        value.setdefault('asks', previous['asks'])
+                        asks.check_rewrite(previous, value)
+                    _write_json(target, value)
+            elif name == 'log':
                 from letitedit.timeline import speaker_record
                 measured = speaker_record.measure_lines(value, project)     # may take seconds: before the lock
                 with _locked(project):

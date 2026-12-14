@@ -450,7 +450,7 @@ def project_audio(project, basis='mix', preview=None, refresh=False):
     if basis == 'mix' and preview and os.path.exists(str(preview)):
         y = decode(preview)
         return y, f'mix (preview render {Path(preview).name})', str(preview)
-    fp = tl.range_fingerprint(0, max(1, tl.frames), video=True, audio=True)
+    fp = tl.range_fingerprint(0, max(1, tl.frames), video=True, audio=True, media='sound')
     folder = AUDIO_CACHE / fp
     folder.mkdir(parents=True, exist_ok=True)
     wav = folder / f'{basis}.wav'
@@ -1407,7 +1407,7 @@ def analyse(source, start=None, end=None, settings=None, refresh=False, transcri
     if kind == 'project':
         import letitedit.timeline.timeline_model as tm
         tl = tm.load(source)
-        key = tl.range_fingerprint(0, max(1, tl.frames), video=True, audio=True)
+        key = tl.range_fingerprint(0, max(1, tl.frames), video=True, audio=True, media='sound')
         fps, duration = float(tl.fps), tl.seconds
     else:
         key = fingerprint(source)

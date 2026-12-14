@@ -130,6 +130,9 @@ add_executable(shotcut WIN32 MACOSX_BUNDLE
   letitedit/bridge/claudebridge.cpp letitedit/bridge/claudebridge.h
   letitedit/bridge/bridgehelpers.h letitedit/bridge/claudebridge_qa.cpp letitedit/bridge/claudebridge_edits.cpp
   letitedit/bridge/jsonprocess.h
+  letitedit/bridge/playlistdiff.cpp letitedit/bridge/playlistdiff.h
+  letitedit/bridge/nativetrackedit.cpp letitedit/bridge/nativetrackedit.h
+  letitedit/bridge/mlttrackedit.cpp letitedit/bridge/mlttrackedit.h
   mainwindow.cpp mainwindow.h
   letitedit/workspace/mainwindow_letitedit.cpp
   mainwindow.ui

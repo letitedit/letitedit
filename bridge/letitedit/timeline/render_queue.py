@@ -2,6 +2,7 @@
 
 How it works
   * The project is snapshotted when the export is queued, so later edits don't change a running export.
+  * A matching finished export is verified while copying it. A miss takes the normal path below.
   * Video is rendered by melt in chunks (about a minute each, snapped to cuts). Each chunk is cached under a
     fingerprint of everything that can change its pixels, so a fix re-renders only the chunks it touched,
     and a dead render resumes from the last finished chunk.
@@ -16,6 +17,7 @@ from letitedit.core import paths as _paths  # noqa: E402  (the install folder an
 from letitedit.core import host  # noqa: E402
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
+import hashlib
 import json
 import os
 import re
@@ -29,9 +31,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from letitedit.timeline import finished_export
 import letitedit.timeline.timeline_model as tm  # noqa: E402
 import letitedit.core.render_lock as render_lock  # noqa: E402  the PC-wide render lock (shared with agents' own renders)
 import letitedit.core.memory_room as memory_room  # noqa: E402  idle model helpers give their memory back first
+import letitedit.core.engine_slots as engine_slots  # noqa: E402  #167: renders capped by free memory
 import letitedit.core.font_env as font_env  # noqa: E402
 
 font_env.ensure()  # melt loads the font library itself (LETITEDIT_FONT_DIRS), whatever Windows loaded at sign-in
@@ -290,10 +294,16 @@ def now():
 
 
 def _read(path, default=None):
-    try:
-        return json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError):
-        return default
+    """A job's record, or default when it isn't there or can't be read. Windows refuses a reader for a moment while the
+    record is replaced (_write): that is waited out, never taken for a missing record ("Unknown export job")."""
+    for _ in range(50):     # about a second
+        try:
+            return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        except PermissionError:
+            time.sleep(0.02)
+        except (OSError, ValueError):
+            break
+    return default
 
 
 def _write(path, data):
@@ -359,7 +369,8 @@ def _keep_older_version(out):
     if not out.exists():
         return None, out
     k = 2
-    while (older := out.with_name(f'{out.stem} ({k}){out.suffix}')).exists():
+    while (os.path.lexists(older := out.with_name(f'{out.stem} ({k}){out.suffix}'))
+           or os.path.lexists(older.with_name(older.stem + ' review'))):
         k += 1
     try:
         os.replace(out, older)
@@ -508,6 +519,14 @@ def auto_chunk_s(timeline, first, last):
 CHUNK_STEPS = (8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0)
 
 
+def _preexport(path, source):
+    import letitedit.timeline.export_checks as export_checks
+    try:
+        return export_checks.run(path, source)
+    except Exception as error:
+        return export_checks.unavailable_result(error)
+
+
 def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start_s=None, end_s=None, name=None, qc=False,
            loudness=None, overwrite=False, true_peak=-1.0, platform=None, video_bitrate_kbps=None,
            max_video_bitrate_kbps=None, audio_bitrate_kbps=None, sample_rate_hz=None, preview=False):
@@ -523,12 +542,12 @@ def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start
     # its live snapshot, including the scene revision currently on its track.
     import letitedit.server.timeline_tools as timeline_tools
     live = timeline_tools._live_state(path)
-    source = Path(__import__('letitedit.app.live_edit', fromlist=["*"]).snapshot(live['instance_id'])[0]) if live else path
-    import letitedit.timeline.export_checks as export_checks
-    try:
-        preexport = export_checks.run(path, source)
-    except Exception as error:
-        preexport = export_checks.unavailable_result(error)
+    source = path
+    if live:
+        from letitedit.app import live_edit
+        source, _ = live_edit.snapshot(live['instance_id'], expected_project=path)
+    check_source = source
+    source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
     # T72: a song the person adds when posting is never in an export, whatever its track's mute button says
     import letitedit.sound.guide_song as guide_song
     stripped = guide_song.strip_file(source)
@@ -564,25 +583,16 @@ def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start
     tree.write(snapshot, encoding='utf-8', xml_declaration=True)
     if stripped:
         source.unlink(missing_ok=True)
+        # The checks and dependency list include the guide song, even though the render omits it.
+        shutil.copyfile(check_source, job_dir / 'before-strip.mlt')
     out = Path(output) if output else _default_output(path, episode_root, name)
     if output and out.exists() and not overwrite:
         raise FileExistsError(f'{out} already exists; choose another name, or overwrite=True to replace it when the '
                               'new render is finished')
-    import letitedit.core.cache_budget as cache_budget
-    need = cache_budget.export_need((last - first + 1) / timeline.fps)
-    try:
-        import letitedit.core.long_paths as long_paths
-        long_paths.check(*_files_beside(out, job_id))
-        # short of room, the export says at once how much to free (no wait: nothing of the job's own is running yet)
-        cache_budget.need_room(CHUNKS, need, 'export this video', cache=CACHE, wait_s=0)   # the chunks and the joined file
-        cache_budget.need_room(out, need // 2, 'export this video', wait_s=0)              # the finished file, if on another drive
-    except OSError:
-        shutil.rmtree(job_dir, ignore_errors=True)
-        raise
     spec = {'job_id': job_id, 'project': str(path), 'snapshot': str(snapshot), 'output': str(out), 'preset': preset,
-            'preexport_checks': preexport,
-            **({'measure_mix': mix_unmeasured} if (mix_unmeasured := _mix_unmeasured(path, source, start_s, end_s)) else {}),
-            'auto_named': not output,
+            'source_sha256': source_sha256,
+            **({'before_strip': str(job_dir / 'before-strip.mlt')} if stripped else {}),
+            'auto_named': not output, 'overwrite': bool(overwrite),
             'chunk_s': chunk_s, 'first': first, 'last': last, 'fps': timeline.fps, 'qc': qc, 'created': now(),
             'loudness': _loudness_target(path, loudness), 'true_peak': _true_peak(true_peak),
             'caller_pids': _ancestors(), 'encode': enc, 'credits': _credits(snapshot),
@@ -592,11 +602,31 @@ def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start
             **({'env': {k: os.environ[k] for k in WORKER_TEST_ENV if k in os.environ}}
                if os.environ.get('LETITEDIT_QA_WORKER_ENV') else {}),
             'hold_s': HOLD_S}      # the worker is started by WMI and does not inherit this process's environment
+    # Look, graphic-kit and caption choices can change without changing the rendered bytes.
+    spec['preexport_checks'] = _preexport(path, check_source)
+    if not stripped and (mix := _mix_unmeasured(path, check_source, start_s, end_s)):
+        spec['measure_mix'] = mix
+    spec['proposal'] = finished_export.proposal(spec)
+    candidate = finished_export.find(spec, JOBS, shortlist=True)
+    import letitedit.core.cache_budget as cache_budget
+    need = cache_budget.export_need((last - first + 1) / timeline.fps)
+    try:
+        import letitedit.core.long_paths as long_paths
+        long_paths.check(*_files_beside(out, job_id))
+        # short of room, the export says at once how much to free (no wait: nothing of the job's own is running yet)
+        if candidate:
+            cache_budget.need_room(out, candidate['receipt']['stamp']['size'], 'copy this export', wait_s=0)
+        else:
+            cache_budget.need_room(CHUNKS, need, 'export this video', cache=CACHE, wait_s=0)
+            cache_budget.need_room(out, need // 2, 'export this video', wait_s=0)
+    except OSError:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        raise
     _write(job_dir / 'spec.json', spec)
     import letitedit.looks.project_look as project_look         # which exact timeline this export is made from (a Look can be learned from any version)
     project_look.note_export(path, out, snapshot, job_id=job_id, preview=preview)
     _write(job_dir / 'status.json', {'state': 'queued', 'message': 'Queued', 'progress': 0, 'updated': now()})
-    launch(job_id)
+    _launch_worker(job_id)
     st = status(job_id)
     try:
         text = LOCK.read_text(errors='replace').strip()
@@ -609,7 +639,10 @@ def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start
         ahead = []
     line = (f' {len(ahead)} other render(s) already wait for it and go first (first come, first served).'
             if ahead else '')
-    if text is not None and text.startswith('letitedit export'):
+    if candidate:
+        if st['state'] == 'queued':
+            st['message'] = 'Queued to verify and copy a previous export'
+    elif text is not None and text.startswith('letitedit export'):
         st['note'] = f'Another letitedit export holds the PC render lock ({text[:80]}); this one starts after it.' + line
     elif text is not None and not lock_held_by(text, spec['caller_pids']):
         st['note'] = (f'The PC render lock {LOCK} exists ("{text[:80]}", written {written}), so this export waits for '
@@ -631,26 +664,120 @@ def submit(project, output=None, preset='high_quality_h264', chunk_s=None, start
 WORKER_TEST_ENV = ('USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'LETITEDIT_MOTION_BROWSER')
 
 
+def completed_output(job_id, project):
+    """A delivery needs the file actually published by this project's job. The requested name may be an older cut."""
+    directory = JOBS / job_id
+    spec = _read(directory / 'spec.json') or {}
+    st = _read(directory / 'status.json') or {}
+    output = (st.get('result') or {}).get('output')
+    if (st.get('state') != 'done' or not isinstance(output, str) or not output.strip()
+            or not spec.get('project') or Path(spec['project']).resolve() != Path(project).resolve()
+            or spec.get('job_id', job_id) != job_id or spec.get('preview')):
+        return None
+    path = Path(output)
+    stamp = st.get('output_stamp') or (st.get('receipt') or {}).get('stamp')
+    try:
+        if stamp and finished_export.stamp(path) != stamp:
+            return None
+        return path if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+STARTUP_S = 120
+
+
+def _last_update(st, folder):
+    try:
+        return time.mktime(time.strptime(st.get('updated') or '', '%Y-%m-%d %H:%M:%S'))
+    except (TypeError, ValueError, OverflowError):
+        try:
+            return (folder / 'status.json').stat().st_mtime
+        except (OSError, TypeError):
+            return None
+
+
+def _check_start(st, folder):
+    """Check the launch deadline and recognise a reused PID in a job written by an older worker."""
+    if st.get('state') == 'queued':
+        updated = _last_update(st, folder)
+        if updated is not None and time.time() - updated > STARTUP_S:
+            return {**st, 'state': 'interrupted', 'message': 'The export worker did not start. Resume the export to try again.'}
+        if not st.get('pid'):
+            pid = _read(folder / 'worker.pid')
+            if isinstance(pid, int) and pid > 0:
+                return effective_status({**st, 'pid': pid})
+    elif st.get('state') in _WORKER_STATES and st.get('pid_started') is None and st.get('pid_stamp') is None:
+        updated = _last_update(st, folder)
+        started = render_lock.pid_started(st.get('pid'))
+        if started is not None and updated is not None and started > updated + 2:
+            return {**st, 'state': 'interrupted', 'message': 'The export worker stopped. Resume the export to continue.'}
+    return st
+
+
 def launch(job_id):
     """Start the worker outside this process tree (WMI), so closing the AI session or a console Ctrl+C can't kill it."""
     pyw = Path(sys.executable).with_name('pythonw.exe')
     exe = pyw if pyw.exists() else Path(sys.executable)
     # The broker first (out of this process's jobs and tree, with the user's own environment; the worker uses this
     # cache), breakaway after; never started inside a job it would die with.
-    return render_lock.start_independent([str(exe), str(_paths.BRIDGE / 'render_queue.py'), 'run', job_id, str(CACHE), _SAI_ROOT],
-                                         cwd=str(_paths.BRIDGE), creationflags=DETACHED | render_lock.background_flags(),
-                                         broker_first=True, inherit=False)
+    try:
+        return render_lock.start_independent([str(exe), str(_paths.BRIDGE / 'render_queue.py'), 'run', job_id, str(CACHE), _SAI_ROOT],
+                                             cwd=str(_paths.BRIDGE), creationflags=DETACHED | render_lock.background_flags(),
+                                             broker_first=True, inherit=False)
+    except Exception as exc:
+        status_path = JOBS / job_id / 'status.json'
+        st = _read(status_path) or {}
+        if st.get('state') == 'queued':
+            st.update(state='failed', error=str(exc), message='The export could not start.', updated=now())
+            _write(status_path, st)
+        raise
+
+
+def _launch_worker(job_id):
+    """Keep the launch PID separately: the worker may already have replaced status.json."""
+    pid = launch(job_id)
+    if isinstance(pid, int) and pid > 0:
+        _write(JOBS / job_id / 'worker.pid', pid)
 
 
 # ---------------------------------------------------------------------------- status / control
 
+_WORKER_STATES = ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking')
+_TERMINAL_STATES = ('done', 'failed', 'interrupted', 'cancelled', 'error')
+
+
 def effective_status(st):
     """Worker state including a crash not yet persisted in status.json. Does not write or start work."""
     st = dict(st)
-    if st.get('state') in ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking') and not _pid_alive(st.get('pid')):
+    queued_worker = st.get('state') == 'queued' and st.get('pid')
+    if (queued_worker or st.get('state') in _WORKER_STATES) and not _pid_alive(st.get('pid')):
         st['state'] = 'interrupted'
         st['message'] = 'The export worker stopped (PC restart or crash). Resume it: finished chunks are reused.'
+    elif st.get('state') in _WORKER_STATES and _another_process(st):
+        st.update(state='interrupted', message='The export worker stopped. Resume the export to continue.')
     return st
+
+
+def _worker_identity(pid):
+    """What a worker records to be told from a later process under its number: its start time, and on Linux and the
+    Mac the system's own start stamp (host.process_stamp: clock ticks since boot on Linux), which a stepped wall clock
+    does not move. Linux's start time in seconds is boot time plus ticks, and boot time moves when the clock is set."""
+    identity = {'pid_started': render_lock.pid_started(pid)}
+    if os.name != 'nt':
+        identity['pid_stamp'] = host.process_stamp(pid)
+    return identity
+
+
+def _another_process(st):
+    """Whether the running process under st's pid is not the worker that wrote st."""
+    if os.name != 'nt' and st.get('pid_stamp') is not None:
+        stamp = host.process_stamp(st.get('pid'))
+        return stamp is not None and stamp != st['pid_stamp']
+    if st.get('pid_started') is None:
+        return False
+    started = render_lock.pid_started(st.get('pid'))
+    return started is not None and started != st['pid_started']
 
 
 def status(job_id):
@@ -658,8 +785,23 @@ def status(job_id):
     spec = _read(job_dir / 'spec.json')
     if spec is None:
         raise KeyError(f'Unknown export job {job_id}')
-    st = effective_status(_read(job_dir / 'status.json', {}) or {})
+    data = _read(job_dir / 'status.json')
+    if (not isinstance(data, dict) or data.get('state') not in ('queued',) + _WORKER_STATES + _TERMINAL_STATES
+            or not isinstance(data.get('chunks', []), list)
+            or not all(isinstance(chunk, dict) for chunk in data.get('chunks', []))
+            or not isinstance(data.get('result') or {}, dict)):
+        data = {}
+    if data.get('state') == 'done':
+        output = (data.get('result') or {}).get('output')
+        if not isinstance(output, str) or not output.strip():
+            data = {}
+    if data.get('state') == 'queued':
+        pid = _read(job_dir / 'worker.pid')
+        if isinstance(pid, int) and pid > 0:
+            data['pid'] = pid
+    st = effective_status(data)
     chunks = st.get('chunks', [])
+    st = _check_start(st, job_dir)
     done = sum(1 for c in chunks if c.get('state') == 'done')
     return {'job_id': job_id, 'state': st.get('state'), 'message': st.get('message'), 'progress': st.get('progress', 0),
             'chunks_done': done, 'chunks_total': len(chunks), 'chunks_reused': sum(1 for c in chunks if c.get('reused')),
@@ -674,16 +816,52 @@ def status(job_id):
             **_credit_fields(spec.get('credits'))}
 
 
+def wait_status(job_id, until=float('inf')):
+    """Wait for a terminal state, optionally up to a monotonic deadline. Recheck silent workers for crashes."""
+    if until <= time.monotonic():
+        return status(job_id)
+    unreadable_until = None
+    with host.watch_file(JOBS / job_id / 'status.json') as wait_for_change:
+        while True:
+            current = status(job_id)
+            if current['state'] in _TERMINAL_STATES:
+                return current
+            now_s = time.monotonic()
+            if current['state']:
+                unreadable_until = None
+            elif unreadable_until is None:
+                unreadable_until = now_s + 5
+            elif now_s >= unreadable_until:
+                return {**current, 'state': 'error', 'error': 'Could not read the export status. Check the job again.'}
+            if now_s >= until:
+                return current
+            wait_for_change(min(2, until - now_s, (unreadable_until or until) - now_s))
+
+
 def resume(job_id):
     st = status(job_id)
-    if st['state'] in ('rendering', 'waiting', 'waiting_space', 'joining', 'audio', 'checking'):
+    if st['state'] in _WORKER_STATES:
         return {**st, 'note': 'Already running'}
     if st['state'] == 'done':
         return {**st, 'note': 'Already finished'}
+    if st['state'] == 'queued':
+        return {**st, 'note': 'Already running'}
+    folder = JOBS / job_id
+    (folder / 'worker.pid').unlink(missing_ok=True)
+    previous = _read(folder / 'status.json') or {}
+    for key in ('pid', 'pid_started', 'pid_stamp', 'error', 'result', 'receipt', 'output_stamp', 'aborting'):
+        previous.pop(key, None)
+    previous.update(state='queued', message='Queued', updated=now())
+    _write(folder / 'status.json', previous)
     (JOBS / job_id / 'cancel').unlink(missing_ok=True)
-    launch(job_id)
+    _launch_worker(job_id)
     time.sleep(1.5)
     return status(job_id)
+
+
+def worker_status(st, folder):
+    """The same worker checks as status() for callers scanning a different export cache."""
+    return _check_start(effective_status(st), folder)
 
 
 def cancel(job_id):
@@ -733,6 +911,7 @@ def active_job_files(jobs_dir=None, now_s=None):
         files.update(str(chunk_cache.receipt_path(c['file'])) for c in st.get('chunks') or [] if c.get('file'))
         if st.get('audio_file'):
             files.add(str(st['audio_file']))
+            files.add(str(chunk_cache.receipt_path(st['audio_file'])))
     return files
 
 
@@ -822,11 +1001,31 @@ def _prepare_render(self, spec, cache_budget):
         self.say('full code scene renders:', scenes)
 
 
-def _prepare_cached_chunks(self, timeline, first, last, enc, spec, plan, chunk_cache, renderer):
+def _cache_key(timeline, inputs, a, b, video_args=None, job='job'):
+    """The name of a picture piece (with video_args) or of the sound. It starts with the fingerprint of what is drawn,
+    which the playback preview looks for (playback_preview.export_sources). What can't be told apart from one export to
+    the next carries this job's name and its place instead: found again when the job is resumed, by nothing else."""
+    # a picture piece (video_args) or the sound of the range (the float WAV): each leaves the other's effects out
+    base = timeline.range_fingerprint(a, b, video=True, audio=video_args is None,
+                                      media='sound' if video_args is None else 'picture')
+    shared = inputs.signature(a, b, sound=video_args is None)
+    if not shared:
+        return f'only-{job}-{a}-{base}'
+    return f'{base}-' + hashlib.sha256(json.dumps([shared, video_args]).encode()).hexdigest()[:16]
+
+
+def _prepare_cached_chunks(self, timeline, first, last, enc, spec, plan, chunk_cache, inputs):
     """Plan reusable picture chunks and the float-audio cache before pruning other entries."""
-    chunks = []
+    chunks, named = [], {}
+    vargs = enc.get('video_args') or VIDEO_PRESETS[spec['preset']]
+    renderer = chunk_cache.renderer_signature(APP)
     for i, (a, b) in enumerate(plan):
-        fp = timeline.range_fingerprint(a, b, video=True, audio=False) + '-' + (enc.get('key') or spec['preset'])
+        fp = _cache_key(timeline, inputs, a, b, vargs, self.job_id) + '-' + (enc.get('key') or spec['preset'])
+        # Pieces that draw the same (a card shown again, a stretch with sound only) are drawn at the same time, so each
+        # has a file of its own: the second is '-2'. Which is which doesn't matter, so a later export finds them all.
+        named[fp] = named.get(fp, 0) + 1
+        if named[fp] > 1:
+            fp += f'-{named[fp]}'
         f = CHUNKS / f'{fp}.mp4'
         validation = {'fingerprint': fp, 'renderer': renderer, 'frames': b - a}
         reusable = chunk_cache.reusable(f, validation)
@@ -835,9 +1034,12 @@ def _prepare_cached_chunks(self, timeline, first, last, enc, spec, plan, chunk_c
                        'validation': validation, 'state': 'done' if reusable else 'pending', 'reused': reusable})
     CHUNKS.mkdir(parents=True, exist_ok=True)
     total = last + 1 - first
-    afp = timeline.range_fingerprint(first, last + 1, video=True, audio=True)
+    afp = _cache_key(timeline, inputs, first, last + 1, job=self.job_id)
     wav = CHUNKS / f'audio-{afp}-f32.wav'   # float: a mix that sums past full scale isn't clipped here
-    keep = {c['file'] for c in chunks} | {str(wav)}
+    # Existence alone cannot establish which audio bytes will be muxed into a new export.
+    if wav.exists() and not chunk_cache.reusable(wav, {'fingerprint': wav.stem}):
+        wav.unlink()
+    keep = {c['file'] for c in chunks} | {str(wav), str(chunk_cache.receipt_path(wav))}
     keep.update(str(chunk_cache.receipt_path(c['file'])) for c in chunks)
     self.update(audio_file=str(wav), chunks=chunks)   # other jobs' cache cleanup reads these
     for f in keep:
@@ -855,7 +1057,17 @@ def _render_one_chunk(self, c, pct, report, sizes, sample_references, timeline, 
         pct[i] = p
         report()
     frames = sizes[c['i']]
-    if c['candidate']:
+    if not c['candidate']:
+        # the picture alone (no sound): the picture renders' settings, the same frames with less memory
+        self.melt([spec['snapshot'], f'in={c["a"]}', f'out={c["b"] - 1}', '-consumer', f'avformat:{part}', *vargs,
+                   'an=1', 'audio_off=1', f'real_time={RENDER_RT}', f'threads={THREADS}'], cb,
+                  env=memory_room.PICTURE_ENGINE_ENV)
+        if self.count_frames(part) != frames:
+            raise RuntimeError(f'Chunk {c["i"]} has the wrong frame count, expected {frames}')
+        os.replace(part, c['file'])
+        chunk_cache.record(c['file'], c['validation'], verified=False)
+    if c['i'] in sample_references:
+        certain = True
         references = sample_references[c['i']]
         try:
             try:
@@ -869,7 +1081,7 @@ def _render_one_chunk(self, c, pct, report, sizes, sample_references, timeline, 
                 self.say('chunk', c['i'], 'samples', redrawn, 'redrawn by playing the frames before them')
                 c['picture_check'] = chunk_cache.compare_samples(c['file'], references)
                 c['picture_check']['played_samples'] = redrawn
-            c['reused'] = True
+            c['reused'] = c['candidate']
         except RuntimeError as error:
             self.say('chunk validation failed; retrying serially:', c['i'], error)
             self.melt([spec['snapshot'], f'in={c["a"]}', f'out={c["b"] - 1}', '-consumer',
@@ -877,18 +1089,15 @@ def _render_one_chunk(self, c, pct, report, sizes, sample_references, timeline, 
                       env=memory_room.PICTURE_ENGINE_ENV)
             if self.count_frames(part) != frames:
                 raise RuntimeError(f'Chunk {c["i"]} has the wrong frame count, expected {frames}')
-            c['picture_check'] = chunk_cache.compare_samples(part, references)
+            try:
+                c['picture_check'] = chunk_cache.compare_samples(part, references)
+            except chunk_cache.PictureDiffers as still:
+                # An effect that draws at random (frei0r.glitch0r) never matches a second render. This one is drawn
+                # frame by frame like the reference, so it is kept, but nothing may reuse it unchecked.
+                c['picture_check'], certain = {'differs': str(still)}, False
+                self.say('chunk', c['i'], 'is drawn differently each time; keeping the serial render:', still)
             os.replace(part, c['file'])
-        chunk_cache.record(c['file'], c['validation'])
-    else:
-        # the picture alone (no sound): the picture renders' settings, the same frames with less memory
-        self.melt([spec['snapshot'], f'in={c["a"]}', f'out={c["b"] - 1}', '-consumer', f'avformat:{part}', *vargs,
-                   'an=1', 'audio_off=1', f'real_time={RENDER_RT}', f'threads={THREADS}'], cb,
-                  env=memory_room.PICTURE_ENGINE_ENV)
-        if self.count_frames(part) != frames:
-            raise RuntimeError(f'Chunk {c["i"]} has the wrong frame count, expected {frames}')
-        os.replace(part, c['file'])
-        chunk_cache.record(c['file'], c['validation'], verified=False)
+        chunk_cache.record(c['file'], c['validation'], verified=certain)
     with self._lock:
         c['state'] = 'done'
         pct[c['i']] = 100
@@ -906,6 +1115,8 @@ def _render_audio_track(self, wav, audio_pct, report, spec, first, last):
     self.melt([spec['snapshot'], f'in={first}', f'out={last}', '-consumer', f'avformat:{part}', 'vn=1', 'video_off=1',
                'acodec=pcm_f32le', 'ar=48000', 'channels=2', 'real_time=-1'], cb)
     os.replace(part, wav)
+    from letitedit.timeline import chunk_cache
+    chunk_cache.record(wav, {'fingerprint': wav.stem})
     audio_pct[0] = 100
     report()
 
@@ -915,7 +1126,7 @@ def _enter_render_slot(self, cv, gate, cache_budget):
     with cv:
         while gate['paused']:
             cv.wait()
-            if self.st.get('aborting'):
+            if self._aborting:
                 raise RuntimeError('Cancelled')
         free, _ = cache_budget._free(CHUNKS)
         if free is None or free < cache_budget.reserve_bytes() + cache_budget.CHUNK_ROOM_BYTES:
@@ -1034,7 +1245,9 @@ def _render_pending_chunks(self, chunks, wav, total, spec, first, last, timeline
 
     report()
     sample_references = {}
-    candidates = [c for c in pending if c['candidate']]
+    # Otherwise a finished MP4 could bypass the independent picture check forever.
+    # For jobs that cannot issue a whole-file receipt, keep verification deferred until reuse.
+    candidates = [c for c in pending if c['candidate'] or spec.get('fingerprint')]
     if candidates:
         step_in()
         try:
@@ -1049,7 +1262,7 @@ def _render_pending_chunks(self, chunks, wav, total, spec, first, last, timeline
             for f in as_completed(futures):
                 f.result()
         except Exception:
-            self.st['aborting'] = True
+            self._aborting = True
             for f in futures:
                 f.cancel()
             with self._lock:
@@ -1156,19 +1369,118 @@ def _render_one_at_a_time(self, short, step_in, step_out):
     self.update(redrawn_alone=[{'piece': name, 'why': 'stalled' if stalled else 'memory'} for name, _, stalled in short])
 
 
+def _stage_output(self, source, out):
+    """Only clean up files this worker actually created, even if a job was resumed twice."""
+    tmp = _files_beside(out, uuid.uuid4().hex[:22])[1]
+    with tmp.open('xb') as target:
+        self._temporary.add(tmp)
+        digest = finished_export.copy_digest(source, target, self.cancelled)
+    return tmp, digest
+
+
+def _publish(self, tmp_out, out):
+    """All queue workers share this short lock across name selection, review moves and publication.
+    A versioned name can itself be another job's explicit destination. No copying under this lock."""
+    from letitedit.core import store
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            with store.file_lock(JOBS / '.publish.lock'):
+                older = None
+                if self.spec.get('auto_named') and not self.spec.get('preview'):
+                    older, out = _keep_older_version(out)
+                if self.spec.get('auto_named') or self.spec.get('overwrite', True):   # no field: queued before it
+                    os.replace(tmp_out, out)
+                elif os.name == 'nt':
+                    os.rename(tmp_out, out)  # Windows refuses an existing target
+                else:
+                    os.link(tmp_out, out)    # atomic create, even against writers outside the queue
+                    tmp_out.unlink()
+                # Capture this publication before another job can replace it.
+                self.output_stamp = finished_export.stamp(out)
+                if self.spec.get('output') and self.spec.get('project') and not self.spec.get('preview'):
+                    # the record keeps the published name and its size and time (phases.newest_full_record reads
+                    # them once the export cache has trimmed this job)
+                    from letitedit.looks import project_look
+                    project_look.published_as(self.spec['project'], self.job_id, out, self.output_stamp)
+                return older, out
+        except RuntimeError:  # another publisher holds the OS lock
+            if time.monotonic() >= deadline or self.cancelled():
+                raise
+            time.sleep(0.05)
+
+
+def _done(self, out, result, digest, message):
+    receipt = None
+    if digest:
+        try:
+            receipt = {'fingerprint': self.spec['fingerprint'], 'pictures_verified': True,
+                       'stamp': finished_export.stamp(out), 'sha256': digest}
+        except (OSError, ValueError):
+            pass  # delivering the file succeeded even if it cannot be cached
+    self.update(state='done', message=message, progress=1, result=result, receipt=receipt,
+                output_stamp=self.output_stamp)
+
+
+def _copy_finished(self, spec):
+    """Do the potentially large copy on the worker. Leave the destination alone until every check passes."""
+    prior = finished_export.find(spec, JOBS)
+    if not prior:
+        return False
+    source = Path(prior['result']['output'])
+    out = Path(spec['output'])
+    receipt = prior['receipt']
+    self.wait_for_space(out, receipt['stamp']['size'])
+    self.update(state='checking', message='Verifying and copying the previous export')
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp, digest = _stage_output(self, source, out)
+        if (digest != receipt.get('sha256') or finished_export.stamp(source) != receipt['stamp']
+                or finished_export.fingerprint(spec, APP) != spec['fingerprint']):
+            return False
+    except InterruptedError:
+        raise
+    except (OSError, ValueError):
+        return False
+    older, out = _publish(self, tmp, out)
+    result = dict(prior['result'])
+    result.pop('older_version', None)
+    result.pop('mix_check', None)
+    if older:
+        result['older_version'] = str(older)
+    message = 'Copied the unchanged export. Reused its file checks and loudness measurements.'
+    result.update(output=str(out), finished=now(), chunks=0, chunks_reused=0, pauses_for_other_jobs=0,
+                  paused_s=0, reused_export=prior['job_id'], reuse_message=message)
+    _done(self, out, result, digest, message)
+    self.say('copied verified export', prior['job_id'], out)
+    return True
+
+
+def _picture_note(chunks, fps):
+    """Said with a finished export: the pieces no second render could confirm."""
+    where = [f'{c["a"] / fps:.1f}-{c["b"] / fps:.1f} s' for c in chunks if 'differs' in (c.get('picture_check') or {})]
+    if not where:
+        return {}
+    return {'picture_note': f'{", ".join(where)}: two renders of the same frames did not match, as with an effect that '
+                            'draws at random (a glitch). The frame-by-frame render is in the video; look at it once.'}
+
+
 def _finish_export(self, chunks, fps, total, wav, render_audio_inner, cache_budget, spec, timeline, first, last):
     """Finish sound, check the joined video and publish the output before marking the job done."""
     # finish the sound (loudness, true-peak ceiling) and join it to the picture
     lst = self.dir / 'concat.txt'
     lst.write_text(_concat_list(chunks, fps), encoding='utf-8')
     seconds = total / fps
-    if not wav.exists():   # the cache file went missing since it was drawn: draw the sound again rather than fail at the end
-        self.say('the sound file is missing before the join; drawing it again:', wav)
-        render_audio_inner()
     self.release_lock()
     # the pieces are on the disk by now: what is still to come is the joined file, about half of the whole estimate
     self.wait_for_space(self.dir, cache_budget.export_need(seconds) // 2)
     self.acquire_lock()
+    from letitedit.timeline import chunk_cache
+    if not chunk_cache.reusable(wav, {'fingerprint': wav.stem}):
+        self.say('the sound file changed or disappeared before the join; drawing it again:', wav)
+        render_audio_inner()
+    pictures_verified = spec.get('fingerprint') and all(
+        chunk_cache.reusable(c['file'], c['validation']) for c in chunks)
     joined, loud, audio_report = self.finish_audio(wav, spec, lst, seconds)
     if spec.get('measure_mix'):
         self.update(state='checking', message='Measuring the mix on this cut', progress=0.94)
@@ -1193,30 +1505,33 @@ def _finish_export(self, chunks, fps, total, wav, render_audio_inner, cache_budg
     self.release_lock()
     self.wait_for_space(out, joined.stat().st_size)
     out.parent.mkdir(parents=True, exist_ok=True)
-    older = None
-    if spec.get('auto_named') and not spec.get('preview'):      # a new preview replaces the last one
-        older, out = _keep_older_version(out)
-    tmp_out = out.with_name(out.stem + '.' + self.job_id + '.partial.mp4')
-    self._temporary.add(tmp_out)
-    shutil.copyfile(joined, tmp_out)
-    os.replace(tmp_out, out)
+    tmp_out, digest = _stage_output(self, joined, out)
+    if (not pictures_verified or self.st.get('scenes_left_out')
+            or finished_export.fingerprint(spec, APP) != spec['fingerprint']):
+        digest = None  # inputs changed while the worker was rendering or cannot be verified
+    older, out = _publish(self, tmp_out, out)
     joined.unlink(missing_ok=True)
     result = {'output': str(out), **({'older_version': str(older)} if older else {}),
               'seconds': round(seconds, 3), 'chunks': len(chunks),
               'chunks_reused': sum(c['reused'] for c in chunks), 'technical_checks': checked, 'audio_checks': audio_report,
               'pauses_for_other_jobs': self._pauses, 'paused_s': round(self._paused_s),
               'loudness': loud, **({'mix_check': mix_check} if mix_check else {}),
-              'qc': qc, **({'quick_check': quick} if quick is not None else {}), 'finished': now()}
-    self.update(state='done', message='Finished', progress=1, result=result)
+              **_picture_note(chunks, fps), 'qc': qc, **({'quick_check': quick} if quick is not None else {}), 'finished': now()}
+    _done(self, out, result, digest, 'Finished')
     self.say('done', out)
 
 
 class Worker:
+    # A failed chunk stops the other chunks of this attempt only. Stop uses the cancel file.
+    _aborting = False
+
     def __init__(self, job_id):
         self.job_id = job_id
         self.dir = JOBS / job_id
         self.spec = _read(self.dir / 'spec.json')
         self.st = _read(self.dir / 'status.json', {}) or {}
+        self.st.pop('aborting', None)  # Older workers saved this flag with the failed status.
+        self.st.update(_worker_identity(os.getpid()))
         self.log = open(self.dir / 'worker.log', 'a', encoding='utf-8', buffering=1)
         self.procs = set()
         self._lock = threading.RLock()
@@ -1263,16 +1578,31 @@ class Worker:
         render_lock.release(getattr(self, '_lock_holder', None))
 
     # -------------------------------------------------------------- melt
+    def _engine_wait(self, info):
+        """#167: while one of this export's renders waits for memory (engine_slots): a cancel stops the wait, and the
+        job says why it waits (about every 15 s)."""
+        if self.cancelled():
+            raise RuntimeError('Cancelled')
+        last = getattr(self, '_engine_said', 0.0)
+        if time.monotonic() - last >= 15:
+            self._engine_said = time.monotonic()
+            self.update(state='rendering', message=(
+                f"Waiting for memory: {info['engines']} engine render(s) running on this PC and "
+                f"{info['free_gb']} GB free, so the next part waits for one to finish ({info['waited_s']:.0f} s so far)."))
+
     def melt(self, args, progress_cb=None, env=None):
         """One engine render, with memory_room.ENGINE_ENV and the render's own env (the picture chunks: the picture
         renders' settings) over this process's environment."""
         cmd = [str(MELT), '-progress', *map(str, args)]
         self.say('melt', ' '.join(cmd)[:400])
-        # tied at birth: the render ends with this export's process, so no render outlives the lock's owner
-        proc = render_lock.popen_tied(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                      creationflags=DETACHED | render_lock.background_flags(), cwd=str(APP), text=True,
-                                      encoding='utf-8', errors='replace', bufsize=1,
-                                      env={**os.environ, **memory_room.ENGINE_ENV, **(env or {})})
+        # tied at birth: the render ends with this export's process, so no render outlives the lock's owner.
+        # #167: on a small PC it may first wait for memory (engine_slots): as long as it takes, saying so on the job,
+        # and a cancel ends the wait (nothing is started)
+        with engine_slots.waiting(self._engine_wait, limit_s=None):
+            proc = render_lock.popen_tied(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          stdin=subprocess.DEVNULL, creationflags=DETACHED | render_lock.background_flags(),
+                                          cwd=str(APP), text=True, encoding='utf-8', errors='replace', bufsize=1,
+                                          env={**os.environ, **memory_room.ENGINE_ENV, **(env or {})})
         with self._lock:
             self.procs.add(proc)
         import queue
@@ -1325,7 +1655,7 @@ class Worker:
                             starved.append(line.strip()[:200])
                 if proc.poll() is None and time.monotonic() - looked >= .5:
                     looked = time.monotonic()
-                    if self.cancelled() or self.st.get('aborting'):
+                    if self.cancelled() or self._aborting:
                         proc.kill()
                     elif looked - moved > STALL_S:
                         stalled = True
@@ -1353,18 +1683,34 @@ class Worker:
     def run(self):
         spec = self.spec
         try:
+            self.update(state='waiting', message='Starting the export')
             import letitedit.core.cache_budget as cache_budget
+            # Before the PC's render lock: reading the files can take a while, and Stop must end it
+            self.update(state='checking', message='Checking the files this video uses')
+            files = finished_export.Files(self.cancelled)
+            current = finished_export.fingerprint(spec, APP, files=files)
+            if spec.get('proposal') and finished_export.find(spec, JOBS, shortlist=True):
+                spec['fingerprint'] = current
+                _write(self.dir / 'spec.json', spec)
+                if _copy_finished(self, spec):
+                    return
+                self.say('previous export could not be verified, exporting normally')
+                self.cleanup()
             _prepare_render(self, spec, cache_budget)
-
             timeline = tm.load(spec['snapshot'])
+            inputs = finished_export.RenderInputs(timeline, APP, files)
+            if spec.get('proposal'):
+                spec['fingerprint'] = finished_export.fingerprint(spec, APP, inputs, files)
+                _write(self.dir / 'spec.json', spec)
+            else:
+                spec.pop('fingerprint', None)  # resuming a job from an older queue
             fps = timeline.fps
             first, last = spec['first'], spec['last']
             enc = spec.get('encode') or {}
             vargs = enc.get('video_args') or VIDEO_PRESETS[spec['preset']]
             plan = _plan_chunks(timeline, first, last, spec['chunk_s'])
             import letitedit.timeline.chunk_cache as chunk_cache
-            renderer = chunk_cache.renderer_signature(APP)
-            chunks, total, wav = _prepare_cached_chunks(self, timeline, first, last, enc, spec, plan, chunk_cache, renderer)
+            chunks, total, wav = _prepare_cached_chunks(self, timeline, first, last, enc, spec, plan, chunk_cache, inputs)
 
             render_audio_inner = _render_pending_chunks(self, chunks, wav, total, spec, first, last, timeline, vargs, cache_budget, chunk_cache)
 
@@ -1385,7 +1731,7 @@ class Worker:
                                 proc.wait(timeout=15)
                         except (OSError, subprocess.TimeoutExpired):
                             pass
-                self.st.pop('aborting', None)
+                self._aborting = False
             finally:
                 try:
                     self.cleanup()

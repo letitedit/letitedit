@@ -32,6 +32,7 @@ from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 from letitedit.core import host  # noqa: E402
+import letitedit.core.memory_room as memory_room  # noqa: E402  (#165: idle time, room before a start)
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import contextlib
@@ -58,7 +59,9 @@ FFMPEG, FFPROBE = host.app_program('ffmpeg', APP), host.app_program('ffprobe', A
 MODELS_PY = os.environ.get('LETITEDIT_MODELS_PYTHON', str(host.venv_python(os.path.join(_SAI_ROOT, 'envs', 'models'))))
 HF_HOME = os.environ.get('LETITEDIT_HF_HOME', os.path.join(_SAI_ROOT, 'models', 'hf'))
 WORKER = _paths.BRIDGE / 'index_worker.py'
-IDLE_S = float(os.environ.get('LETITEDIT_INDEX_IDLE_S', 600))
+# #165: the model worker's idle time: 600 s, about 60 s on a PC with 16 GB or less; LETITEDIT_INDEX_IDLE_S overrides
+IDLE_S = memory_room.helper_idle_s('LETITEDIT_INDEX_IDLE_S', 600)
+WORKER_GB = 4.2          # what the worker commits at its peak (#154: footage search index, 4.2 GB)
 GPU_LOCK = Path(os.environ.get('LETITEDIT_GPU_LOCK', os.path.join(_SAI_ROOT, 'cache', 'models', 'gpu.lock')))   # one model job at a time on this PC (all processes, any cache)
 NAMES_FILE = INDEX / 'names.json'            # remembered speaker / face ids: centroids and names
 SPEAKERS_DIR = INDEX / 'speakers'            # each file's last speaker assignment (for speaker_words)
@@ -157,6 +160,7 @@ class _Worker:
         env.pop('PYTHONPATH', None)
         if not os.path.exists(MODELS_PY):
             raise RuntimeError(f'model Python not found: {MODELS_PY}')
+        memory_room.before_helper('index', WORKER_GB)        # #165: on a small PC, idle helpers end first when short
         with open(log, 'a', encoding='utf-8') as err:       # the worker keeps its own handle to the log
             import letitedit.core.render_lock as render_lock
             self.proc = render_lock.popen_worker([MODELS_PY, '-I', str(WORKER), str(IDLE_S)], stdin=subprocess.PIPE,
@@ -167,6 +171,7 @@ class _Worker:
             self.proc = None
             raise RuntimeError('model worker did not start: ' + _log_tail())
         self.hello = hello
+        memory_room.changed()       # #165: a helper is alive here: a render or another helper short of memory may ask it to end
 
     @contextlib.contextmanager
     def _turn(self, wait_s):
@@ -207,20 +212,43 @@ class _Worker:
 
     def stop(self):
         with self.lock:
-            p = self.proc
-            if p is not None:
+            self._stop_locked()
+
+    def _stop_locked(self):
+        p = self.proc
+        if p is not None:
+            try:
+                if p.poll() is None:
+                    p.stdin.close()
+                    p.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                p.kill()
+            for fh in (p.stdin, p.stdout):
                 try:
-                    if p.poll() is None:
-                        p.stdin.close()
-                        p.wait(timeout=10)
+                    fh.close()
                 except Exception:  # noqa: BLE001
-                    p.kill()
-                for fh in (p.stdin, p.stdout):
-                    try:
-                        fh.close()
-                    except Exception:  # noqa: BLE001
-                        pass
-            self.proc = None
+                    pass
+        self.proc = None
+
+    def helpers(self):
+        """memory_room's view of this worker: {'index': {'pid', 'busy'}} while it runs (busy: in a job)."""
+        p = self.proc
+        if p is None or p.poll() is not None:
+            return {}
+        return {'index': {'pid': p.pid, 'busy': self.lock.locked()}}
+
+    def end_idle(self):
+        """memory_room asked (a render or another helper needs the memory): the worker ends now unless it is in a
+        job; its next job starts it again. Returns ['index'] when it ended."""
+        if not self.lock.acquire(blocking=False):
+            return []
+        try:
+            if self.proc is None or self.proc.poll() is not None:
+                return []
+            self._stop_locked()
+            return ['index']
+        finally:
+            self.lock.release()
 
 
 def _log_tail(n=1500):
@@ -236,6 +264,18 @@ INDEX_OP_MODELS = {'video': ['clip-vit-b-32', 'opencv-zoo-faces-tracking'], 'cli
                    'clap_text': ['clap-htsat-unfused'], 'clap_span': ['clap-htsat-unfused'],
                    'ecapa': ['spkrec-ecapa-voxceleb'], 'ecapa_ranges': ['spkrec-ecapa-voxceleb']}
 _worker = _Worker()
+
+
+def _cooperate():
+    """#165: on a small PC only (memory_room.small_pc), the worker answers memory_room: a render or another helper
+    short of memory may ask it to end while idle. On a bigger PC nothing changes. Returns whether it registered."""
+    if not memory_room.small_pc():
+        return False
+    memory_room.register('index helper', _worker.helpers, _worker.end_idle)
+    return True
+
+
+_cooperate()
 
 
 def stop_worker():

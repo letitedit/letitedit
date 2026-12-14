@@ -1,0 +1,142 @@
+{
+  "files\\licences-windows\\*": {
+    "portable": 1,
+    "windows": 1
+  },
+  "files\\licences\\*": {
+    "portable": 3,
+    "windows": 3
+  },
+  "files\\setup\\*": {
+    "portable": 4,
+    "windows": 6
+  },
+  "files\\uv-LICENSE-*.txt": {
+    "portable": 2,
+    "windows": 2
+  },
+  "starter-music.iss": {
+    "portable": 34,
+    "windows": 34
+  },
+  "{#Src}\\app\\*": {
+    "portable": 4187,
+    "windows": 4712
+  },
+  "{#Src}\\assets\\emoji\\*": {
+    "portable": 4785,
+    "windows": 4785
+  },
+  "{#Src}\\assets\\icons\\*": {
+    "portable": 6257,
+    "windows": 6257
+  },
+  "{#Src}\\assets\\licences\\*": {
+    "portable": 13,
+    "windows": 13
+  },
+  "{#Src}\\assets\\manifest\\*.json": {
+    "portable": 12,
+    "windows": 12
+  },
+  "{#Src}\\assets\\sfx\\*": {
+    "portable": 772,
+    "windows": 772
+  },
+  "{#Src}\\bridge\\*.json": {
+    "portable": 5,
+    "windows": 5
+  },
+  "{#Src}\\bridge\\*.ps1": {
+    "portable": 0,
+    "windows": 3
+  },
+  "{#Src}\\bridge\\*.py": {
+    "portable": 247,
+    "windows": 247
+  },
+  "{#Src}\\bridge\\graphics_templates\\*.py": {
+    "portable": 17,
+    "windows": 17
+  },
+  "{#Src}\\bridge\\letitedit\\*.py": {
+    "portable": 411,
+    "windows": 411
+  },
+  "{#Src}\\bridge\\letitedit\\studio\\contract\\*": {
+    "portable": 140,
+    "windows": 140
+  },
+  "{#Src}\\bridge\\vendor\\rea_video\\*": {
+    "portable": 3,
+    "windows": 3
+  },
+  "{#Src}\\codex\\.agents\\*": {
+    "portable": 1,
+    "windows": 1
+  },
+  "{#Src}\\codex\\plugins\\*": {
+    "portable": 3,
+    "windows": 3
+  },
+  "{#Src}\\creator\\letitedit_creator\\*": {
+    "portable": 18,
+    "windows": 18
+  },
+  "{#Src}\\creator\\letitedit_filter_ui\\*": {
+    "portable": 2,
+    "windows": 2
+  },
+  "{#Src}\\fonts\\library\\*": {
+    "portable": 1135,
+    "windows": 1135
+  },
+  "{#Src}\\looks\\*": {
+    "portable": 384,
+    "windows": 384
+  },
+  "{#Src}\\motion\\blocks\\*.js": {
+    "portable": 16,
+    "windows": 16
+  },
+  "{#Src}\\motion\\engine\\node_modules\\*": {
+    "portable": 3373,
+    "windows": 3394
+  },
+  "{#Src}\\motion\\runtime\\*.js": {
+    "portable": 9,
+    "windows": 9
+  },
+  "{#Src}\\motion\\runtime\\looks\\*": {
+    "portable": 67,
+    "windows": 67
+  },
+  "{#Src}\\motion\\runtime\\shaders\\*": {
+    "portable": 29,
+    "windows": 29
+  },
+  "{#Src}\\platforms\\*": {
+    "portable": 12,
+    "windows": 12
+  },
+  "{#Src}\\release\\envs\\requirements-*.txt": {
+    "portable": 14,
+    "windows": 14
+  },
+  "{#Src}\\skills\\*": {
+    "portable": 83,
+    "windows": 83
+  },
+  "{#Src}\\vfx\\letitedit_filter_ui\\*": {
+    "portable": 3,
+    "windows": 3
+  },
+  "{#Src}\\vfx\\letitedit_vfx\\*": {
+    "portable": 20,
+    "windows": 20
+  },
+  "{#Src}\\vfx\\library\\*": {
+    "portable": 0,
+    "windows": 0
+  }
+}

@@ -28,6 +28,7 @@ from __future__ import annotations
 import letitedit.core.quiet_subprocess as quiet_subprocess  # noqa: F401  (T52: no console windows, so nothing takes the keyboard focus)
 from letitedit.core import paths as _paths  # noqa: E402  (the install folder and bridge\, wherever this file is)
 from letitedit.core import host  # noqa: E402
+import letitedit.core.memory_room as memory_room  # noqa: E402  (#165: the helper's idle time)
 _SAI_ROOT = __import__('os').path.normpath(__import__('os').environ.get('LETITEDIT_ROOT') or _paths.ROOT_TEXT)   # install root: LETITEDIT_ROOT, else the folder above bridge
 
 import atexit
@@ -58,7 +59,7 @@ MODEL_DIR = Path(os.environ.get('LETITEDIT_ARCHIVE_MODEL', os.path.join(_SAI_ROO
 MODEL = 'BAAI/bge-small-en-v1.5'
 QUERY_PREFIX = 'Represent this sentence for searching relevant passages: '
 WORKER = HERE / 'embed_worker.py'
-IDLE_S = float(os.environ.get('LETITEDIT_ARCHIVE_IDLE', 600))
+IDLE_S = memory_room.helper_idle_s('LETITEDIT_ARCHIVE_IDLE', 600)   # #165: about 60 s on a PC with 16 GB or less
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 SCHEMA = 1
 MEDIA = {'video', 'audio'}

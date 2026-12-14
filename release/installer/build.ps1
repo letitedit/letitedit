@@ -14,13 +14,15 @@
 param([string]$Version = '', [switch]$FileList, [string]$Exe = '')
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($Exe) { $env:LETITEDIT_INSTALLER_EXE = Split-Path -Leaf $Exe }
 if ($FileList) {
-    if ($Exe) { $env:LETITEDIT_INSTALLER_EXE = Split-Path -Leaf $Exe }
     & python -I (Join-Path $here 'file_list.py')
     if ($LASTEXITCODE -ne 0) { throw 'Installer file-list check failed; nothing was staged or compiled.' }
     return
 }
 $src = (Resolve-Path (Join-Path $here '..\..')).Path
+& python -I (Join-Path $here 'file_list.py') --check
+if ($LASTEXITCODE -ne 0) { throw 'Installer payload incomplete (BLOCK lines above); nothing was staged or compiled.' }
 $iscc = Join-Path $here 'tools\innosetup\ISCC.exe'
 if ($Exe) { $exe = Split-Path -Leaf $Exe } else {
     $exe = Split-Path -Leaf (Get-Content -LiteralPath (Join-Path $src 'app\ai-assist-executable.txt') -Raw).Trim()

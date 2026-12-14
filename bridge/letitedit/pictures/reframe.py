@@ -1899,7 +1899,10 @@ def _preview_project(plan, items_out, work, path, changes, name):
         tree.getroot().set('root', str(Path(path).resolve().parent))
         tree.write(out, encoding='utf-8', xml_declaration=True)
         before = es.read(out)
-        after, _ = es.edit(before, [copy.deepcopy(c) for c in _dedupe_tracks(before, changes)])
+        after, notes = es.edit(before, [copy.deepcopy(c) for c in _dedupe_tracks(before, changes)])
+        # looks/punch.py: a closer framing left out, or kept unchecked, is said with the plan
+        plan['warnings'] += [n for n in notes if n.startswith(('Skipped the punch-in', 'Kept the '))
+                             and n not in plan['warnings']]
         after['base'] = before['base']
         es.compile_script(after, base=out, out=out, graphics_dir=work / 'graphics')
 

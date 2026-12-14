@@ -1,5 +1,5 @@
 letitedit {version} for **Mac with Apple chips** (M1 or newer) is a free video editor you can use with your own AI.
-It needs macOS 14 Sonoma or newer. This first Mac beta is not signed by Apple yet, so macOS asks you to confirm it once.
+It needs macOS 14 Sonoma or newer. This beta is not signed by Apple yet, so macOS asks you to confirm it once.
 
 ### Install
 
@@ -28,11 +28,18 @@ It needs macOS 14 Sonoma or newer. This first Mac beta is not signed by Apple ye
 
 letitedit keeps its tools in `~/Library/Application Support/letitedit` and your videos in `~/Movies/letitedit`.
 To update, download the new version and drag it onto Applications, choosing **Replace**; macOS asks for step 3 once
-more. Your settings, videos and downloaded models stay.
+more. Your settings, videos and downloaded models stay. **After updating, open Connect Your AI and press Reconnect
+tools once for each AI you use.** Until you do, your AI keeps the last version's editing instructions.
 
-### What's in the Mac beta
+### New since the last Mac beta
 
-The same editor, tools and Looks as the Windows and Linux betas, with your own Claude Code or Codex.
+- **New video no longer falls back to the chat on a default install.** With Claude Code it now starts its own way, without a window. We have tested its first steps on a Mac, not yet a whole video made this way.
+- **New video finishes the job.** It counts as done only when the full-size video is exported and that same file has been reviewed, never on a rough cut. letitedit no longer refuses its own save partway through, which could end a video before its export. **Continue the edit** now also works after an interrupted review or a failed export. (Turbo still skips the full review.)
+- **Exports match your last change.** After you changed the volume or an effect on a whole track, the next export could keep the old sound or picture. Fixed. Exporting an unchanged video again is now a quick copy.
+- **Two crashes fixed:** **Remove pauses** on a long recording, and pressing Cmd+Z again during a slow Undo.
+- **Your own edits are safer beside the AI's.** The AI waits while an Undo or another long task runs. Before it changes or undoes something in the open window, letitedit checks whether you changed the timeline in the meantime.
+- **Put a post on screen.** Give the chat a link to a public X post, a Reddit post or a news article. letitedit makes a picture of the real one, and your AI places it, highlights lines and moves it in time with what you say.
+- **Fewer surprises at the start.** The clips you ticked stay ticked when you cancel New video and come back, and a folder with nothing to edit says so.
 
 ### First-use downloads
 
@@ -44,16 +51,16 @@ are offered; the local picture model, a voice copied from a sample and AI-made m
 ### Known limits in this beta
 
 - **Not signed by Apple yet.** You confirm it once (step 3). A signed version will follow.
-- **New video runs in the chat for now.** letitedit tells you it is making the video in this window instead, and
-  carries on. That way skips the separate web research step, some of the checks between stages, and carrying on by
-  itself after a stop. A fix is planned.
 - **A finished Short can take an hour or more.** Turbo is much quicker, but it skips the full review. Keep the Mac
   awake and letitedit open until it finishes.
-- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can
-  say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue
-  the edit** if it isn't finished.
-- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or
-  picture.
+- **An edit can still stop early,** for example when your AI plan reaches its limit. letitedit then says your video stopped before it was finished. Press **Continue the edit**.
+- **Finished doesn't always mean ready to post.** The review can end with things it would still change, and it lists them. Watch the video before you post it.
+- **Save your project when a video is ready.** When New video runs in the chat, the finished edit is open in letitedit but not saved yet. Press **Cmd+S**, or choose **Yes** when letitedit asks as you close it. With **No** the project goes back to an earlier cut; the exported video stays.
+- **Don't open and save a project while your AI is working on it without a window.** If you save just as the AI writes the same file, your save can be lost. Wait until it finishes, or have the project open in letitedit before you ask.
+- **Effects drawn from the sound** (a waveform or a spectrum) show in the editor but can be missing from the exported video.
+- **Very long timelines are slower.** With about 1,000 clips, each AI change can freeze the window for 2 to 3 seconds. Redoing **Remove pauses** can take a minute.
+- **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions.
+- **Some edits can read more of your files.** When New video runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead with Codex, for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. There, the AI's own file tools aren't limited to the video's files.
 - **Caption checks are not complete.** Watch the video before you post it.
 - **Apple chips only, macOS 14 or newer.** Intel Macs aren't supported.
 - **Motion graphics** use Google Chrome or Microsoft Edge when the Mac has one; otherwise the first motion clip
@@ -64,9 +71,12 @@ are offered; the local picture model, a voice copied from a sample and AI-made m
 ### Uninstall keeps your finished work
 
 In letitedit, choose **letitedit > Uninstall letitedit...**. If you already moved the app to the Trash, double-click
-**Uninstall letitedit.command** in `~/Library/Application Support/letitedit`. Either way it takes letitedit out of
-Claude Code's and Codex's settings, removes the program and its downloaded models, and keeps your settings, videos and
-My Looks unless you tick the box to remove them too.
+**Uninstall letitedit.command** in `~/Library/Application Support/letitedit`. Either way it removes
+the program and its downloaded models. It keeps your settings and saved Studio jobs unless you tick the box to remove
+them too. Your videos and My Looks always stay. In this beta, letitedit's entry and its editing skills can stay behind in
+Claude Code and Codex, although the window says they are gone. To take them out, run `claude mcp remove --scope user letitedit`
+in Terminal, remove the `[mcp_servers.letitedit]` block from `~/.codex/config.toml`, and delete the folders whose names
+start with `letitedit` in `~/.claude/skills` and `~/.codex/skills`.
 
 ### Source
 

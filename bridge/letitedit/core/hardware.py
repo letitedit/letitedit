@@ -366,6 +366,22 @@ def _features(reading, log, speech):
         'runs': runs, 'why': made['why'], 'gpu_need_mb': made['gpu_need_mb'],
         'model': 'ACE-Step 1.5 with its planner' if made['engine'] == 'ace-step-native' else 'ACE-Step 1.5',
         'first choice': 'yes' if made.get('made_music') == 'first' else 'only when the person asks for made music'}
+    on_card = object_follow_device(reading) == 'gpu'
+    f['object follow (object try/make)'] = {'runs': 'local GPU' if on_card else 'local CPU (slower)',
+                                            'model': 'SAM 2 Tiny',
+                                            'why': None if on_card else 'about 50 s per second of footage'}
+    try:
+        import letitedit.core.blender_find as blender_find
+        there = blender_find.find()
+        missing = None if there else blender_find.unavailable()
+        f['3D (3d, Blender effects)'] = {
+            'runs': 'local' if there else 'not on this PC' if missing else 'local, after a first-use download',
+            'model': f'Blender ({there})' if there else f'Blender {blender_find.PIN["version"]}',
+            'why': (missing.split('. ')[0] if missing else None) if not there else None}
+        if not there and not missing:
+            f['3D (3d, Blender effects)']['why'] = f'letitedit gets its own copy ({blender_find.PIN_SIZE}) the first time'
+    except Exception:  # noqa: BLE001 - a reading never fails on this row
+        pass
     return f
 
 
@@ -465,6 +481,37 @@ def vision_unavailable(reading=None):
             f'{VISION_INSTEAD[0].upper()}{VISION_INSTEAD[1:]}.')
 
 
+OBJECT_CARD_MB = 2000       # SAM 2 Tiny: about 900 MB for the model and 42 MB a frame, at least 4 frames a chunk (T62)
+# measured on a 4-core, 16 GB PC with no graphics card (Azure test2, #164): try 16 s (72 s the first time: the model's
+# download and load), make 48 s per second of 1080p footage (1 s and 3 s runs), 4.8 GB committed at most
+OBJECT_ON_CPU = ('object follow (SAM 2) ran on the processor, as this PC has no graphics card it can use: about 15 s to a '
+                 'minute for try and about 50 s per second of footage for make (a graphics card takes seconds), so keep the '
+                 'stretch to what the edit uses')
+
+
+def object_follow_device(reading=None):
+    """'gpu' when object follow (letitedit_object try/make: SAM 2 Tiny) runs on this PC's graphics card, else 'cpu':
+    no NVIDIA card (nvidia-smi, then torch in the models environment), one under OBJECT_CARD_MB, or a models
+    environment whose torch was built without CUDA. On the processor SAM 2 Tiny follows about a second of footage in
+    50 s in under 5 GB (OBJECT_ON_CPU), so it runs there rather than refusing (#164: it used to stop with "Torch not
+    compiled with CUDA enabled")."""
+    r = reading or check()
+    if reading is None and not r.get('nvidia'):
+        try:
+            r = check(torch=True)            # a card nvidia-smi missed counts if torch sees it
+        except Exception:  # noqa: BLE001 - no second reading: the first stands
+            pass
+    if not r.get('nvidia') or (r.get('gpu_total_mb') or 0) < OBJECT_CARD_MB:
+        return 'cpu'
+    t = r.get('torch')
+    if t is None and reading is None:
+        try:
+            t = check(torch=True).get('torch')
+        except Exception:  # noqa: BLE001 - not known: the card
+            t = None
+    return 'cpu' if t and 'torch' in t and not t.get('available') else 'gpu'
+
+
 def slow_here(reading=None):
     """What this PC can't do quickly, as plain lines (empty on a PC whose graphics card runs the local models)."""
     r = reading or check()
@@ -476,6 +523,9 @@ def slow_here(reading=None):
     if (r.get('speech') or {}).get('engine') == 'cpu':
         out.append('Turning speech into words runs on the processor: English only, and slower.')
     out.append('Separating voices from music, naming sounds and making spoken voices run on the processor: slower.')
+    if object_follow_device(r) == 'cpu':
+        out.append('Object follow (letitedit_object try and make: SAM 2) runs on the processor: about 15 s to a '
+                   'minute for try and about 50 s per second of footage for make.')
     return out
 
 

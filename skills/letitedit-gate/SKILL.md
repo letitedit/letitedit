@@ -43,6 +43,9 @@ its sound for the song ('song stays out' under coverage; the song in the file is
 
 ## The review, step by step
 
+- Editor New video only (skip Studio jobs). Check `asks` against the request and export, resolve gaps and
+  tell the person what made it in and what didn't, with reasons.
+
 1. Review rounds run on a preview. The export engine draws it smaller with a fast encode and the final's sound (same loudness
    finishing and true-peak limit), so the loudness, the mix, the words, the cuts and the timing are the final's, and its
    chunks are cached: after a fix only the changed chunks render again. Judge the rendered file, not the timeline. [OURS]

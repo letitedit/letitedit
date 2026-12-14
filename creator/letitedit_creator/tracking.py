@@ -237,6 +237,7 @@ def lama(img_rgb, mask):
     global _lama
     import onnxruntime as ort
     if _lama is None:
+        common.vconf.fetch_model(LAMA.name, "erase (LaMa)")
         # DirectML rejects one of LaMa's FFT MatMuls; CUDA works, otherwise CPU (~2-4 s per patch).
         prov = ["CUDAExecutionProvider"] if "CUDAExecutionProvider" in ort.get_available_providers() else []
         try:

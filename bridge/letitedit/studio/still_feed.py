@@ -62,10 +62,12 @@ def covered(target):
     try:
         profile = platforms.load(_id(target))
     except (OSError, KeyError, ValueError) as exc:
-        raise state.StudioError('platform_unknown', f'Unknown platform {_id(target)}.', retry='after_change') from exc
+        raise state.StudioError('platform_unknown', f'Unknown platform {_id(target)}. Choose a listed platform.',
+                                retry='after_change') from exc
     zones = ((profile or {}).get('safe_zones') or {}).get('value')
     if zones is None:
-        raise state.StudioError('platform_unknown', f'No covered-area profile for {_id(target)}.', retry='after_change')
+        raise state.StudioError('platform_unknown', f'No covered-area profile for {_id(target)}. Choose another platform.',
+                                retry='after_change')
     tall, top = (H, 0) if SIZE in _makes(target) else (SCREEN_H, (SCREEN_H - H) / 2)
     out = []
     for r in zones:
@@ -141,14 +143,41 @@ def band(zone, occupied):
     best = max(((b - a, a) for a in edges for b in edges if b > a
                 and not any(drawing.overlap((x, a, w, b - a), o) for o in occupied)), default=None)
     if not best:
-        raise state.StudioError('render_failed', 'No room is left for the words.', retry='after_change')
+        raise state.StudioError('render_failed', 'Other text fills the card. Remove a text overlay.', retry='after_change')
     return x, math.ceil(best[1]), w, math.floor(best[0])
 
 
-def card(canvas, item, box, paragraphs, family, largest, smallest=MIN_PX):
-    """A panel filling box, its words in the middle of its height."""
+def card(canvas, item, area, paragraphs, family, largest, smallest=MIN_PX, occupied=(), sticker=None):
+    """Centre the words in the free band. Find the smallest change that would let the words fit."""
+    def layout(blocked):
+        box = band(area, blocked)
+        return box, fit(paragraphs, box[2] - 2 * PAD, box[3] - 2 * PAD, family, largest, smallest)
+
+    try:
+        box, (laid, total) = layout([sticker, *occupied] if sticker else occupied)
+    except state.StudioError as problem:
+        if not sticker and not occupied:
+            raise
+        alternatives = []
+        if sticker:
+            alternatives.append((occupied, drawing.STICKER_TEXT))
+        if occupied:
+            alternatives.append(([sticker] if sticker else (),
+                                 'Other text leaves too little room on the card. Remove a text overlay.'))
+        if sticker and occupied:
+            alternatives.append(((), 'The text overlays and sticker each leave too little room on the card. '
+                                     'Remove the overlays and turn off sticker_room.'))
+        message = problem.message
+        for blocked, advice in alternatives:
+            try:
+                layout(blocked)
+            except state.StudioError as remaining:
+                message = remaining.message
+            else:
+                message = advice
+                break
+        raise state.StudioError(problem.code, message, retry=problem.retry) from problem
     x, y, w, h = box
-    laid, total = fit(paragraphs, w - 2 * PAD, h - 2 * PAD, family, largest, smallest)
     draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle((x, y, x + w, y + h), radius=18, fill=PANEL)
     at = y + (h - total) // 2
@@ -236,15 +265,29 @@ def sticker_spots(zone, wanted):
 
 
 def render(data, page, inp, overlay_items):
-    """One 4:5 page: (canvas, text items, measurements, faces, sticker), as still.render_page gives for 9:16."""
+    """One 4:5 page, as still.render_page gives for 9:16. If another arrangement fits the text except for the
+    sticker, report that fix rather than telling the caller to shorten the text for the first arrangement."""
     zone = clear_zone(inp)
     first = None
+    blocked_ways = []
     for way in ways(data):
+        sticker_blocked = False
         for sticker in sticker_spots(zone, inp.get('sticker_room')):
             try:
                 return attempt(data, page, overlay_items, zone, way, sticker)
             except state.StudioError as problem:
                 first = first or problem
+                if sticker and problem.message == drawing.STICKER_TEXT:
+                    sticker_blocked = True
+        if sticker_blocked:
+            blocked_ways.append(way)
+    if first.message not in (drawing.STICKER_FACE, drawing.STICKER_TEXT):
+        for way in blocked_ways:
+            try:
+                attempt(data, page, overlay_items, zone, way, None)
+            except state.StudioError:
+                continue
+            raise state.StudioError(first.code, drawing.STICKER_TEXT, retry=first.retry) from first
     raise first
 
 
@@ -255,20 +298,19 @@ def attempt(data, page, overlay_items, zone, way, sticker):
         background = PANEL
     canvas = Image.new('RGB', (W, H), background)
     (name, detail), kind, text, family = way, data['layout'], data['text'], data['font']
-    faces, placed, measurements, occupied = [], [], [], [sticker] if sticker else []
+    faces, placed, measurements, occupied = [], [], [], []
 
     def show(picture, rect, shift=None):
         faces.extend(paste(canvas, picture, rect, shift))
         if sticker and any(drawing.overlap(sticker, f) for f in faces):
-            raise state.StudioError('render_failed', 'The sticker space covers a face. Choose another photo.',
-                                    retry='after_change')
+            raise state.StudioError('render_failed', drawing.STICKER_FACE, retry='after_change')
 
     def panel(item, area, prefer, most, hug):
         problem = None
         for lines, largest in ([(1, SMALLER[0])] if hug else []) + [(most, size) for size in SMALLER]:
             try:            # a short line stays one line
                 return item, drawing.place_text(canvas, item, area, faces, family, prefer, occupied=occupied, most=lines,
-                                                hug=hug, largest=largest)
+                                                hug=hug, largest=largest, sticker=sticker)
             except state.StudioError as exc:
                 problem = exc
         raise problem
@@ -343,6 +385,6 @@ def attempt(data, page, overlay_items, zone, way, sticker):
         overlays()
         item = item_of('quote' if kind == 'quote' else 'facts',
                        '\n'.join(p[0] for p in paragraphs_of(kind, text)))
-        note(item, card(canvas, item, band(area, occupied), paragraphs_of(kind, text), family, largest, smallest))
+        note(item, card(canvas, item, area, paragraphs_of(kind, text), family, largest, smallest, occupied, sticker))
         placed.insert(0, placed.pop())
     return canvas, placed, measurements, faces, sticker

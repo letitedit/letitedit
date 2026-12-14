@@ -586,6 +586,9 @@ void UndoHelper::restorePreparedTracks(const PreparedTracks &shadows)
                     QScopedPointer<Mlt::Producer> entry(restoredPlaylist.get_clip(j));
                     playlist.insert(*entry, j, clipInfo.frame_in, clipInfo.frame_out);
                 }
+                // insert() starts a new playlist entry with one play.
+                if (clipInfo.repeat > 1)
+                    playlist.repeat(j, clipInfo.repeat);
             }
             m_model.endInsertRows();
         }

@@ -4012,7 +4012,8 @@ void TimelineDock::insertOrOverwriteDrop(int trackIndex, int position, const QSt
     }
     Settings.setTimelineAutoAddTracks(autoAddTracks);
     if (autoAddTracks) {
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        // letitedit (#78 review, C2): no key or click runs in the middle of the drop
+        LongUiTask::processEventsWithoutInput();
         if (emptyTimeline)
             addAudioTrack();
         m_model.checkForEmptyTracks(trackIndex);

@@ -10,18 +10,23 @@
 #ifndef CLAUDEBRIDGE_H
 #define CLAUDEBRIDGE_H
 
-#include <QHash>
+#include <functional>
+#include <memory>
 #include <QFuture>
+#include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMap>
 #include <QObject>
-#include <memory>
+#include <QQueue>
+
+#include "bridgerequestqueue.h"
 
 class QLocalServer;
 class QLocalSocket;
 class QLockFile;
 namespace Mlt { class Producer; }
+struct AiNativeTrack; // aicollaboration.h (#78)
 
 class ClaudeBridge : public QObject
 {
@@ -40,6 +45,7 @@ private slots:
 
 private:
     void readRequests(QLocalSocket *socket);
+    void serveRequest(QLocalSocket *socket, const QByteArray &line);
     QJsonObject handle(const QJsonObject &request);
     QJsonValue dispatch(const QString &method, const QJsonObject &params);
     QJsonValue loadFonts(const QJsonObject &params);
@@ -58,6 +64,7 @@ private:
 
     QJsonValue state();
     QString revision();
+    QString revisionOf(const QString &xml);
     QFuture<QString> revisionAsync();
     friend QString aiBridgeRevision();
     QJsonValue liveContext();
@@ -75,10 +82,15 @@ private:
     void prepareTransaction(const QJsonObject &request, QLocalSocket *socket);
     struct PreparedTransaction {
         QMap<QString, std::shared_ptr<Mlt::Producer>> after;
+        QMap<QString, std::shared_ptr<AiNativeTrack>> native; // #78: tracks changed in place, by name
+        QMap<QString, QString> rebuilt; // #78: tracks swapped whole, by name: why
         QString error;
     };
     std::shared_ptr<PreparedTransaction> m_preparedTransaction;
-    bool m_preparingTransaction = false;
+    // #191: counts timelines loaded in this window (open, new, reload, close), so a pinned AI write can tell the
+    // project it measured from the same file opened again
+    quint64 m_loadId = 1;
+    void checkPinned(const QJsonObject &params);
     QJsonObject qaKey(const QJsonObject &params);
     void installCollaborationUi();
     QJsonValue listActions();
@@ -96,7 +108,7 @@ private:
     QJsonValue setFilterParams(const QJsonObject &params);
     QJsonValue snapshot(const QJsonObject &params);
     QJsonValue projectXml();
-    QJsonValue undoRedo(bool redo);
+    QJsonValue undoRedo(bool redo, const QJsonObject &params);
     QJsonValue closeDialog();
     QJsonValue dialogButton(const QJsonObject &params);
     QJsonValue importSrt(const QJsonObject &params);
@@ -110,6 +122,8 @@ private:
 
     QLocalServer *m_server;
     QHash<QLocalSocket *, QByteArray> m_buffers;
+    // #231: requests run one at a time, never inside the person's own step (bridgerequestqueue.h)
+    BridgeRequestQueue m_queue;
     QString m_instanceId;
     QString m_pipeName;
     std::unique_ptr<QLockFile> m_instanceLock;

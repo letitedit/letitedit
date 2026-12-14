@@ -90,6 +90,9 @@
 #include <QQuickItem>
 #include <QRegularExpression>
 
+#include "dialogs/longuitask.h"
+#include <QPointer>
+
 using namespace BridgeHelpers;
 
 namespace BridgeHelpers {
@@ -206,6 +209,8 @@ static ClaudeBridge *s_revisionBridge = nullptr;
 ClaudeBridge::ClaudeBridge(QObject *parent)
     : QObject(parent)
     , m_server(new QLocalServer(this))
+    , m_queue(this,
+              [] { return bridgeHeldByPerson(LongUiTask::processingEvents(), MAIN.undoStack()); })
 {
     s_revisionBridge = this;
     QTimer::singleShot(0, this, [] { ReviewMode::initializeQueue(&MAIN); });
@@ -264,6 +269,11 @@ bool ClaudeBridge::start()
         if (!title.endsWith(suffix)) MAIN.setWindowTitle(title + suffix);
     });
     MAIN.setWindowTitle(MAIN.windowTitle() + suffix);
+    // #191: a new load id whenever the timeline is replaced (open, new, reload) or closed
+    if (auto *model = MAIN.timelineDock() ? MAIN.timelineDock()->model() : nullptr) {
+        connect(model, &MultitrackModel::created, this, [this]() { ++m_loadId; });
+        connect(model, &MultitrackModel::closed, this, [this]() { ++m_loadId; });
+    }
     QTimer::singleShot(0, this, [this]{ installCollaborationUi(); });
     return true;
 }
@@ -298,7 +308,9 @@ void ClaudeBridge::onReadyRead()
 
 void ClaudeBridge::readRequests(QLocalSocket *socket)
 {
-    QByteArray &buffer = m_buffers[socket];
+    // Finish framing before dispatch. A nested event loop can disconnect this client
+    // or insert another one, invalidating references into m_buffers.
+    QByteArray buffer = m_buffers.take(socket);
     buffer.append(socket->readAll());
     int newline;
     while ((newline = buffer.indexOf('\n')) >= 0) {
@@ -306,30 +318,50 @@ void ClaudeBridge::readRequests(QLocalSocket *socket)
         buffer.remove(0, newline + 1);
         if (line.isEmpty())
             continue;
-        QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(line, &parseError);
-        QJsonObject response;
-        if (!doc.isObject()) {
-            response = {{"id", QJsonValue::Null},
-                        {"ok", false},
-                        {"error", "invalid JSON: " + parseError.errorString()}};
-        } else {
-            const auto request = doc.object();
-            const QString method = request.value("method").toString();
-            if ((method == QLatin1String("apply_transaction") || method == QLatin1String("replace_tracks"))
-                && !request.value("params").toObject().value("tracks").toArray().isEmpty()) {
-                try {
-                    prepareTransaction(request, socket);
-                    continue;
-                } catch (const BridgeError &error) {
-                    response = {{"id", request.value("id")}, {"ok", false}, {"error", error.message}};
-                }
-            } else {
-                response = handle(request);
-            }
+        // A ping is answered at once, so a window busy with a long step, a person's progress dialog or an AI change
+        // being prepared is still found (it says busy); behind a request of its own connection it waits its turn.
+        if (!m_queue.busyWith(socket) && bridgeLineIsPing(line)) {
+            serveRequest(socket, line);
+            continue;
         }
-        socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
-        socket->flush();
+        m_queue.enqueue(socket, [this, client = QPointer<QLocalSocket>(socket), line] {
+            if (client && client->state() == QLocalSocket::ConnectedState)
+                serveRequest(client, line);
+        });
+    }
+    if (!buffer.isEmpty() && socket->state() == QLocalSocket::ConnectedState)
+        m_buffers.insert(socket, buffer);
+}
+
+void ClaudeBridge::serveRequest(QLocalSocket *socket, const QByteArray &line)
+{
+    const QPointer<QLocalSocket> client(socket);
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(line, &parseError);
+    QJsonObject response;
+    if (!doc.isObject()) {
+        response = {{"id", QJsonValue::Null},
+                    {"ok", false},
+                    {"error", "invalid JSON: " + parseError.errorString()}};
+    } else {
+        const auto request = doc.object();
+        const QString method = request.value("method").toString();
+        if ((method == QLatin1String("apply_transaction")
+             || method == QLatin1String("replace_tracks"))
+            && !request.value("params").toObject().value("tracks").toArray().isEmpty()) {
+            try {
+                prepareTransaction(request, socket);
+                return;
+            } catch (const BridgeError &error) {
+                response = {{"id", request.value("id")}, {"ok", false}, {"error", error.message}};
+            }
+        } else {
+            response = handle(request);
+        }
+    }
+    if (client && client->state() == QLocalSocket::ConnectedState) {
+        client->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+        client->flush();
     }
 }
 
@@ -480,13 +512,20 @@ QJsonValue ClaudeBridge::dispatch(const QString &method, const QJsonObject &para
     if (method == "qa_widget") return qaWidget(params);
     if (method == "grab_window") return grabWindow(params);
     if (params.contains("expected_revision") && params.value("expected_revision").toString()!=revision())
-        throw BridgeError("Edit conflict: project changed. Refresh live_context before editing.");
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    checkPinned(params);
     // letitedit (T366): what a listing of the open windows needs (letitedit_instances.window_row), so finding a window
     // never makes each one write out its whole project as `state` does (0.3-1.3 s on a heavy project)
+    // #231 busy: other requests wait for the person's step or an AI change being prepared
     if (method == "ping")
-        return QJsonObject{{"pong", true}, {"version", QApplication::applicationVersion()},
-            {"instance_id",m_instanceId}, {"pid",QCoreApplication::applicationPid()},
-            {"project", MAIN.fileName()}, {"modified", MAIN.isWindowModified()}};
+        return QJsonObject{{"pong", true},
+                           {"version", QApplication::applicationVersion()},
+                           {"instance_id", m_instanceId},
+                           {"pid", QCoreApplication::applicationPid()},
+                           {"project", MAIN.fileName()},
+                           {"modified", MAIN.isWindowModified()},
+                           {"busy", m_queue.held()}};
     if (method == "state")
         return state();
     if (method == "audio_library")
@@ -539,6 +578,17 @@ QJsonValue ClaudeBridge::dispatch(const QString &method, const QJsonObject &para
         return snapshot(params);
     if (method == "project_xml")
         return projectXml();
+    if (method == "live_snapshot") {
+        // #191: the timeline, the project it belongs to and its revision read in one request, so no edit can land
+        // between them (the tools tie a caption plan to this revision and the window refuses it once it differs).
+        // The timeline is read first: that settles a caption being typed, which the revision then counts.
+        const QJsonValue xml = projectXml();
+        auto result = state().toObject();
+        result["xml"] = xml;
+        if (MLT.producer())
+            result["revision"] = revisionOf(xml.toString()); // the revision of exactly this text
+        return result;
+    }
     if (method == "qa_first_edit_state") return qaFirstEditState();
     if (method == "qa_event_loop") return qaEventLoop(params);
     if (method == "qa_playback_probe") return qaPlaybackProbe(params);
@@ -553,9 +603,9 @@ QJsonValue ClaudeBridge::dispatch(const QString &method, const QJsonObject &para
         return MLT.XML(nullptr, true);
     }
     if (method == "undo")
-        return undoRedo(false);
+        return undoRedo(false, params);
     if (method == "redo")
-        return undoRedo(true);
+        return undoRedo(true, params);
     if (method == "close_dialog")
         return closeDialog();
     if (method == "dialog_button")
@@ -810,8 +860,8 @@ QJsonValue ClaudeBridge::qaEventLoop(const QJsonObject &params)
         connect(probe.timer, &QTimer::timeout, this, [this] {
             const qint64 now = probe.clock.nsecsElapsed();
             if (now - probe.last > 250000000)
-                qInfo() << "AI QA event gap ms" << (now - probe.last) / 1000000.0
-                        << "at ms" << now / 1000000 << "preparing" << m_preparingTransaction;
+                qInfo() << "AI QA event gap ms" << (now - probe.last) / 1000000.0 << "at ms"
+                        << now / 1000000 << "preparing" << m_queue.suspended();
             probe.longest = qMax(probe.longest, now - probe.last);
             probe.last = now;
             ++probe.ticks;
@@ -823,8 +873,9 @@ QJsonValue ClaudeBridge::qaEventLoop(const QJsonObject &params)
         probe.ticks = 0;
         probe.timer->start();
     }
-    return QJsonObject{{"longest_gap_ms", probe.longest / 1000000.0}, {"ticks", probe.ticks},
-                       {"preparing", m_preparingTransaction},
+    return QJsonObject{{"longest_gap_ms", probe.longest / 1000000.0},
+                       {"ticks", probe.ticks},
+                       {"preparing", m_queue.suspended()},
                        {"modal", QApplication::activeModalWidget() != nullptr}};
 }
 
@@ -885,6 +936,7 @@ QJsonValue ClaudeBridge::state()
     result["open_focus"] = MAIN.lastOpenFocus();
     result["revision"] = revision();
     result["project"] = MAIN.fileName();
+    result["load_id"] = QString::number(m_loadId); // #191: which load of the project this is
     result["modified"] = MAIN.isWindowModified();
     result["automatic_proxy_ready"] = MAIN.property("automaticProxyReady").toInt();
     result["automatic_proxy_workers"] = MAIN.property("automaticProxyWorkers").toInt();
@@ -1453,11 +1505,13 @@ QJsonValue ClaudeBridge::addFilter(const QJsonObject &params)
     // Filter UIs write their defaults when they load, so apply requested values afterwards.
     const QJsonObject properties = params.value("properties").toObject();
     if (!properties.isEmpty()) {
-        QTimer::singleShot(500, this, [properties]() {
-            if (QmlFilter *filter = MAIN.filterController()->currentFilter()) {
-                for (auto it = properties.begin(); it != properties.end(); ++it)
-                    filter->set(it.key(), jsonToPropertyString(it.value()));
-            }
+        const QPointer<QmlFilter> added(filters->currentFilter());
+        QTimer::singleShot(500, this, [this, added, properties] {
+            // A selection change destroys the old wrapper. Never look up its replacement.
+            m_queue.enqueue(nullptr, [added, properties] {
+                for (auto it = properties.begin(); added && it != properties.end(); ++it)
+                    added->set(it.key(), jsonToPropertyString(it.value()));
+            });
         });
     }
     return QJsonObject{{"row", row}, {"filter", metadataToJson(meta)}};
@@ -1507,81 +1561,30 @@ QJsonValue ClaudeBridge::projectXml()
     throw BridgeError("no project loaded");
 }
 
-QJsonValue ClaudeBridge::undoRedo(bool redo)
+QJsonValue ClaudeBridge::undoRedo(bool redo, const QJsonObject &params)
 {
     QUndoStack *stack = MAIN.undoStack();
-    const QString text = redo ? stack->redoText() : stack->undoText();
-    if (redo ? !stack->canRedo() : !stack->canUndo())
-        throw BridgeError(redo ? "nothing to redo" : "nothing to undo");
-    redo ? stack->redo() : stack->undo();
-    return QJsonObject{{redo ? "redid" : "undid", text}};
-}
-
-// The project as an edit, for the revision: element by element, attributes and properties sorted, ids numbered in
-// order of appearance, and the properties that aren't edits left out (T221). Playing the video writes facts and
-// measurements into the project: the decoders' meta.* (filled in as media is first read), the Loudness filter's
-// read-only in_loudness, out_gain and reset_count, and LADSPA/LV2 output ports ("3[0]": a limiter's gain reduction).
-// A playback copy swapped in or out re-creates every clip: new ids, its length written as a time instead of frames,
-// properties in another order, and the decoder's creation_time and the "xml" marker. Counted, any edit made while
-// the video played or a copy went in was refused as a clash.
-static QByteArray revisionText(const QString &xml)
-{
-    static const QRegularExpression notEdit(
-        QStringLiteral(R"RX(^(?:meta\..*|in_loudness|out_gain|reset_count|\d+\[\d+\]|creation_time|xml)$)RX"));
-    struct Element {
-        QByteArray head, body;
-        QList<QPair<QString, QString>> properties;
-        QString tag;
-    };
-    QHash<QString, QString> ids;
-    const auto id = [&ids](const QString &value) {
-        auto it = ids.find(value);
-        if (it == ids.end())
-            it = ids.insert(value, QStringLiteral("#%1").arg(ids.size()));
-        return it.value();
-    };
-    QByteArray out;
-    QList<Element> stack;
-    QXmlStreamReader reader(xml);
-    while (!reader.atEnd()) {
-        const auto token = reader.readNext();
-        if (token == QXmlStreamReader::StartElement && reader.name() == QLatin1String("property")) {
-            const QString name = reader.attributes().value(QLatin1String("name")).toString();
-            const QString value = reader.readElementText(QXmlStreamReader::IncludeChildElements);
-            const bool clipLength = name == QLatin1String("length") && !stack.isEmpty()
-                                    && (stack.last().tag == QLatin1String("chain")
-                                        || stack.last().tag == QLatin1String("producer"));
-            if (!stack.isEmpty() && !clipLength && !notEdit.match(name).hasMatch())
-                stack.last().properties.append({name, value});
-        } else if (token == QXmlStreamReader::StartElement) {
-            Element e;
-            e.tag = reader.name().toString();
-            QList<QPair<QString, QString>> attributes;
-            for (const auto &a : reader.attributes()) {
-                const QString key = a.qualifiedName().toString();
-                attributes.append({key, key == QLatin1String("id") || key == QLatin1String("producer")
-                                            ? id(a.value().toString())
-                                            : a.value().toString()});
-            }
-            std::sort(attributes.begin(), attributes.end());
-            e.head = QByteArray("<") + e.tag.toUtf8();
-            for (const auto &a : std::as_const(attributes))
-                e.head += QByteArray(" ") + a.first.toUtf8() + QByteArray("=\"") + a.second.toUtf8() + QByteArray("\"");
-            e.head += QByteArray(">\n");
-            stack.append(e);
-        } else if (token == QXmlStreamReader::EndElement && !stack.isEmpty()) {
-            Element e = stack.takeLast();
-            std::sort(e.properties.begin(), e.properties.end());
-            QByteArray text = e.head;
-            for (const auto &p : std::as_const(e.properties))
-                text += p.first.toUtf8() + QByteArray("=") + p.second.toUtf8() + QByteArray("\n");
-            text += e.body + QByteArray("</") + e.tag.toUtf8() + QByteArray(">\n");
-            (stack.isEmpty() ? out : stack.last().body) += text;
-        }
+    if (redo) {
+        if (!stack->canRedo())
+            throw BridgeError("nothing to redo");
+        const QString text = stack->redoText();
+        stack->redo();
+        return QJsonObject{{"redid", text}};
     }
-    if (reader.hasError()) // never seen; the plain text still tells edits apart
-        return xml.toUtf8();
-    return out;
+    if (!params.value("expected_label").isString() || !params.value("expected_index").isDouble())
+        throw BridgeError(
+            "This letitedit window is newer than the AI's tools, so it can't check that the step "
+            "to undo is still the AI's. Nothing was undone. Tell the person: restart the AI "
+            "session (close and reopen the AI's chat or app) to load the new tools; until then, "
+            "undo with Ctrl+Z in the window.");
+    const int index = stack->index() - 1;
+    if (!stack->canUndo() || params.value("expected_index").toInt(-1) != index
+        || params.value("expected_label").toString() != stack->command(index)->text())
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    const QString text = stack->undoText();
+    stack->undo();
+    return QJsonObject{{"undid", text}, {"checked", true}};
 }
 
 static QByteArray subtitleRevisionText()
@@ -1601,8 +1604,10 @@ QFuture<QString> ClaudeBridge::revisionAsync()
 {
     const QString xml = projectXml().toString();
     const QByteArray captions = subtitleRevisionText();
-    return QtConcurrent::run([xml, captions] {
-        const QByteArray text = QCryptographicHash::hash(revisionText(xml), QCryptographicHash::Sha256);
+    const double fps = MLT.profile().fps();
+    return QtConcurrent::run([xml, captions, fps] {
+        const QByteArray text = QCryptographicHash::hash(PlaylistDiff::revisionText(xml, fps),
+                                                         QCryptographicHash::Sha256);
         return QString::fromLatin1(QCryptographicHash::hash(text + captions, QCryptographicHash::Sha256).toHex());
     });
 }
@@ -1610,19 +1615,41 @@ QFuture<QString> ClaudeBridge::revisionAsync()
 QString ClaudeBridge::revision()
 {
     if(!MLT.producer())return QStringLiteral("empty");
+    return revisionOf(projectXml().toString());
+}
+
+QString ClaudeBridge::revisionOf(const QString &xml)
+{
     // Only edits change the revision (revisionText says what isn't one). The project's text is read for every call;
     // the sorting is done again only when that text changed (on Rat it adds about 100 ms).
-    const QString xml=projectXml().toString();
     static QByteArray lastXml;
     static QByteArray lastText;
+    static double lastFps = 0;
+    const double fps = MLT.profile().fps();
     const QByteArray xmlHash=QCryptographicHash::hash(xml.toUtf8(),QCryptographicHash::Sha256);
-    if(xmlHash!=lastXml){
-        lastText=QCryptographicHash::hash(revisionText(xml),QCryptographicHash::Sha256);
+    if (xmlHash != lastXml || fps != lastFps) {
+        lastFps = fps;
+        lastText = QCryptographicHash::hash(PlaylistDiff::revisionText(xml, fps),
+                                            QCryptographicHash::Sha256);
         lastXml=xmlHash;
     }
     QByteArray bytes=lastText;
     bytes += subtitleRevisionText();
     return QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+}
+
+// #191: a write pinned to the project a plan was measured on: expected_project (the window's own name for it, as
+// live_snapshot gave it) and expected_load (that load of it). A Save As to another name, another project, or the same
+// file opened again since is an edit conflict, whatever the revision says (an identical copy has the same revision).
+void ClaudeBridge::checkPinned(const QJsonObject &params)
+{
+    if (params.contains("expected_project")
+        && params.value("expected_project").toString() != MAIN.fileName())
+        throw BridgeError("Edit conflict: the window shows another project now. Read it again.");
+    if (params.contains("expected_load")
+        && params.value("expected_load").toString() != QString::number(m_loadId))
+        throw BridgeError(
+            "Edit conflict: the project was opened again since it was read. Read it again.");
 }
 
 QJsonValue ClaudeBridge::liveContext()

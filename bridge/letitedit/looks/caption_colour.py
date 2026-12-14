@@ -7,6 +7,8 @@ import math
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack, closing
+from fractions import Fraction
 from pathlib import Path
 
 import cv2
@@ -15,7 +17,8 @@ import numpy as np
 import letitedit.pictures.caption_readability as ink_check
 import letitedit.review.checks as checks
 import letitedit.timeline.edit_script as edit_script
-from letitedit.looks.look_check import current_project, digest, project_digest
+from letitedit.looks._graphic_layers import STILLS, motion_spec, static_caption, verify_letters, video_stream, word_masks
+from letitedit.looks.look_check import current_project, digest, project_digest, receipt_path as look_receipt
 
 
 def groups(words):
@@ -43,7 +46,11 @@ def shot_policy(project):
         return None
     recipe = Path(looks.read(chosen['look'])['recipe'])
     visual = recipe.with_name('visual.json')
-    policy = json.loads(visual.read_text(encoding='utf-8-sig')).get('caption_colour_policy') if visual.exists() else None
+    return _visual_policy(visual.read_text(encoding='utf-8-sig') if visual.exists() else '{}')
+
+
+def _visual_policy(text):
+    policy = json.loads(text).get('caption_colour_policy')
     if policy is not None and policy != {'mode': 'shot_dependent', 'near_invisible_floor': 1.5,
                                          'majority_fraction': .5}:
         raise ValueError('Unsupported shot-dependent caption policy')
@@ -73,6 +80,8 @@ def fully_on(settings, clock):
 def flash_frames(script, fps):
     excluded = set()
     for track in script['tracks']:
+        if track.get('kind', 'video') != 'video' or track.get('hide') in ('video', 'both'):
+            continue
         for item in track['items']:
             for effect in item.get('effects', []):
                 if not isinstance(effect, dict):
@@ -111,9 +120,12 @@ def choice_status(project, script=None):
 
 def colour_script(script, decisions):
     import letitedit.pictures.motion as motion
+    from letitedit.timeline.edit_sync import layout
     result = ink_check.without_generated_blend(script)
+    names = {track['name'] for track in result['tracks']}
     tracks = []
     for track in result['tracks']:
+        starts = {id(item): start for item, start, _ in layout(track)}
         if any(ink_check.edge_item(item) for item in track['items']):
             raise ValueError('Remove old dark-edge companions and restore the intended caption motion first')
         output = []
@@ -142,19 +154,31 @@ def colour_script(script, decisions):
                 selected_params['blend'] = 'normal' if mode == 'white' else mode
                 selected_params['words'] = [word for index, word in enumerate(params['words']) if index in indices]
                 selected_params['phrases'] = []
-                (white_items if both and mode == 'white' else output).append(selected)
+                if both and mode == 'white':
+                    # it moves to a track without this one's gaps: hold it at its own time
+                    selected['at'], selected['pin'] = starts[id(item)], True
+                    white_items.append(selected)
+                else:
+                    output.append(selected)
         track['items'] = output
         tracks.append(track)
         if white_items:
             companion = copy.deepcopy(track)
-            companion['name'] += ' white captions'
+            # never a name in use (an earlier choice's track): two tracks of one name are written into one, losing words
+            name = base = track['name'] + ' white captions'
+            number = 1
+            while name in names:
+                number += 1
+                name = f'{base} {number}'
+            names.add(name)
+            companion['name'] = name
             companion['items'] = white_items
             tracks.append(companion)
     result['tracks'] = tracks
     return result
 
 
-def clean_params(params):
+def clean_params(params, *, require_white=True):
     if params.get('blend', 'normal') not in ('normal', 'difference'):
         raise ValueError('Only Difference and normal white compositing are verified')
     if params.get('readability'):
@@ -163,7 +187,7 @@ def clean_params(params):
     for value in settings:
         if value.get('box') or value.get('outline', 0) or value.get('shadow') not in (None, False, 'none'):
             raise ValueError('Inverted-then-white captions have no added box, edge or shadow')
-        if value.get('fill', '#ffffff').lower() not in ('#fff', '#ffffff', 'white'):
+        if require_white and value.get('fill', '#ffffff').lower() not in ('#fff', '#ffffff', 'white'):
             raise ValueError('Colour selection needs white source glyphs')
         if value.get('runs'):
             raise ValueError('Run-specific colours are not yet measured')
@@ -308,6 +332,200 @@ def _close(process):
     process.caption_errors.close()
 
 
+def _aligned_stream(path, profile):
+    stream = video_stream(path)
+    rate = Fraction(stream.get('avg_frame_rate') or stream['r_frame_rate'])
+    if (abs(float(rate) - profile['fps']) > .001 or
+            abs(stream['width'] * profile['height'] / profile['width'] - stream['height']) > 1):
+        raise ValueError(f'{Path(path).name} does not match the timeline frame rate or shape')
+    return stream
+
+
+def _rendered_value(frame, alpha, mask, scale, policy):
+    """Check the word shape in the source and its edge directions in the actual delivery, in either polarity."""
+    text, (left, top, right, bottom), expected = mask
+    verify_letters(alpha[top:bottom, left:right], expected, scale, text)
+    pad = ink_check.WORD_RING_PX + 2
+    region = (slice(max(0, top - pad), bottom + pad), slice(max(0, left - pad), right + pad))
+    opacity = alpha[region]
+    own = np.zeros(opacity.shape, bool)
+    own[top - region[0].start:bottom - region[0].start, left - region[1].start:right - region[1].start] = True
+    luma = ink_check.luminance(frame[region][..., ::-1])
+    values = ink_check.edge_contrast(luma, (opacity >= 230) & own, opacity >= 13, own)
+    if not values.size:
+        raise ValueError(f'No measurable letter edge for {text}')
+    gradients = [(cv2.Sobel(image, cv2.CV_32F, 1, 0), cv2.Sobel(image, cv2.CV_32F, 0, 1))
+                 for image in (opacity, luma)]
+    (source_x, source_y), (actual_x, actual_y) = gradients
+    aligned = np.abs(source_x * actual_x + source_y * actual_y)
+    source_power = source_x ** 2 + source_y ** 2
+    actual_power = actual_x ** 2 + actual_y ** 2
+
+    def check_edges(area):
+        energy = np.sqrt(source_power[area].sum() * actual_power[area].sum())
+        if not energy or aligned[area].sum() < .5 * energy:
+            raise ValueError(f'No delivered glyph evidence for {text}')
+
+    check_edges(own)
+    # A whole-word median can hide a missing prefix or digit. Check each substantial
+    # connected ink shape as well, allowing one pixel around it for the Sobel edges.
+    if policy:
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(((opacity >= 128) & own).astype(np.uint8))
+        for label, (_, _, _, _, pixels) in enumerate(stats[1:], 1):
+            if pixels >= 9:
+                check_edges(cv2.dilate((labels == label).astype(np.uint8), None).astype(bool) & own)
+    return float(np.median(values) if policy else np.percentile(values, ink_check.WORD_RING_SHARE * 100))
+
+
+def _rendered_layer(track, item, path, params, video, profile, floor, policy, flashes):
+    if (track.get('effects') or item.get('speed', 1) != 1 or
+            any(not isinstance(effect, dict) or effect.get('filter') != 'cairoblend_mode'
+                for effect in item.get('effects', []))):
+        raise ValueError('Cannot align the caption mask after timeline effects or speed changes')
+    fps = profile['fps']
+    height = round(profile['height'] * 180 / profile['width']) * 2
+    first = round(edit_script.to_seconds(item['at']) * fps)
+    count = round(edit_script.to_seconds(item['len']) * fps)
+    trim = round(edit_script.to_seconds(item.get('in', 0)) * fps)
+    start = trim / fps + params.get('offset', 0)
+    end = start + count / fps
+    # The export already contains its final colours. Only colour selection requires white source ink.
+    clean_params(params, require_white=False)
+    defaults = {'font': params['font'], 'x': .5, 'y': .5, 'size': .05}
+    settings = [{**defaults, **params.get('roles', {}).get(word.get('role'), {}), **word}
+                for word in params['words']]
+    words = [word for word in settings if word['start'] < end and word['end'] > start]
+    if not words:
+        raise ValueError(f'No timed caption words in {path.name}')
+    cues = groups(words)
+    for cue in cues:
+        indices = cue.pop('indices')
+        cue.update(text=' '.join(words[index]['text'] for index in indices), values=[],
+                   words=[{'index': index, 'mask': mask, 'text': mask[0], 'values': []}
+                          for index in indices for mask in word_masks(words[index], profile, height)])
+    with ExitStack() as stack:
+        moving = None
+        if path.suffix.lower() in STILLS:
+            still = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+            if still is None or still.ndim != 3 or still.shape[2] != 4:
+                raise ValueError(f'{path.name} needs a readable alpha channel')
+            if abs(still.shape[1] * profile['height'] / profile['width'] - still.shape[0]) > 1:
+                raise ValueError(f'{path.name} does not match the timeline shape')
+            alpha = cv2.resize(still[..., 3], (360, height), interpolation=cv2.INTER_AREA)
+            if alpha.dtype == np.uint16:
+                alpha = (alpha >> 8).astype(np.uint8)
+        else:
+            _aligned_stream(path, profile)
+            moving = stack.enter_context(closing(_Frames(path, height, trim, count, fps, alpha=True)))
+        rendered = stack.enter_context(closing(_Frames(video, height, first, count, fps)))
+        for index in range(first, first + count):
+            frame = rendered.next()
+            source = moving.next() if moving else None
+            if frame is None or (moving and source is None):
+                raise ValueError(f'Missing render or caption frame at frame {index}')
+            if index in flashes:
+                continue
+            clock = start + (index - first) / fps
+            for cue in cues:
+                if not cue['start'] <= clock < cue['end']:
+                    continue
+                values = []
+                for record in cue['words']:
+                    if fully_on(words[record['index']], clock):
+                        value = _rendered_value(frame, source[..., 3] if moving else alpha, record['mask'],
+                                                360 / profile['width'], policy)
+                        record['values'].append(value)
+                        values.append(value)
+                if values:
+                    cue['values'].append(min(values))
+
+    def summary(values):
+        low = sum(value < floor for value in values)
+        allowed_share = policy['majority_fraction'] if policy else 0.
+        return {'frames': len(values), 'below_floor': low, 'median': float(np.median(values)),
+                'minimum': min(values), 'passed': low <= len(values) * allowed_share}
+
+    all_values = []
+    for cue in cues:
+        for record in cue['words']:
+            values = record.pop('values')
+            if not values:
+                raise ValueError(f"No fully-on frames for {record['text']} at {cue['start']:g}s")
+            del record['mask']
+            record.update(summary(values))
+        all_values.extend(cue['values'])
+        cue.update(summary(cue.pop('values')))
+        cue['passed'] = cue['passed'] and all(record['passed'] for record in cue['words'])
+    return {**summary(all_values), 'passed': all(cue['passed'] for cue in cues), 'cues': cues}
+
+
+def _caption_layers(project, script, declared):
+    if declared is None and look_receipt(project).is_file():
+        receipt = json.loads(look_receipt(project).read_text(encoding='utf-8-sig'))
+        entry = receipt.get('decisions', {}).get('captions', {})
+        if entry.get('status') == 'placed':
+            declared = entry.get('items', [])
+    expected = set(declared or [])
+    folder = Path(script.get('project') or project).parent
+    layers = {}
+    for track in script['tracks']:
+        if track.get('kind', 'video') != 'video' or track.get('hide') in ('video', 'both'):
+            continue
+        for item in track['items']:
+            identity = item.get('id')
+            if not identity:
+                continue
+            path = folder / item['clip'] if item.get('clip') else None
+            spec = motion_spec(path) if path else None
+            if spec and spec['block'] == 'kinetic_type':
+                params = spec.get('params') or {}
+            elif identity in expected and 'graphic' in item:
+                path, params = static_caption(item, script, current_project(project)[1])
+            else:
+                continue
+            if identity in layers or not params.get('words'):
+                raise ValueError(f'No unique word plan for {identity}')
+            layers[identity] = track, item, path, params
+    if expected - layers.keys():
+        raise ValueError('Missing verified caption layer: ' + ', '.join(sorted(expected - layers.keys())))
+    return layers
+
+
+def measure_rendered(project, script, video, video_hash=None, requirements=None, declared=None, *, native_checked=False):
+    """Fallback for captions baked into media, never a substitute for editable captions' receipts."""
+    import letitedit.core.render_lock as render_lock
+    if ((not native_checked and any(cue.get('burn_in', True) for cue in script.get('captions', []))) or
+            any(ink_check.caption_item(item) for track in script['tracks'] for item in track['items'])):
+        return None
+    try:
+        layers = _caption_layers(project, script, declared)
+        if not layers:
+            return None
+        if not video:
+            raise ValueError('Caption layers need the exported video to measure contrast')
+        profile = script['profile']
+        stream = _aligned_stream(video, profile)
+        if int(stream['nb_frames']) != round(edit_script.to_seconds(script['length']) * profile['fps']):
+            raise ValueError('Delivered frame count differs from the current timeline')
+        policy = shot_policy(project) if requirements is None else _visual_policy(requirements.get('visual.json', '{}'))
+        floor = policy['near_invisible_floor'] if policy else 3.
+        flashes = flash_frames(script, profile['fps'])
+        with render_lock.render_slot('caption contrast on the render'):
+            captions = {identity: _rendered_layer(*layer, video, profile, floor, policy, flashes)
+                        for identity, layer in layers.items()}
+    except Exception as error:
+        return {'passed': False, 'checked': False, 'reason': f'Caption contrast not measured on the render: {error}'}
+    passed = all(row['passed'] for row in captions.values())
+    reason = 'Caption contrast measured on the render at 360px'
+    if not passed:
+        reason += f': below {floor:g}:1 on ' + ', '.join(
+            f"{key} ({cue['text']} at {cue['start']:g}s)"
+            for key, row in captions.items() for cue in row['cues'] if not cue['passed'])
+    return {'passed': passed, 'checked': True, 'reason': reason, 'measured': 'render', 'coverage': 'fully_on_rendered_words',
+            'width': 360, 'floor': floor, 'captions': captions, 'project_sha256': project_digest(script),
+            'video_sha256': video_hash or digest(video)}
+
+
 def _result(captions, script, video, decoded, floor, policy, unavailable=(), problems=()):
     result = {'passed': all(row['passed'] for rows in captions.values() for row in rows) and not unavailable,
               'project_sha256': project_digest(script), 'video_sha256': digest(video) if video else None,
@@ -373,6 +591,10 @@ def measure(project, video=None, apply=False, floor=3.):
     policy = shot_policy(project)
     timeline, path = checks.resolve(path)
     tracks = [track for track in script['tracks'] if any(ink_check.caption_item(item) for item in track['items'])]
+    if not tracks and not apply:
+        rendered = measure_rendered(project, script, video)
+        if rendered:
+            return rendered
     if not tracks or any(any('id' in item and not ink_check.caption_item(item) for item in track['items']) for track in tracks):
         raise ValueError('Colour selection needs dedicated kinetic_type tracks')
     if any(ink_check.edge_item(item) for track in script['tracks'] for item in track['items']):

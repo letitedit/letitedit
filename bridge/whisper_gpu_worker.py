@@ -72,7 +72,7 @@ def main():
             audio = load_wav(req['wav'])
             words = []
             if audio.size:
-                r = model.transcribe(audio, language=req.get('language', 'en'), word_timestamps=True,
+                r = model.transcribe(audio, language=req.get('language'), word_timestamps=True,   # None: detected
                                      condition_on_previous_text=False, beam_size=5, fp16=(device == 'cuda'))
                 for seg in r['segments']:
                     for w in seg.get('words', []):

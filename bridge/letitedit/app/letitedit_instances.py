@@ -26,7 +26,7 @@ TOKEN = os.environ.get('LETITEDIT_OWNER') or uuid.uuid4().hex
 _app_edit = contextvars.ContextVar('letitedit_app_edit', default=False)
 # Reads never claim the instance, so a watcher (a progress script, another session) can't lock out the AI that is
 # working in it.
-READ_METHODS = {'ping', 'state', 'live_context', 'command_help', 'list_actions', 'list_filters', 'get_filter_params', 'project_xml', 'snapshot',
+READ_METHODS = {'ping', 'state', 'live_context', 'command_help', 'list_actions', 'list_filters', 'get_filter_params', 'project_xml', 'snapshot', 'live_snapshot',
                 'editor_state', 'chat_state', 'grab_window', 'hook_state', 'review_state',
                 'chat_review',   # the critic, under the session that owns the window: it shows a review and changes no project
                 'load_fonts'}    # a font fetched on demand, loaded for the preview (google_fonts.py): no project change
@@ -339,20 +339,100 @@ def window_row(bridge):
 
 
 def list_instances():
+    return discover()[0]
+
+
+def _process_names():
+    """Windows: {pid: program file name} from the system's process list (CreateToolhelp32Snapshot, which needs no
+    right to open a process), or None when the whole list can't be read."""
+    class Entry(ctypes.Structure):
+        _fields_=[('dwSize',wintypes.DWORD),('cntUsage',wintypes.DWORD),('th32ProcessID',wintypes.DWORD),
+                  ('th32DefaultHeapID',ctypes.c_size_t),('th32ModuleID',wintypes.DWORD),('cntThreads',wintypes.DWORD),
+                  ('th32ParentProcessID',wintypes.DWORD),('pcPriClassBase',ctypes.c_long),('dwFlags',wintypes.DWORD),
+                  ('szExeFile',ctypes.c_wchar*260)]
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes=[wintypes.DWORD,wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype=wintypes.HANDLE
+    kernel.Process32FirstW.argtypes=kernel.Process32NextW.argtypes=[wintypes.HANDLE,ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    snap=kernel.CreateToolhelp32Snapshot(0x2,0)                     # TH32CS_SNAPPROCESS
+    if not snap or snap==wintypes.HANDLE(-1).value:
+        return None
+    try:
+        entry=Entry();entry.dwSize=ctypes.sizeof(Entry)
+        ok=kernel.Process32FirstW(snap,ctypes.byref(entry))
+        if not ok:
+            return None
+        names={}
+        while ok:
+            names[entry.th32ProcessID]=entry.szExeFile
+            ok=kernel.Process32NextW(snap,ctypes.byref(entry))
+        return names if ctypes.get_last_error()==18 else None       # ERROR_NO_MORE_FILES: the whole list was read
+    finally:
+        kernel.CloseHandle(snap)
+
+
+def _image_name(pid,listed=None):
+    """Windows: the program file name of process `pid`, '' when no process has the pid, None when that can't be told.
+    listed: a list one discover() keeps, so many old registrations whose pids other programs use now cost one reading
+    of the process list (about 0.2 s), not one each (13 Dec: 11 of them made every discover() 2.6 s slower)."""
+    if listed:
+        name=listed[0].get(int(pid))
+        if name:
+            return name                      # a pid the kept list doesn't have may be newer: read the list again
+    names=_process_names()
+    if names is None:
+        return None
+    if listed is not None:
+        listed[:]=[names]
+    return (names[int(pid)] or None) if int(pid) in names else ''
+
+
+def _is_editor(pid,listed=None):
+    """True when pid runs a letitedit editor program, or its program can't be told (never said gone when unsure);
+    False only when that is verified: no process has it (it exited), or the system names its program and it isn't an
+    editor (a pid an old editor.json names, reused since by another program). A process this user may not open (an
+    editor run elevated or by another account, or a system process) is judged by the system's process list, which
+    names every process's program without opening it (#191: access denied is never taken for "not an editor")."""
+    state,_=process_identity(pid)
+    if state=='gone':
+        return False
+    if host.WINDOWS:
+        name=_image_name(pid,listed)
+        if name is None:
+            return True                       # the list couldn't be read: unsure
+        if name=='':
+            return False                      # no process has the pid now (it exited since)
+        return name.lower().startswith(EDITOR_NAME_PREFIX)
+    argv=[a for a in (host.command_line(pid) or []) if a]
+    return not argv or any(Path(a).name.startswith(EDITOR_NAME_PREFIX) and not a.endswith('.py') for a in argv[:2])
+
+
+def discover():
+    """(rows, silent). rows: the windows that answered ({'instance_id', 'pid', 'project', 'modified', 'ownership'});
+    silent: the instance ids whose editor runs (its registered process, or the holder of its lock) but didn't answer,
+    so any project may be open there unseen (#191: a busy window is never taken for no window)."""
     from letitedit.app.letitedit_client import ShotcutBridge
     ids={'main'}
     if ROOT.exists():ids.update(p.parent.name for p in ROOT.glob('*/editor.json'))
-    result=[]
+    result=[];silent=[];listed=[]
     for value in sorted(ids):
         try:
             with scope(value),ShotcutBridge(timeout=2) as bridge:row=window_row(bridge)
         except Exception:
+            try:
+                pids={_pid_of(read(ROOT/value/'editor.json').get('pid')),_lock_pid(ROOT/value/'editor.lock')}-{None}
+                running=any(_is_editor(p,listed) for p in pids)
+            except Exception:  # noqa: BLE001 - a locked or unreadable registration: it may run (never drops the rest)
+                running=True
+            if running:
+                silent.append(value)
             continue
         owner=read(ROOT/value/'owner.json');live=living(owner)
         result.append({'instance_id':value,'pid':row['pid'],
                        'project':row['project'],'modified':row['modified'],
                        'ownership':'this_session' if live and owner.get('token')==TOKEN else 'other_session' if live else 'available'})
-    return result
+    return result,silent
 
 
 def scoped_tool(fn):

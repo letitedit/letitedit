@@ -29,6 +29,7 @@ def _resolve(project, clip, at, start, end):
 def run(action='frame', clip=None, project=None, at=None, start=None, end=None, this=None, not_this=None, in_front=None,
         object=None, move=None, drop=None, add=None, points=None):
     import letitedit.pictures.object_layer as ol
+    ol.LAST_DEVICE.update(device=None, estimate_s=None, seconds=None)
     if action in ('frame', 'try', 'make'):
         clip, at, start, end, where = _resolve(project, clip, at, start, end)
     else:
@@ -54,6 +55,11 @@ def run(action='frame', clip=None, project=None, at=None, start=None, end=None, 
         out = ol._reply(meta, [str(ol.folder_of(object) / 'cutout.jpg'), str(ol.folder_of(object) / 'outline.jpg')])
     else:
         raise ValueError(f'action is frame | try | make | outline | info, not {action!r}')
+    if ol.LAST_DEVICE['device'] == 'cpu':        # SAM 2 ran in this call, on the processor
+        import letitedit.core.hardware as hardware
+        took = ol.LAST_DEVICE.get('seconds')
+        out['note'] = (hardware.OBJECT_ON_CPU[:1].upper() + hardware.OBJECT_ON_CPU[1:]
+                       + (f'. This one took {took} s' if took is not None else '') + '.')
     if where:
         out['source'] = clip
         out['footage'] = where
@@ -67,6 +73,9 @@ def register(mcp, Image):
                          in_front: list | None = None, object: str | None = None, move: dict | None = None, drop: list | None = None,
                          add: list | None = None, points: list | None = None) -> list:
         """One object out of a shot, as a layer: a tool, a part, a product, a mug. Runs on this PC (SAM 2 and BiRefNet on the GPU, LaMa).
+Without a graphics card it can use, try and make run SAM 2 on the processor: about 15 s to a minute for try and about 50 s per second of
+footage for make (the reply's note says how long it took); keep start..end to the stretch the edit uses. A make that would take more than
+about 20 minutes there is refused with its estimate and how much footage fits.
 
 action='frame': a sharp frame near `at` (or in start..end), with a grid in the clip's own pixels, to choose points on.
 action='try': what SAM 2 finds on the frame at `at` from this (points on the object) and not_this (points on what touches it or

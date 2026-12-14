@@ -5,6 +5,8 @@ spec: {model, raw, shape: [n, h, w, 3], chunk, jobs: [{name, key, indices, point
 Each job follows one object through the listed frames of the raw file, from `key`, both ways. A session holds about 42 MB
 of GPU memory per frame however its state is stored (measured, T62), so a long run goes in chunks: each chunk starts from
 the last mask of the one before. Writes <out>/<name>_<index>.png (8-bit soft mask) and prints one JSON line.
+On a PC without a graphics card it can use (the tool server hides a too-small one: CUDA_VISIBLE_DEVICES='') it runs on the
+processor in full precision: about 50 s per second of 1080p footage in under 5 GB on 4 cores (#164).
 """
 import json
 import sys
@@ -17,11 +19,15 @@ from PIL import Image
 from transformers import Sam2VideoModel, Sam2VideoProcessor
 
 
+DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+DTYPE = torch.float16 if DEVICE == 'cuda' else torch.float32
+
+
 def run_chunk(model, proc, frames, prompt, on_mask):
     h, w = frames[0].size[1], frames[0].size[0]
-    with torch.inference_mode(), torch.autocast('cuda', dtype=torch.float16):
-        session = proc.init_video_session(video=frames, inference_device='cuda', inference_state_device='cpu',
-                                          video_storage_device='cpu', dtype=torch.float16)
+    with torch.inference_mode(), torch.autocast(DEVICE, dtype=DTYPE, enabled=DEVICE == 'cuda'):
+        session = proc.init_video_session(video=frames, inference_device=DEVICE, inference_state_device='cpu',
+                                          video_storage_device='cpu', dtype=DTYPE)
         proc.add_inputs_to_inference_session(inference_session=session, frame_idx=0, obj_ids=1, **prompt)
 
         def soft(masks):
@@ -45,9 +51,10 @@ def main():
     spec = json.load(open(sys.argv[1], encoding='utf-8-sig'))
     n, h, w, c = spec['shape']
     raw = np.memmap(spec['raw'], dtype=np.uint8, mode='r', shape=(n, h, w, c))
-    model = Sam2VideoModel.from_pretrained(spec['model'], local_files_only=True).to('cuda', dtype=torch.float16).eval()
+    model = Sam2VideoModel.from_pretrained(spec['model'], local_files_only=True).to(DEVICE, dtype=DTYPE).eval()
     proc = Sam2VideoProcessor.from_pretrained(spec['model'], local_files_only=True)
-    torch.cuda.reset_peak_memory_stats()
+    if DEVICE == 'cuda':
+        torch.cuda.reset_peak_memory_stats()
     chunk = max(4, int(spec.get('chunk') or 100))
     t0 = time.perf_counter()
     done = {}
@@ -85,8 +92,9 @@ def main():
             follow(indices[p::-1])
         done[job['name']] = {'frames': len(areas), 'area_min': round(min(areas.values()), 5),
                              'area_max': round(max(areas.values()), 5)}
-    print(json.dumps({'ok': True, 'seconds': round(time.perf_counter() - t0, 2), 'jobs': done,
-                      'gpu_peak_mb': round(torch.cuda.max_memory_allocated() / 1048576)}), flush=True)
+    print(json.dumps({'ok': True, 'seconds': round(time.perf_counter() - t0, 2), 'jobs': done, 'device': DEVICE,
+                      'gpu_peak_mb': round(torch.cuda.max_memory_allocated() / 1048576) if DEVICE == 'cuda' else None}),
+          flush=True)
 
 
 if __name__ == '__main__':

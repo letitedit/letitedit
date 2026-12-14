@@ -25,12 +25,14 @@
 #include "util.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QMutex>
 #include <QRgb>
 #include <QString>
+#include <QThread>
 #include <QThreadPool>
 #include <QTime>
 
@@ -46,10 +48,29 @@ AudioLevelsTask::AudioLevelsTask(Mlt::Producer &producer, QObject *object, const
     : QRunnable()
     , m_object(object)
     , m_qmlProducer(object)
+    , m_producer(new Mlt::Producer(producer))
     , m_isCanceled(false)
     , m_isForce(false)
 {
-    m_producers << ProducerAndIndex(new Mlt::Producer(producer), index);
+    m_producers << ProducerAndIndex(m_producer, windowIndex(index));
+}
+
+AudioLevelsTask::Index AudioLevelsTask::windowIndex(const QModelIndex &index)
+{
+    return Index(new QPersistentModelIndex(index), [](QPersistentModelIndex *p) {
+        QCoreApplication *app = QCoreApplication::instance();
+        if (app && QThread::currentThread() != app->thread())
+            QMetaObject::invokeMethod(
+                app, [p]() { delete p; }, Qt::QueuedConnection);
+        else
+            delete p;
+    });
+}
+
+QList<AudioLevelsTask::ProducerAndIndex> AudioLevelsTask::producers() const
+{
+    const QMutexLocker lock(&tasksListMutex);
+    return m_producers;
 }
 
 AudioLevelsTask::~AudioLevelsTask()
@@ -85,7 +106,7 @@ void AudioLevelsTask::start(Mlt::Producer &producer,
                     t->m_object = object;
                 else
                     t->m_qmlProducer = object;
-                t->m_producers << ProducerAndIndex(new Mlt::Producer(producer), index);
+                t->m_producers << ProducerAndIndex(new Mlt::Producer(producer), windowIndex(index));
                 break;
             }
         }
@@ -113,20 +134,15 @@ void AudioLevelsTask::closeAll()
 
 bool AudioLevelsTask::operator==(AudioLevelsTask &b)
 {
-    if (!m_producers.isEmpty() && !b.m_producers.isEmpty()) {
-        Mlt::Producer *a_producer = m_producers.first().first;
-        Mlt::Producer *b_producer = b.m_producers.first().first;
-        return a_producer && a_producer->is_valid() && b_producer && b_producer->is_valid()
-               && !qstrcmp(a_producer->get("resource"), b_producer->get("resource"))
-               && a_producer->get_int("audio_index") == b_producer->get_int("audio_index");
-    }
-    return false;
+    return m_producer->is_valid() && b.m_producer->is_valid()
+           && !qstrcmp(m_producer->get("resource"), b.m_producer->get("resource"))
+           && m_producer->get_int("audio_index") == b.m_producer->get_int("audio_index");
 }
 
 Mlt::Producer *AudioLevelsTask::tempProducer()
 {
     if (!m_tempProducer) {
-        Mlt::Producer *producer = m_producers.first().first;
+        Mlt::Producer *producer = m_producer;
         QString service = producer->get("mlt_service");
         if (service == "avformat-novalidate")
             service = "avformat";
@@ -153,7 +169,7 @@ Mlt::Producer *AudioLevelsTask::tempProducer()
 QString AudioLevelsTask::cacheKey()
 {
     QString key = QStringLiteral("%1 audiolevels");
-    Mlt::Producer *producer = m_producers.first().first;
+    Mlt::Producer *producer = m_producer;
     if (producer->get(kShotcutHashProperty)) {
         key = key.arg(producer->get(kShotcutHashProperty));
     } else {
@@ -174,20 +190,33 @@ QString AudioLevelsTask::cacheKey()
     return key;
 }
 
-void AudioLevelsTask::notifyQObjects(const QPersistentModelIndex &index)
+void AudioLevelsTask::notifyQObjects(const Index &index)
 {
-    if (index.isValid() && m_object) {
-        // LOG_DEBUG() << "calling audioLevelsReady" << m_object << index;
-        if (-1 != m_object->metaObject()->indexOfMethod("audioLevelsReady(QPersistentModelIndex)"))
-            QMetaObject::invokeMethod(m_object,
-                                      "audioLevelsReady",
-                                      Q_ARG(const QPersistentModelIndex &, index));
-    } else if (m_qmlProducer) {
-        // LOG_DEBUG() << "calling audioLevelsChanged" << m_qmlProducer;
-        if (-1 != m_qmlProducer->metaObject()->indexOfSignal("audioLevelsChanged()")) {
-            QMetaObject::invokeMethod(m_qmlProducer, "audioLevelsChanged");
-        }
-    }
+    QCoreApplication *app = QCoreApplication::instance();
+    if (!app)
+        return;
+    tasksListMutex.lock();
+    const QPointer<QObject> object = m_object;
+    const QPointer<QObject> qmlProducer = m_qmlProducer;
+    tasksListMutex.unlock();
+    QMetaObject::invokeMethod(
+        app,
+        [index, object, qmlProducer]() {
+            if (index->isValid() && object) {
+                // LOG_DEBUG() << "calling audioLevelsReady" << object << *index;
+                if (-1
+                    != object->metaObject()->indexOfMethod(
+                        "audioLevelsReady(QPersistentModelIndex)"))
+                    QMetaObject::invokeMethod(object,
+                                              "audioLevelsReady",
+                                              Q_ARG(const QPersistentModelIndex &, *index));
+            } else if (qmlProducer) {
+                // LOG_DEBUG() << "calling audioLevelsChanged" << qmlProducer;
+                if (-1 != qmlProducer->metaObject()->indexOfSignal("audioLevelsChanged()"))
+                    QMetaObject::invokeMethod(qmlProducer, "audioLevelsChanged");
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 void AudioLevelsTask::run()
@@ -218,9 +247,7 @@ void AudioLevelsTask::run()
             if (frame && frame->is_valid() && !frame->get_int("test_audio")) {
                 mlt_audio_format format = mlt_audio_s16;
                 int frequency = 48000;
-                int samples = mlt_audio_calculate_frame_samples(m_producers.first().first->get_fps(),
-                                                                frequency,
-                                                                i);
+                int samples = mlt_audio_calculate_frame_samples(m_producer->get_fps(), frequency, i);
                 frame->get_audio(format, frequency, channels, samples);
                 // for each channel
                 for (int channel = 0; channel < channels; channel++)
@@ -238,7 +265,7 @@ void AudioLevelsTask::run()
             // Incrementally update the audio levels every 3 seconds.
             if (updateTime.elapsed() > 3 * 1000 && !m_isCanceled) {
                 updateTime.restart();
-                foreach (ProducerAndIndex p, m_producers) {
+                foreach (ProducerAndIndex p, producers()) {
                     QByteArray *levelsCopy = new QByteArray(levels);
                     p.first->lock();
                     p.first->set(kAudioLevelsProperty,
@@ -309,7 +336,7 @@ void AudioLevelsTask::run()
     tasksListMutex.unlock();
 
     if (levels.size() > 0 && !m_isCanceled) {
-        foreach (ProducerAndIndex p, m_producers) {
+        foreach (ProducerAndIndex p, producers()) {
             QByteArray *levelsCopy = new QByteArray(levels);
             p.first->lock();
             p.first->set(kAudioLevelsProperty, levelsCopy, 0, (mlt_destructor) deleteQByteArray);

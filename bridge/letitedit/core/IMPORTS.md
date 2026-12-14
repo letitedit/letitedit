@@ -17,9 +17,11 @@ package code does not import them; existing imports are named exceptions.
 
 ## Modules available to other jobs
 
+- `letitedit.core.blender_find` (#168: Blender for the 3D tools, found here or fetched on first use)
 - `letitedit.core.audiocpp` (T67: the native sound engine, audio.cpp: its files, memory gate and runs; made music now, YuE 2 and stems next)
 - `letitedit.core.cache_budget`
 - `letitedit.core.call_records` (T412: the server writes completed MCP calls; session transports match durable results)
+- `letitedit.core.engine_slots` (#167: engine renders capped by free memory on a small PC; `waiting()` for a caller that shows progress)
 - `letitedit.core.first_use`
 - `letitedit.core.font_env`
 - `letitedit.core.hardware`

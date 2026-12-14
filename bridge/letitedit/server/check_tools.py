@@ -48,6 +48,12 @@ def _brief_preexport(status):
 
 def _finished_sheet(status, every_s=None):
     """A contact sheet of a finished export (a frame every every_s seconds, default ~5, 4 across), or None."""
+    if every_s is None and isinstance(status, dict) and (status.get('result') or {}).get('reused_export'):
+        return None
+    return _decode_sheet(status, every_s)
+
+
+def _decode_sheet(status, every_s):
     import io
     import subprocess
     from pathlib import Path
@@ -142,16 +148,28 @@ def _caption_readability(project, video, solid_fallback, dark_edge, inverted_the
     if apply:
         raise ValueError('apply is used with inverted_then_white')
     import letitedit.pictures.caption_readability as caption_readability
-    if not (solid_fallback or dark_edge):
-        kept = _caption_check_kept(project, video)
-        if kept:
-            return [kept]
+    kept = None if solid_fallback or dark_edge else _caption_check_kept(project, video)
+    if kept and kept.get('applicable') is not False:
+        return [kept]
     changed = caption_readability.outline(project, solid=solid_fallback) if (solid_fallback or dark_edge) else None
-    result = {'changed': changed, **caption_readability.measure(project, video)}
+    # A cached native result only describes the subtitle tracks. Sidecars can change independently.
+    cached_native = kept if kept and kept.get('measured') == 'native' else None
+    result = cached_native or {'changed': changed, **caption_readability.measure(project, video)}
     if not changed and (result.get('applicable') is False or result.get('unsupported')
                         or 'native' in str(result.get('reason', ''))):
         import letitedit.pictures.caption_contrast as caption_contrast     # burned-in caption tracks: fill against the picture around it
-        result['native'] = native = caption_contrast.measure(project, video)
+        result['native'] = native = cached_native['native'] if cached_native else caption_contrast.measure(project, video)
+        if result.get('applicable') is False:
+            import letitedit.looks.caption_colour as caption_colour
+            script = caption_readability.current_project(project)[2]
+            rendered = caption_colour.measure_rendered(project, script, video, native_checked=native.get('passed') is not None)
+            if rendered:
+                if native.get('passed') is not None:
+                    rendered['native'] = native
+                    if not native['passed']:
+                        rendered['passed'] = False
+                        rendered['reason'] += '. Burned-in subtitle contrast also needs review.'
+                return [{'changed': changed, **rendered}]
         if result.get('applicable') is False and native.get('passed') is not None:
             # burned-in captions are all there is: the top level says what they measured
             result['passed'] = bool(native['passed'])
@@ -159,7 +177,7 @@ def _caption_readability(project, video, solid_fallback, dark_edge, inverted_the
             result['reason'] = (f"Burned-in captions measured: {native.get('cues_measured')} of "
                                 f"{native.get('cues_total')} cues, {native.get('hard_to_read_count')} hard to read; "
                                 "no kinetic_type or word_captions tracks")
-    if not changed:
+    if not changed and not cached_native:
         _caption_check_keep(project, video, result)
     return [result]
 
@@ -321,6 +339,12 @@ def register(mcp, Image):
         2 px halo just outside its edge at 640 px wide, from captioned and caption-free frames of the export engine
         (video: captioned frames from that file); hard_to_read lists cues with over 30% of that halo under 2.5:1 (close
         to the letters' lightness, so the outline alone separates them); the share under 3:1 is reported.
+        For baked captions, supply video. Generated kinetic type needs its timed word plan; a declared static
+        text graphic needs a single centred line of literal text. Each declared item must be accounted for.
+        measured: render checks the letter shapes against the layer and its edges against the export at 360px,
+        not a colour choice. Each fully-on word and cue needs 3:1 throughout or, for a shot-dependent Look,
+        at least 1.5:1 on half its measured frames. Missing or unverifiable lettering cannot pass. Use layers
+        matching the timeline shape and frame rate, without transforms.
         Renders of the picture under the captions and of the other measured layers are kept, keyed by what they draw
         and the engine build: a check of the same picture (after a change to the captions, the sound or nothing: the
         export's pre-check, a second check, a delivered-file check) reuses them, and the same measurement of the same
@@ -445,7 +469,8 @@ def register(mcp, Image):
         chunks re-render), audio rendered once, run detached so closing this session or a PC restart doesn't lose
         finished work (letitedit_export_job action=resume). It takes the PC-wide render lock (Videos\\render.lock) itself
         while it renders, waiting while another render holds it, and removes it when done. The project is
-        snapshotted when queued. Default output: the episode's 06 Exports folder, or next to the .mlt. Presets:
+        snapshotted when queued. Project checks run on every submission. An unchanged export can copy a verified finished file,
+        reusing its file checks and loudness measurements. result.reused_export names the earlier job. Default output: the episode's 06 Exports folder, or next to the .mlt. Presets:
         high_quality_h264, social_h264, draft_h264, turbo_h264. The sound is finished at `loudness` LUFS (default: the project's Look's
         export loudness, else -14, the YouTube level) with a true-peak limiter; 'off' keeps the mix as it is.
         chunk_seconds: the size of each cached chunk; left out, a video is cut into as many chunks as the PC renders at once
@@ -513,7 +538,8 @@ def register(mcp, Image):
         cut_above = ffmpeg's scene score instead; false leaves it out),
         and `sound_change`: the finished file's loudness every 2 s, its range and true peak, and where it sits 4 LU
         or more above or below its typical level for 3 s or more ({every_s: 2.0, apart_lu: 4.0, min_s: 3.0} changes
-        them; false leaves it out)."""
+        them; false leaves it out). A verified copy skips the sheet and change reports by default. Set
+        sheet_every_s, picture_change or sound_change explicitly to request them."""
         if action == 'resume':
             return [rq.resume(job_id)]
         if action == 'cancel':
@@ -524,12 +550,15 @@ def register(mcp, Image):
 
     def _job_status(job_id, wait_s=0, sheet_every_s=None, picture_change=None, sound_change=None):
         """letitedit_export_job's status reply for one job, after waiting up to wait_s for it to finish."""
-        st = rq.status(job_id)
         until = time.monotonic() + max(0.0, min(long_calls.wait_cap(EXPORT_WAIT_MAX_S), float(wait_s or 0)))
-        while st.get('state') not in ('done', 'failed', 'error', 'cancelled', 'interrupted') and time.monotonic() < until:
-            time.sleep(3)
-            st = rq.status(job_id)
+        st = rq.wait_status(job_id, until)
         sheet = None if sheet_every_s == 0 else _finished_sheet(st, sheet_every_s)
+        if (st.get('result') or {}).get('reused_export'):
+            # The default change reports each decode the video again.
+            if picture_change is None:
+                picture_change = False
+            if sound_change is None:
+                sound_change = False
         if st.get('state') == 'done' and picture_change is not False and st.get('output'):
             try:
                 pc = checks.picture_change(st['output'], **(picture_change if isinstance(picture_change, dict) else {}))

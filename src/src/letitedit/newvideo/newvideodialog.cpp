@@ -245,6 +245,8 @@ void NewVideoDialog::remember()
     }
     memory.setValue(QStringLiteral("firstCut/kind"), m_kind);
     memory.setValue(QStringLiteral("firstCut/noFootage"), m_noFootage);
+    // the ticked clips, not just their folder
+    memory.setValue(QStringLiteral("firstCut/files"), m_selectedFiles);
     memory.setValue(QStringLiteral("firstCut/aiLength"), m_aiLength->isChecked());
     memory.setValue(QStringLiteral("firstCut/length"), m_length->text());
     memory.setValue(QStringLiteral("firstCut/about"), m_about->toPlainText());
@@ -422,6 +424,10 @@ void NewVideoDialog::restore()
         m_folder->setText(m_recentFolders.first());
     else if (!QFileInfo(m_folder->text()).isDir())
         m_folder->setText(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+    // after the folder (a new folder clears them): the scan ticks them again as it lists them
+    m_selectedFiles = keptFiles(memory.value(QStringLiteral("firstCut/files")).toStringList(),
+                                m_folder->text().trimmed(),
+                                &m_selectionLost);
     m_about->setPlainText(memory.value(QStringLiteral("firstCut/about")).toString());
     if (m_song)
         m_song->setText(memory.value(QStringLiteral("firstCut/song")).toString());
@@ -539,6 +545,18 @@ bool NewVideoDialog::check(int step)
             why = tr("Choose the folder with your footage first.");
         else if (!m_noFootage && !QFileInfo(path).isDir() && m_selectedFiles.isEmpty())
             why = tr("That folder doesn't exist. Choose it with the buttons, or check the spelling.");
+        else if (!m_noFootage && m_selectionLost && m_selectedFiles.isEmpty()) {
+            m_selectionLost = false; // asked once: going on now means the whole folder
+            why = tr("The clips you ticked last time aren't in this folder any more. Tick the ones "
+                     "to use, or go on to "
+                     "use the whole folder.");
+        } else if (!m_noFootage && m_scanFacts.problem(m_selectedFiles.size()) == 'u')
+            why = tr("letitedit can't read this folder (%1). Choose another, or check its "
+                     "permissions.")
+                      .arg(m_scanFacts.error);
+        else if (!m_noFootage && m_scanFacts.problem(m_selectedFiles.size()) == 'e')
+            why = tr(
+                "No videos, sounds or photos in this folder. Choose the folder with your footage.");
     } else if (step == PStyle) {
         // T179: no Style stage; the Look stage's tabs hold it
     } else if (step == PLook) {

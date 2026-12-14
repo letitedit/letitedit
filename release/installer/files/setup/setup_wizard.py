@@ -9,7 +9,9 @@ Steps: 1) Claude Code / Codex found on this PC -> add letitedit's tools to each 
 2) music, sound-effects and output folders (music measured for tempo and beats); 3) this PC's hardware tier, what
 runs locally, which local models to download and which model environments (torch, voice, music) to build now
 (sizes shown; the rest are downloaded / built when a feature first needs them, unless the person says ask or
-never); 4) settings.json is written and the chosen work is done, with a log.
+never); 4) settings.json is written and the chosen work is done, with a log; with model_downloads 'auto', what a first video
+needs (speech, faces, voice clean-up, the review's transcript, text layers, sound separation; never music) starts
+downloading in a background process of its own (letitedit.core.first_video_models), which setup never waits for.
 Answers file keys: claude, codex (true/false), music_folder, sfx_folder, output_folder, index_music (true/false),
 models (list of model ids), envs (list of environment names), model_downloads ('auto' | 'ask' | 'never').
 """
@@ -78,7 +80,8 @@ def run_answers(a, log=print, progress=None):
         try:
             r = mf.fetch(a['models'], progress)
             out['models'] = r
-            log(f"  done: {', '.join(r['fetched']) or 'nothing new'}; checked by SHA-256.")
+            log(f"  done: {', '.join(r['fetched'])}; checked by SHA-256." if r['fetched'] else
+                f"  done: {', '.join(r['already_present']) or 'nothing'} already on this PC.")
         except Exception as ex:  # noqa: BLE001
             out['errors'].append(f'models: {ex}')
             log(f'  not downloaded: {ex}')
@@ -101,8 +104,18 @@ def run_answers(a, log=print, progress=None):
             except Exception as ex:  # noqa: BLE001
                 out['errors'].append(f'environment {name}: {ex}')
                 log(f'  not built: {ex}')
+    if vals['model_downloads'] == 'auto':      # never blocks the finish; never music (only ever offered)
+        try:
+            ss.bridge()
+            from letitedit.core import first_video_models as fvm
+            out['first_video'] = fvm.start()
+            if out['first_video']['started']:
+                log(f"Getting what your first video needs in the background ({out['first_video']['download_text']}). "
+                    'You can start now: a video waits only for what is still coming.')
+        except Exception as ex:  # noqa: BLE001 - a first video then gets what it needs as it goes, as before
+            log(f'(The background download did not start: {ex}. A first video gets what it needs as it goes.)')
     try:
-        out['speech'] = ss.speech_outcome(a)
+        out['speech'] = ss.speech_outcome(a, background=bool((out.get('first_video') or {}).get('started')))
         if out['speech']:
             log(out['speech'])
     except Exception as ex:  # noqa: BLE001 - a line of words never fails the setup
@@ -188,14 +201,42 @@ def console():
 
 # ------------------------------------------------------------------ window
 
+def work_area():
+    """The screen without the taskbar: left, top, right, bottom; None where Windows doesn't say."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):      # SPI_GETWORKAREA
+            return r.left, r.top, r.right, r.bottom
+    except Exception:  # noqa: BLE001 - the window then opens where Windows puts it
+        pass
+    return None
+
+
+def window_place(root):
+    """The window's height, and where it opens: all of it above the taskbar. Left to itself Windows opens each new
+    window further down, and on a small screen the buttons end up behind the taskbar."""
+    area = work_area()
+    if not area:
+        return max(480, min(700, root.winfo_screenheight() - 200)), ''
+    left, top, right, bottom = area
+    frame = 48                                              # the title bar and the edges, with a little to spare
+    height = min(700, bottom - top - frame)
+    x = left + max(0, (right - left - 776) // 2)
+    y = top + max(0, (bottom - top - frame - height) // 3)
+    return height, f'+{x}+{y}'
+
+
 def gui(selftest=False):
     import tkinter as tk
     from tkinter import filedialog, ttk
 
     root = tk.Tk()
     root.title('letitedit setup')
-    root.geometry('760x560')
-    root.minsize(640, 480)
+    height, place = window_place(root)
+    root.geometry(f'760x{height}{place}')
+    root.minsize(640, min(480, height))
     state = {'page': 0}
     det = {'claude': ss.detect_claude(), 'codex': ss.detect_codex()}
     v = {'claude': tk.BooleanVar(value=False), 'codex': tk.BooleanVar(value=False),
@@ -206,10 +247,10 @@ def gui(selftest=False):
     for k in ('music_folder', 'sfx_folder', 'output_folder', 'model_downloads'):
         if s0.get(k):
             v[k].set(s0[k])
+    nav = ttk.Frame(root, padding=(16, 0, 16, 12))
+    nav.pack(side='bottom', fill='x')       # placed before the page, so a tall page never pushes the buttons off the window
     body = ttk.Frame(root, padding=16)
     body.pack(fill='both', expand=True)
-    nav = ttk.Frame(root, padding=(16, 0, 16, 12))
-    nav.pack(fill='x')
     back = ttk.Button(nav, text='Back')
     nxt = ttk.Button(nav, text='Next')
     back.pack(side='left')
@@ -290,6 +331,13 @@ def gui(selftest=False):
                       wraplength=680, justify='left').pack(anchor='w', pady=(6, 0))
         ttk.Label(body, text=f"Local models that suit this PC (tier {hw['tier']}). Tick to download now:").pack(
             anchor='w', pady=(8, 2))
+        f = ttk.Frame(body)                 # the two lines under the list are placed before it: the list, which scrolls,
+        f.pack(side='bottom', fill='x', pady=(6, 0))                                    # is what gives way on a tall page
+        ttk.Label(f, text='When a feature first needs one that is not here:').pack(anchor='w')
+        for val, text in DOWNLOAD_CHOICES:                  # under the question: beside it the last one was cut off
+            ttk.Radiobutton(f, text=text, value=val, variable=v['model_downloads']).pack(side='left', padx=(0, 12))
+        total = tk.StringVar()
+        ttk.Label(body, textvariable=total).pack(side='bottom', anchor='w', pady=(6, 0))
         frame = ttk.Frame(body)
         frame.pack(fill='both', expand=True)
         canvas = tk.Canvas(frame, highlightthickness=0, height=150)
@@ -306,7 +354,6 @@ def gui(selftest=False):
         except Exception as ex:  # noqa: BLE001
             models = []
             ttk.Label(inner, text=f'No model list: {ex}').pack(anchor='w')
-        total = tk.StringVar()
         try:
             envs = ss.envs_for(hw['tier'])
         except Exception as ex:  # noqa: BLE001
@@ -345,12 +392,6 @@ def gui(selftest=False):
                     label = 'Better speech model: ' + label
             ttk.Checkbutton(inner, text=label, variable=env_vars[p['name']], command=update_total).pack(anchor='w')
         update_total()
-        ttk.Label(body, textvariable=total).pack(anchor='w', pady=(6, 0))
-        f = ttk.Frame(body)
-        f.pack(fill='x', pady=(6, 0))
-        ttk.Label(f, text='When a feature first needs one that is not here:').pack(side='left')
-        for val, text in DOWNLOAD_CHOICES:
-            ttk.Radiobutton(f, text=text, value=val, variable=v['model_downloads']).pack(side='left', padx=4)
 
     def page_done():
         title('4. Setting up', 'Doing what you chose. You can close this window when it says Finished.')
@@ -358,6 +399,8 @@ def gui(selftest=False):
         log.pack(fill='both', expand=True)
         bar = ttk.Progressbar(body, mode='determinate')
         bar.pack(fill='x', pady=(8, 0))
+        behind = ttk.Label(body, text='', wraplength=700, justify='left')     # the first video's background download
+        behind.pack(fill='x', pady=(6, 0))
 
         def say(t):
             root.after(0, lambda: (log.insert('end', t + '\n'), log.see('end')))
@@ -369,12 +412,25 @@ def gui(selftest=False):
         answers['models'] = [i for i, x in model_vars.items() if x.get()]
         answers['envs'] = [i for i, x in env_vars.items() if x.get()]
 
-        def work():
+        def poll(empty=0):
             try:
-                run_answers(answers, say, prog)
+                from letitedit.core import first_video_models as fvm
+                st = fvm.status()
+                behind.configure(text=fvm.line(st))
+            except Exception:  # noqa: BLE001 - only a line of words
+                return
+            if st.get('running') or (not st and empty < 30):     # its process writes the status a moment after it starts
+                root.after(2000, lambda: poll(empty + (not st)))
+
+        def work():
+            r = {}
+            try:
+                r = run_answers(answers, say, prog)
             except Exception:  # noqa: BLE001
                 say(traceback.format_exc())
             root.after(0, lambda: nxt.configure(text='Close', state='normal', command=root.destroy))
+            if (r.get('first_video') or {}).get('started'):
+                root.after(0, poll)
         nxt.configure(state='disabled')
         back.configure(state='disabled')
         if not selftest:

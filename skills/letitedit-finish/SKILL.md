@@ -42,7 +42,9 @@ first (lengths, muting or an ffmpeg item for speech, slow motion and frame inter
 ## 2. Sound
 **FINISH-2 Speech first, gently.** Do, on every cut: `letitedit_check_audio(project, stems=True)` once, and `letitedit_fix`
 voice on the clips where someone talks (`fix: 'voice'`), all of them in one call: `item` = the list of their clip ids,
-or `track` = the speech track (one undo step, one line per clip in the reply; `wait_s` waits for the job). Leave a clip only when
+or `track` = the speech track (one undo step, one line per clip in the reply; `wait_s` waits for the job). While
+the project is open in a letitedit window, pass `job: false`: the fix runs in your call and lands there as one undo
+step; a background job never changes an open window, and says so. Leave a clip only when
 the facts say so, and write why in `finish_pass.md` (the gate reads it): nobody talks in it, it already
 has the voice fix, or the floor is already -50 dB or quieter (`measures.floor_db`). Let the default,
 `separate: auto`, decide per clip without asking. A sound actually playing between the words needs

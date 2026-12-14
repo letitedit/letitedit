@@ -482,8 +482,9 @@ def better_speech_size():
     return n, f'{n / 2**30:.1f} GB'
 
 
-def speech_outcome(answers):
-    """After the setup: what speech will be on a PC that can run the better model, in plain words (T76). None on any other PC."""
+def speech_outcome(answers, background=False):
+    """After the setup: what speech will be on a PC that can run the better model, in plain words (T76). None on any other PC.
+    background: the first video's models are downloading now (letitedit.core.first_video_models), the English one too."""
     bridge()
     import env_build as eb
     import hardware as hw
@@ -504,7 +505,9 @@ def speech_outcome(answers):
     except Exception:  # noqa: BLE001
         pass
     return (f"Speech on this PC will understand English only, because {why}. Speech in another language would come out wrong. "
-            "letitedit will use its English model, a 1.4 GB download the first time it listens. Everything else works. "
+            + ("letitedit will use its English model (1.4 GB), downloading now in the background. " if background else
+               "letitedit will use its English model, a 1.4 GB download the first time it listens. ")
+            + "Everything else works. "
             "To get the better model later, open letitedit setup again.")
 
 
@@ -539,12 +542,20 @@ def cleanup(working_files=False):
     try:
         bridge()
         import model_fetch as mf
+        from letitedit.core import first_video_models
+        first_video_models.stop()       # setup's background download: Windows deletes no lock it holds, and it goes on
         rec = mf._record()
         for i in list(rec):
             out['models_removed'].append(mf.remove(i)['id'])
         rp = mf._record_path()
         if rp.exists() and not mf._record():
             rp.unlink()
+        for lock in [rp.with_name(rp.name + '.lock'), Path(mf.VFX) / 'blender' / '.fetch.lock'] + (
+                list(Path(mf.MODELS_HOME).glob('.fetching-*.lock')) if Path(mf.MODELS_HOME).is_dir() else []):
+            lock.unlink(missing_ok=True)        # who downloads what (a model, Blender), and the record's lock
+        for part in Path(mf.MODELS_HOME).rglob('*.part') if Path(mf.MODELS_HOME).is_dir() else []:
+            if re.search(r'\.[0-9a-f]{8}\.part$', part.name):       # model_fetch's own name for half a download
+                part.unlink(missing_ok=True)
         for top in (mf.MODELS_HOME, mf.VFX, mf.MAPS):      # folders the downloads left empty
             if Path(top).is_dir() and str(Path(top).resolve()).lower().startswith(str(APP).lower()):
                 for d in sorted((p for p in Path(top).rglob('*') if p.is_dir()), key=lambda p: -len(p.parts)):
@@ -561,8 +572,9 @@ def cleanup(working_files=False):
         for n in eb.specs():
             if eb.remove(n).get('removed'):
                 out['envs_removed'].append(n)
-        for lock in Path(eb.ENVS_HOME).glob('.build-*.lock') if Path(eb.ENVS_HOME).is_dir() else []:
-            lock.unlink()
+        for pattern in ('.build-*.lock', '.fetching-*.lock'):      # an earlier build's lock; who builds what now
+            for lock in Path(eb.ENVS_HOME).glob(pattern) if Path(eb.ENVS_HOME).is_dir() else []:
+                lock.unlink()
         if MAC:                  # the Python those environments were built from
             eb.remove_pythons()
         if Path(eb.ENVS_HOME).is_dir() and not any(Path(eb.ENVS_HOME).iterdir()):
@@ -585,6 +597,11 @@ def cleanup(working_files=False):
             if p.is_dir():
                 shutil.rmtree(p, ignore_errors=True)
                 out['working_removed'].append(str(p))
+        # New video's runs: off Windows they sit beside the tools folder, never inside it (host.new_video_runs)
+        runs = local.with_name('letitedit-new-video-runs') if local and os.name != 'nt' else None
+        if runs and runs.is_dir():
+            shutil.rmtree(runs, ignore_errors=True)
+            out['working_removed'].append(str(runs))
         for f in ('settings.json', 'chat/panel.json'):     # the person's AI choices are written beside the shipped chat files
             p = APP / f
             if p.exists():

@@ -7,7 +7,7 @@
 # skills from their skills folders, removes the models and model environments letitedit downloaded or built (only
 # those it recorded), the app menu entry, the ~/.local/bin link and the program files listed in the installed
 # release's file list. Everything else under the folder stays, at its own path: settings.json, appdata/, Studio jobs,
-# New video runs, projects and files saved anywhere in the folder. A check runs first; when something would block the
+# projects and files saved anywhere in the folder, and New video runs (beside it, in letitedit-new-video-runs). A check runs first; when something would block the
 # removal, nothing is changed and this script stays to run again. --all removes the whole folder and the editor's
 # per-user folders.
 set -u

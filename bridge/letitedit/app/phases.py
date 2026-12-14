@@ -24,6 +24,7 @@ The switch: settings.json `new_video_phases` (default true; LETITEDIT_NEW_VIDEO_
 here is used: the six stages run exactly as before. A run with lean stage hand-offs (T290/T294) keeps its own path:
 the phase path is taken only with lean off (new_video_stages.phases_on).
 """
+import datetime
 import json
 import os
 import re
@@ -159,8 +160,24 @@ def _main_clips(script):
     return []
 
 
+def word_captions(script):
+    """Yield each visible animated caption item and its nonempty spoken text."""
+    for track in (script or {}).get('tracks') or []:
+        if track.get('kind') == 'audio' or track.get('hide') in ('video', 'both'):
+            continue
+        for item in _clips(track):
+            graphic = item.get('graphic')
+            if not isinstance(graphic, dict) or graphic.get('template') != 'word_captions':
+                continue
+            words = (graphic.get('params') or {}).get('words') or []
+            text = ' '.join(str(w[0]) for w in words if isinstance(w, (list, tuple)) and w and w[0])
+            if text.strip():
+                yield item, ' '.join(text.split())
+
+
 def _has_captions(script):
-    return any(isinstance(cap.get('cues'), list) and cap['cues'] for cap in (script or {}).get('captions', []) or [])
+    feeds = (script or {}).get('captions') or []
+    return any(isinstance(cap.get('cues'), list) and cap['cues'] for cap in feeds) or any(word_captions(script))
 
 
 def _has_music(script):
@@ -209,16 +226,151 @@ def _output(project, work, name):
     return next((path for path in (project.parent / name, work / name) if path.is_file()), None)
 
 
-def _rough_render(project):
-    """The newest watched rough export the journal names that exists (render:<file path>), or None."""
+def watched_renders(project):
+    """[(path, noted)] of the journal's watched rough exports (`render:<path>` notes), including full-size rough cuts;
+    noted is the note's time (seconds since the epoch), or None for a note without a readable one."""
     found = []
     for entry in project_journal.entries(project, None):
         text = str(entry.get('text') or '')
         if entry.get('kind') == 'note' and text.startswith('render:'):
-            path = Path(text.split(':', 1)[1].strip())
-            if path.is_file() and path.stat().st_size:
-                found.append(path)
-    return max(found, key=lambda path: path.stat().st_mtime) if found else None
+            try:      # the journal's UTC time, '2026-12-12T10:00:00Z' (milliseconds on some entries)
+                noted = datetime.datetime.fromisoformat(str(entry.get('time')).replace('Z', '+00:00')).timestamp()
+            except (TypeError, ValueError):
+                noted = None
+            found.append((Path(text.split(':', 1)[1].strip()), noted))
+    return found
+
+
+def still_watched(noted, written):
+    """Whether something written at `written` (seconds) is still what a render: note made at `noted` watched: the
+    note follows the watching, so a file or job written later is new work under the same name (a final exported to
+    the rough's default name). The note's time is in whole seconds; a note without one marks the name for good."""
+    return noted is None or written is None or written <= noted + 1
+
+
+def _rough_renders(project, as_watched=False):
+    """Watched rough exports named by the journal (the rough phase's output), including full-size rough cuts.
+    as_watched: only those still the file that was watched (a final written later under the same name is not one)."""
+    found = []
+    for path, noted in watched_renders(project):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if path.is_file() and stat.st_size and (not as_watched or still_watched(noted, stat.st_mtime)):
+            found.append(path)
+    return found
+
+
+def _rough_render(project):
+    return max(_rough_renders(project), key=lambda path: path.stat().st_mtime, default=None)
+
+
+def review_covers_final(bundle, video):
+    """The one rule for which review proves a full export (New video's finish, Studio's delivery; #234, #235): the
+    finished review (review.md written after review_bundle.json) names this file, was written after it, its export
+    identity doesn't disagree, and it is either the file's own review or final_of's check of it against the reviewed
+    preview that found it matches. A preview's review never covers the final, not even one that started it.
+    Returns the review's data, or None."""
+    bundle, video = Path(bundle), Path(video)
+    try:
+        stat = video.stat()
+        reviewed = bundle.stat().st_mtime_ns
+        if (not stat.st_size or reviewed < stat.st_mtime_ns
+                or bundle.with_name('review.md').stat().st_mtime_ns < reviewed):
+            return None
+        data = json.loads(bundle.read_text(encoding='utf-8-sig'))
+        identity = data.get('video')
+        name = identity.get('file') if isinstance(identity, dict) else identity
+        if not name or Path(name).resolve() != video.resolve() or \
+                (data.get('export_identity') or {}).get('matches') is False:
+            return None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    # final_of copies the preview report, including preview_of, then names and checks the full file.
+    if 'final_check' in data:
+        return data if isinstance(data['final_check'], dict) and data['final_check'].get('matches') is True else None
+    if data.get('preview_of') or (data.get('render') or {}).get('preview'):
+        return None
+    return data
+
+
+def newest_full_record(project):
+    """(row, video, state) of the project's newest full export record (exports.json, not a preview, not a watched rough
+    as it was watched). state: 'done' (video is its file), 'running' (its job is still queued or rendering), 'failed'
+    (it failed or was stopped, or its file is gone or changed) or None (no full export record). A job still in the
+    export cache is asked (render_queue.completed_output: finished, this project's, its file unchanged since). One
+    the cache trimmed (core/cache_budget removes finished job folders), or an older record without a job, is judged by
+    its file: there, non-empty, and unchanged since its export (the size and time the record kept when it was
+    published; an older record without them: not older than the export's start)."""
+    from letitedit.timeline import export_checks, render_queue
+    rough = {path.resolve() for path in _rough_renders(project, as_watched=True)}
+    for row, _ in reversed(export_checks.kept_exports(project)):
+        if row.get('preview') or not row.get('output'):
+            continue
+        try:
+            if Path(row['output']).resolve() in rough:
+                continue
+        except (OSError, ValueError):
+            pass
+        job = row.get('job_id')
+        try:
+            if job and (render_queue.JOBS / job / 'spec.json').is_file():
+                state = render_queue.status(job).get('state')
+                if state not in ('done', 'failed', 'error', 'cancelled', 'interrupted'):
+                    return row, None, 'running'
+                video = render_queue.completed_output(job, project)
+            else:
+                video = _recorded_file(row)
+            video = video.resolve() if video and video.is_file() and video.stat().st_size else None
+        except (OSError, ValueError, TypeError, KeyError):
+            video = None
+        return row, video, 'done' if video else 'failed'
+    return None, None, None
+
+
+def _recorded_file(row):
+    """The export record's file when it is still what that export wrote, else None."""
+    video = Path(row['output'])
+    info = video.stat()
+    kept = row.get('output_stamp') or {}
+    if kept:
+        same = info.st_size == kept.get('size') and info.st_mtime_ns == kept.get('mtime_ns')
+        return video if same else None
+    try:
+        started = datetime.datetime.fromisoformat(str(row.get('started'))).timestamp()
+    except (TypeError, ValueError):
+        return video                     # nothing to compare with: its file is the export
+    return video if info.st_mtime >= started - 2 else None
+
+
+def newest_full_export(project):
+    """The project's newest full export when its job finished and kept its file, resolved; else None (no full export
+    yet, or the newest one failed, was stopped or lost its file: a missing or failed newest export never licenses an
+    earlier one). The one rule New video's finish and Studio's delivery share (#234, #235)."""
+    return newest_full_record(project)[1]
+
+
+def _final_reviews(project, cut, script):
+    """Full exports of this cut with their own completed reports, including matches against a reviewed preview."""
+    from letitedit.timeline import export_checks
+    rows = {Path(row['output']).resolve(): row for row, _ in export_checks.kept_exports(project) if row.get('output')}
+    rough = {path.resolve() for path in _rough_renders(project, as_watched=True)}
+    for video, row in rows.items():
+        if row.get('preview') or video in rough or not video.is_file():
+            continue
+        bundle = video.with_name(video.stem + ' review') / 'review_bundle.json'
+        try:
+            data = review_covers_final(bundle, video)
+            if data is None:
+                continue
+            stat = video.stat()
+            changed, _ = export_checks.changed_since_export(project, video, script=script)
+            if changed or (changed is None and (cut is None or cut > bundle.stat().st_mtime)):
+                continue
+            yield bundle, data, video, stat.st_mtime_ns
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
 
 
 def _reviews(folder):
@@ -228,11 +380,13 @@ def _reviews(folder):
 def done(phase, project, request='', script=None, live=True):
     """Whether a phase's outputs check out, from the files alone (no journal mark needed). missing names each output
     still missing or failing, in plain words; newest is the newest output's modification time (a boundary's identity).
+    review_export also identifies the verified export independently of missing earlier stage notes.
     script: the edit script to judge (the caller's live one); otherwise read_script(project, live)."""
     phase = phase_of(phase)
     project = Path(project)
     work = project_journal.folder(project)
     missing, outputs = [], []
+    delivery = {}
     index = ORDER.index(phase)
     if index > 1:                                   # the earlier AI phases still hold
         prior = done(ORDER[index - 1], project, request, script=script, live=live)
@@ -284,22 +438,34 @@ def done(phase, project, request='', script=None, live=True):
                 missing.append('music on a Music track (the request asks for it)')
             outputs.append(project)
     elif phase == 'review_export':
+        from letitedit.timeline import asks
         cut = _mtime(project)
         ready = []
-        for bundle in _reviews(project.parent):
-            try:
-                if cut is not None and bundle.stat().st_mtime < cut:
-                    continue                        # a review of an earlier cut
-                data = json.loads(bundle.read_text(encoding='utf-8-sig'))
-            except (OSError, ValueError):
-                continue
+        exports = {}
+        for bundle, data, video, modified in _final_reviews(project, cut, script):
+            exports[bundle] = (modified, video)
             if isinstance(data, dict) and (data.get('verdict') == 'ready' or (data.get('rounds') or {}).get('final')):
-                ready.append(bundle)
-        if ready:
-            outputs.extend(ready)
+                if asks.current(project, data):
+                    ready.append(bundle)
+        row, latest, made = newest_full_record(project)
+        if made == 'running':
+            missing.append(f"the newest full export ({Path(row['output']).name}) is still running: wait for it, then "
+                           'review it')
+        elif made == 'failed':
+            # the newest full export failed, was stopped or lost its file: export again (Studio delivers only it)
+            missing.append(f"the newest full export ({Path(row['output']).name}) did not finish: export the video "
+                           'again and review it')
+        elif ready:
+            chosen = max(exports[b] for b in ready)[1]
+            if latest is not None and latest != chosen:
+                # Studio delivers the latest full export (#235): a newer one needs its own review (or final_of) first
+                missing.append(f'a review of the newest full export ({latest.name}) or a matching check')
+            else:
+                outputs.extend(ready)
+                delivery['export'] = str(chosen)
         else:
-            missing.append('a review of the current cut that is ready, or the last allowed round')
-    return {'phase': phase, 'done': not missing, 'missing': missing, 'newest': _mtime(*outputs)}
+            missing.append('a review of the current cut on the full export or a matching check')
+    return {'phase': phase, 'done': not missing, 'missing': missing, 'newest': _mtime(*outputs), **delivery}
 
 
 def progress(project, request='', script=None, live=True):

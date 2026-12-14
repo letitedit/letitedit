@@ -294,8 +294,9 @@ edit: `mode='song'` analyses, `'plan'` proposes with a preview mp3 to listen to,
 one undo step, `'measure'` renders stems), `{op: score}` (evens speech, then levels every Music track under it; it turns
 off a track's auto-duck), Add music (the person's button: a bed, not a score: to shape it, re-score and say so),
 `letitedit_fit_music`, `letitedit_library`, `letitedit_separate`, `letitedit_check_audio`, `letitedit_check_range`,
-`letitedit_hear`. Two traps: soundtrack plans from the saved file (save first) and replaces the clips on its track,
-Add music's included; score and soundtrack both write the music's gain keys, so one of them per music track (score
+`letitedit_hear`. Two traps: soundtrack plans from the saved file (refused while the person's
+window has unsaved changes: never save it for them, use `{op: score}` or `letitedit_fit_music`, or tell them) and
+replaces the clips on its track, Add music's included; score and soundtrack both write the music's gain keys, so one of them per music track (score
 after soundtrack erases it; `{op: level}` suits either). Calls: references/tool-recipes.md.
 
 ## 12. Checks and hand-off

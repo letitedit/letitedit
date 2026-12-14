@@ -46,7 +46,9 @@ YUNET = Path(os.environ.get('LETITEDIT_VFX', str(ROOT / 'vfx'))) / 'models' / 'y
 LOOKS = Path(os.environ.get('LETITEDIT_LOOKS') or (ROOT / 'looks'))
 VERSION = 2                     # bump when a measure changes, so old cached clips are measured again
 
-VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.webm', '.mxf'}
+# The kinds of file New video takes as footage, in one place: the folder scan (new_video_media), this module and the
+# runner (studio.first_cut) all read it.
+VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.m2ts', '.webm', '.mxf', '.wmv', '.3gp', '.mpg', '.mpeg'}
 AUDIO = {'.wav', '.mp3', '.m4a', '.flac', '.aac', '.ogg'}
 PHOTO = {'.jpg', '.jpeg', '.png', '.heic', '.webp', '.bmp'}
 MAX_CLIPS = 8                   # clips measured from a bigger folder, spread evenly over it

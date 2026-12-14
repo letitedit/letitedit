@@ -279,6 +279,13 @@ def install_root():
     return Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or paths.ROOT_TEXT))
 
 
+def in_install(path):
+    """Is `path` letitedit's own folder or inside it (the install, or the code this runs from)? An AI never starts
+    there."""
+    path = Path(path).resolve()
+    return any(path == r or path.is_relative_to(r) for r in {install_root().resolve(), paths.CODE_ROOT.resolve()})
+
+
 def _now():
     return time.time()
 
@@ -649,6 +656,9 @@ class Runner:
         if not background:
             raise RunnerError('refused', 'background_off', 'The person has turned off running their AI with nobody '
                               'watching (Connect Your AI), so this run uses the window.')
+        if self.engine in (settings.get('ais_off') or []):
+            raise RunnerError('refused', 'ai_off', f'The person chose "Stop using in letitedit" for '
+                              f'{ai_clis.NAMES.get(self.engine, self.engine)} in Connect Your AI.')
         if self.engine == 'antigravity':
             transport = self._transport()
             try:
@@ -674,8 +684,7 @@ class Runner:
         if not self.project.is_file():
             raise RunnerError('refused', 'no_project', f'The project {self.project} does not exist yet; it is made '
                               'before the run (the Studio prepares it).')
-        roots = {install_root().resolve(), paths.CODE_ROOT.resolve()}
-        if any(self.work_dir == r or self.work_dir.is_relative_to(r) for r in roots):
+        if in_install(self.work_dir):
             raise RunnerError('refused', 'ai_folder_in_install', f'The AI would start in {self.work_dir}, inside '
                               "letitedit's own folder, where it would obey letitedit's development notes. Nothing was "
                               'started.')
@@ -752,13 +761,30 @@ class Runner:
     def _pending(self):
         from letitedit.app import new_video_carry
         try:
-            return sorted(str(p) for p in new_video_carry.pending_exports(self.project.parent))
+            pending = new_video_carry.pending_exports(self.project.parent, project=self.project)
+            return sorted(str(p) for p in pending)
         except Exception:  # noqa: BLE001 - unknown job state blocks a transition, never passes it
             return ['(the exports could not be read)']
 
+    def _export_failures(self, state, phase):
+        from letitedit.app import new_video_carry
+        failures = new_video_carry.export_failures(self.project.parent, project=self.project, since=self._since(state))
+        if failures and phase == self._order()[-1]:
+            # A retry may publish a reviewed replacement under a different name, but never past a failure of the
+            # newest full export record: Studio delivers only that one (phases.newest_full_export)
+            from letitedit.app import phases
+            row, _, _ = phases.newest_full_record(self.project)
+            newest = [f for f in failures if row and (f.get('job_id') == row.get('job_id') if row.get('job_id')
+                                                      else Path(f['output']) == Path(row['output']))]
+            video = self._done_of(phase).get('export')
+            if (not newest and video and Path(video).stat().st_mtime >= self._since(state)
+                    and all(Path(f['output']) != Path(video) for f in failures)):
+                return []
+        return failures
+
     def _check_export_failures(self, state, phase):
         from letitedit.app import new_video_carry
-        failures = new_video_carry.export_failures(self.project.parent)
+        failures = self._export_failures(state, phase)
         if failures:
             self._stop(state, 'export_failed', new_video_carry.export_failure_reason(failures),
                        phase=phase, exports=failures)
@@ -1463,6 +1489,8 @@ class Runner:
         if recovered:
             lines.append(f'This run was interrupted during the {title} and carries on now. Read the project\'s '
                          'files and journal for what is already done; never repeat a finished step.')
+            if phase in (ROUND_UNIT, 'final_look'):
+                lines.append('Read review_memory.json for findings added since the hand-off.')
         lines.append(f'The {title} is not done yet. Still missing, checked on the saved files: '
                      + ('; '.join(missing) if missing else 'nothing named') + '.')
         if pending:
@@ -1568,7 +1596,8 @@ class Runner:
 
     def _run_phase(self, state, phase, tool_args):
         from letitedit.app import new_video_carry, stage_start
-        entry = state['phases'].setdefault(phase, {'state': None, 'turns': 0, 'carry_ons': 0, 'sessions': []})
+        entry = state['phases'].setdefault(phase, {'state': None, 'turns': 0, 'answered': 0, 'carry_ons': 0,
+                                                     'sessions': []})
         self._handoff_before(state, phase)       # T354: the hand-off this sub-step starts from, checked first
         need_full = False
         work = {}
@@ -1582,9 +1611,21 @@ class Runner:
             work = self._check_unresolved(state, phase, entry['session_id'])
             need_full = not transport.delivered(self._session_log(entry['session_id']), entry.get('sha256'),
                                                 entry.get('bytes'))
-        if not work:
+        # On explicit retry only, give this session one chance to recover the failed export.
+        # The ordinary check after the turn still stops immediately if the export failed again.
+        retry = []
+        stopped = state.get('stopped') or {}
+        # (Studio says retry yes for export_failed: the phase that stopped gets the turn, in any phase, #253 253-4)
+        if (not work and stopped.get('code') == 'export_failed' and not self._pending()
+                and (stopped.get('phase') == phase
+                     or phase in ('review_export', 'final_look') and stopped.get('phase') == ROUND_UNIT)):
+            retry = self._export_failures(state, phase)
+        if not work and not retry:
             self._wait_exports(state, phase)
         done, missing, newest = self._outputs(phase)
+        # A completed review can hand the failed export on to the final look without another paid round.
+        if retry and not (phase == ROUND_UNIT and done):
+            done, missing = False, [new_video_carry.export_failure_reason(retry)] + missing
         done, missing = self._own_turn(entry, phase, done, missing)
         # the files are the test, whatever an attempt got to; but never while a later step's attachments are due
         # (T342: the AI went on past its step without them, so it checks its work against them first)
@@ -1650,7 +1691,7 @@ class Runner:
         self._save(state)
         session, model, effort = self._launch(phase, session_id, resume, tool_args, role=role)
         row = self._session_row(state, phase, session_id, resume, model, effort, role=role)
-        entry['sessions'].append(session_id)
+        entry.setdefault('sessions', []).append(session_id)
         state.setdefault('processes', []).append({'pid': session.pid, 'stamp': _stamp(session.pid)})
         self._save(state)
         try:
@@ -1731,6 +1772,11 @@ class Runner:
                 failed = (outcome.get('is_error') and outcome['ended'] == 'result' and
                           not (self.engine in ('codex', 'antigravity') and outcome.get('subtype') == 'uncollected_work')) \
                     or outcome.get('api_error')
+                if sent and outcome['ended'] == 'result' and not failed:
+                    # a turn the AI answered: what a sub-step's own turn needs (_own_turn). 'turns' counts every
+                    # attempt, a limit, a sign-in or an exit before the message was taken among them
+                    entry['answered'] = int(entry.get('answered') or 0) + 1
+                    self._save(state)
                 if failed and outcome['ended'] != 'limit':
                     # T352: a failed API call (Claude Code names it on the message, even when its result says
                     # "success") is the turn's answer: a sign-in or a limit stops the run, never a carry-on and never
@@ -1751,8 +1797,11 @@ class Runner:
                     self._stop(state, 'ai_failed', said.strip()[:1000] or 'Codex could not finish this turn.',
                                phase=phase)
                 blocker = new_video_carry.plain_blocker(said)
-                if blocker:
+                if blocker and not self._done_despite(entry, phase):
                     self._stop(state, 'blocked', blocker, phase=phase)
+                if blocker:     # one request it couldn't meet; a real stop returns where the next unit can't check out
+                    self.note(f'The {self._display_title(phase)} checked out, so the run goes on. The AI noted: '
+                              + new_video_carry.said_reason(blocker))
                 if self.engine in ('codex', 'antigravity') and not self._transport().delivered(
                         self._session_log(session_id), entry.get('sha256'), entry.get('bytes')) and \
                         (outcome['ended'] != 'exit' or self._session_log(session_id)):
@@ -1854,9 +1903,20 @@ class Runner:
 
     # ---------------------------------------------------------------- sub-steps: the books and the hand-off (T354)
 
+    def _done_despite(self, entry, unit):
+        """A "Blocked:" line after a unit whose saved outputs already check out: nothing is waited for."""
+        try:
+            done, missing, _ = self._outputs(unit)
+            done, _ = self._own_turn(entry, unit, done, missing)
+            return done and not self._pending() and not self._unread(entry) and not self._later_due(entry)
+        except Exception:  # noqa: BLE001 - outputs that can't be read never overrule a stated stop
+            return False
+
     def _own_turn(self, entry, unit, done, missing):
         """A sub-step that must have its own turn (the final look: its closing message) isn't done before it has."""
-        if done and self._spec(unit).get('needs_turn') and not int(entry.get('turns') or 0):
+        # 'answered' since #234's review; a run saved before it has only 'turns'
+        answered = entry['answered'] if 'answered' in entry else entry.get('turns')
+        if done and self._spec(unit).get('needs_turn') and not int(answered or 0):
             if self.sub is not None and self.sub.hooks_on_demand():      # T363's cut 5: no candidates in the run
                 return False, ["the final review's own turn: the closing message (letitedit-firstcut section 4)"]
             return False, ["the final review's own turn: the hook candidates and the closing message "
@@ -1917,12 +1977,20 @@ class Runner:
             return
         from letitedit.studio import substep_handoff
         made = prior.get('handoff') or {}
-        if not made.get('json') or not Path(made['json']).is_file():
-            made = substep_handoff.write(self.project, self.request, before, since=self._since(state))
-            prior['handoff'] = made
-            self._save(state)
-        gaps = substep_handoff.verify(made['json'], self.project, self.request)
-        prior['handoff_verified'] = {'at': _now(), 'gaps': gaps}
+        # The check is saved before even the automatic review can add findings. Older failed retries
+        # overwrote that check, but could only have started the review after it originally passed.
+        checked = prior.get('handoff_verified') or {}
+        entry = state['phases'].get(unit) or {}
+        began = checked.get('gaps') == [] or (checked and (entry.get('started') or entry.get('code_checks')))
+        if unit in (ROUND_UNIT, 'final_look') and began and made.get('sha256'):
+            gaps = substep_handoff.verify(made['json'], self.project, self.request, accepted=made['sha256'])
+        else:
+            if not made.get('json') or not Path(made['json']).is_file():
+                made = substep_handoff.write(self.project, self.request, before, since=self._since(state))
+                prior['handoff'] = made
+                self._save(state)
+            gaps = substep_handoff.verify(made['json'], self.project, self.request)
+            prior['handoff_verified'] = {'at': _now(), 'gaps': gaps}
         self._save(state)
         if gaps:
             self._stop(state, HANDOFF_GAP, f'The {self._display_title(unit)} cannot start: its hand-off is missing '
@@ -2036,7 +2104,11 @@ class Runner:
             for phase in order:
                 if phase in self._given():
                     continue
-                if (state['phases'].get(phase) or {}).get('state') != 'done':
+                entry = state['phases'].get(phase) or {}
+                # Older runs could close the last step on a preview alone. Reopen only that step.
+                if phase == order[-1] and entry.get('state') == 'done' and not self._done_of(phase).get('export'):
+                    entry['state'] = 'prepared'
+                if entry.get('state') != 'done':
                     if tool_args is None:
                         tool_args = self.probe()            # P2's probe, before each run
                         state['probe'] = {'tools': self.offered, 'args': tool_args, 'at': _now()}

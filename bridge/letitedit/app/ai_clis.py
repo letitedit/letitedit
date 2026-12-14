@@ -23,6 +23,7 @@ What can't be told without a run: how much allowance is left, whether a sign-in 
 models the person's plan includes. Those show up only as a failed run (failure_kind).
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -81,7 +82,7 @@ SESSION_VARS = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 
                 'CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS', 'CODEX_THREAD_ID', 'CODEX_SANDBOX',
                 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_CI', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE')
 # Real wording: Codex "You’ve hit your usage limit. Visit ...", Claude "You've hit your weekly limit · resets 3am".
-LIMIT = re.compile(r"hit your [\w ]*limit|usage limit|rate limit|limit reached|quota exceeded|exceeded your [\w ]*quota",
+LIMIT = re.compile(r"hit your [\w -]*limit|usage limit|rate limit|limit reached|quota exceeded|exceeded your [\w ]*quota",
                    re.I)
 SIGNIN = re.compile(r"not logged in|/login|codex login|invalid api key|unauthori[sz]ed|\b401\b|authentication[_ ]error|"
                     r"token (has )?expired|failed to authenticate|authentication[_ ]failed|oauth (token|session)|"
@@ -240,9 +241,10 @@ def _claude_places():
     appdata = os.environ.get('APPDATA')
     if appdata:
         yield Path(appdata) / 'npm' / 'node_modules' / '@anthropic-ai' / 'claude-code' / 'bin' / 'claude.exe'
-    if host.MAC and not host.WINDOWS:                       # Homebrew's, npm's and the older installer's places
-        yield from (folder / 'claude' for folder in (Path('/opt/homebrew/bin'), Path('/usr/local/bin'),
-                                                      Path.home() / '.claude' / 'local'))
+    if host.MAC and not host.WINDOWS:                       # Homebrew's and npm's places
+        yield from (folder / 'claude' for folder in (Path('/opt/homebrew/bin'), Path('/usr/local/bin')))
+    if not host.WINDOWS:                                    # the older installer's, often not on a desktop's PATH
+        yield Path.home() / '.claude' / 'local' / 'claude'
     on_path = shutil.which('claude')
     if on_path:
         if on_path.lower().endswith('.cmd'):                # an npm shim: the program it starts, when it is there
@@ -260,6 +262,8 @@ def _codex_places():
     on_path = shutil.which('codex')
     if on_path:
         yield Path(on_path)
+    if not host.WINDOWS:                                    # npm's per-user folders, often not on a desktop's PATH
+        yield from (Path.home() / folder / 'codex' for folder in ('.local/bin', '.npm-global/bin'))
     if host.MAC and not host.WINDOWS:                       # Homebrew's and npm's places, then the Codex app's own
         yield from (folder / 'codex' for folder in (Path('/opt/homebrew/bin'), Path('/usr/local/bin')))
         for folder in (Path('/Applications'), Path.home() / 'Applications'):
@@ -290,14 +294,84 @@ def _listed_program(engine, settings=None):
     return program.replace('{ai_home}', str(ai_home(engine, settings))) if program else None
 
 
+_VERSIONS = {}      # (path, size, mtime) -> (the version it printed, when asked): --version runs once per copy
+_VERSIONS_LOCK = threading.Lock()
+_VERSION_WAIT_S = 5      # one copy's --version; the copies are asked together, so find() waits this long at most
+_VERSION_RETRY_S = 60    # a copy that said nothing (timed out, was being scanned) is asked again after this
+
+
+def _version_key(text):
+    """'codex-cli 0.177.1' -> ((0, 177, 1, 0), 1, ()); '0.174.0-alpha.17' -> ((0, 174, 0, 0), 0, (17,)): a release beats its own
+    pre-releases, and any '-tag' is one. Reads the number after 'codex-cli', else one at the start of a line (a banner line
+    before it is skipped). None when the text holds no version."""
+    found = (re.search(r'codex-cli\s+v?(\d+(?:\.\d+)*)(-[0-9A-Za-z.]+)?', text or '')
+             or re.search(r'^\s*v?(\d+(?:\.\d+)+)(-[0-9A-Za-z.]+)?\s*$', text or '', re.M))
+    if not found:
+        return None
+    numbers = [int(n) for n in found.group(1).split('.')]
+    return (tuple(numbers + [0] * (4 - len(numbers))), 0 if found.group(2) else 1,
+            tuple(int(n) for n in re.findall(r'\d+', found.group(2) or '')))
+
+
+def _ask_version(exe, timeout):
+    try:
+        run = subprocess.run([str(exe), '--version'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                             timeout=timeout, env=child_env(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _version_key(run.stdout)
+
+
+def program_version(exe, timeout=None):
+    """The version `exe --version` prints, as something that compares (_version_key), or None when it can't tell. Asked once
+    per copy; a copy that said nothing is asked again after a minute (it may have been busy being scanned)."""
+    try:
+        info = Path(exe).stat()
+    except OSError:
+        return None
+    key = (str(exe), info.st_size, info.st_mtime_ns)
+    with _VERSIONS_LOCK:
+        seen = _VERSIONS.get(key)
+    if seen and (seen[0] is not None or time.time() - seen[1] < _VERSION_RETRY_S):
+        return seen[0]
+    version = _ask_version(exe, timeout or _VERSION_WAIT_S)
+    with _VERSIONS_LOCK:
+        _VERSIONS[key] = (version, time.time())
+    return version
+
+
+def _newest(engine, found):
+    """With nothing set, the newest of the copies found (the Codex app leaves old ones behind, and an old Codex refuses newer
+    models on a ChatGPT sign-in, #227). Only Codex: a copy that won't say its version ranks last, and ties keep the usual
+    order (the Codex app's newest file, then PATH, then the other places). The copies are asked together."""
+    if engine != 'codex' or len(found) < 2:
+        return found
+    results = {}
+
+    def ask(path):
+        results[path] = program_version(path) or ()
+    threads = [threading.Thread(target=ask, args=(p,), daemon=True) for p in found]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return sorted(found, key=lambda p: results[p], reverse=True)       # stable: equal versions stay in place
+
+
 def find(engine, settings=None):
-    """Where the program is: the path the person's settings name when it still exists, else the usual places."""
+    """Where the program is: the path the person's settings name when it still exists, else the newest of the usual places
+    (the first one for programs whose versions don't matter)."""
     chosen = (settings or {}).get(engine)
-    places = [Path(chosen)] if chosen else []
-    places += list(PLACES[engine]()) if engine in PLACES else []
+    if chosen and Path(chosen).is_file():
+        return str(Path(chosen))
+    places = list(PLACES[engine]()) if engine in PLACES else []
     listed = _listed_program(engine, settings)
     places += [Path(listed)] if listed else []
-    return next((str(p) for p in places if p.is_file()), None)
+    found = []
+    for p in places:
+        if p.is_file() and p not in found:
+            found.append(p)
+    return str(_newest(engine, found)[0]) if found else None
 
 
 def visible_only(engine):
@@ -604,13 +678,20 @@ def signed_in(engine, exe, timeout=20, settings=None):
     return SIGNED_IN_ANSWER[engine](run)
 
 
-def failure_kind(text, api_error=None):
+def failure_kind(text, api_error=None, *, plan_only=False):
     """What a run that gave no answer printed: 'limit', 'signin', or None for anything else. api_error: the kind of
     API error the program named on its failed message (API_ERROR_KINDS), which wins over the text."""
     if str(api_error or '') in API_ERROR_KINDS:
         return API_ERROR_KINDS[str(api_error)]
     text = text or ''
-    return 'limit' if LIMIT.search(text) else 'signin' if SIGNIN.search(text) else 'missing' if MISSING.search(text) else None
+    if plan_only:
+        from letitedit.app import usage_limit
+        if any(usage_limit.PLAN_LIMIT.search(line) and not usage_limit.NOT_A_PLAN_LIMIT.search(line)
+               for line in text.splitlines()):
+            return 'limit'
+    elif LIMIT.search(text):
+        return 'limit'
+    return 'signin' if SIGNIN.search(text) else 'missing' if MISSING.search(text) else None
 
 
 def limit_line(text):
@@ -619,6 +700,16 @@ def limit_line(text):
         if LIMIT.search(line):
             return line.strip()[:200]
     return ''
+
+
+def limit_retry_after_s(text):
+    """Seconds to the provider's reset, without the editor's resume delay or fallback schedule."""
+    from letitedit.app import usage_limit
+    now = time.time()
+    reset = usage_limit.reset_time(text, now)
+    if reset is not None and 0 < reset - now <= 8 * 86400:
+        return math.ceil(reset - now)
+    return None
 
 
 def editor(settings=None):

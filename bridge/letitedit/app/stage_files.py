@@ -336,7 +336,7 @@ class StageFiles:
                 text = str(v)
                 if text.lower().startswith('file:'):
                     path = unquote(urlparse(text).path)
-                    if host.MAC and not host.WINDOWS:       # extra slashes name the same file, not another computer
+                    if not host.WINDOWS:                    # extra slashes name the same file, not another computer
                         path = '/' + path.lstrip('/')
                     text = url2pathname(path)
                 if not os.path.isabs(text):
@@ -430,6 +430,22 @@ class StageFiles:
             (.js, .html, .css, .py, .svg and the like) is saved in this session's own scratch folder."""
             value = start(path)
             target = self.path(value, write=True)
+            if target in (work / 'brief.json', work.parent / 'brief.json'):
+                from letitedit.timeline import asks
+                if not asks.studio(work):
+                    # The parent may be shared. Read only granted paths and keep decisions in this cut.
+                    side = self.path(work / 'brief.json', write=True)
+                    shared = work.parent / 'brief.json'
+                    if shared in self.writable_files:
+                        self.path(shared, write=True)
+                    previous = asks.saved(work, parent=shared in self.writable_files)
+                    replacement = json.loads(text.lstrip('\ufeff'))
+                    if not isinstance(replacement, dict):
+                        raise ValueError('brief.json needs a JSON object.')
+                    asks.check_rewrite(previous, replacement)
+                    # An initial, undecided parent list can seed multiple deliverables.
+                    if 'asks' in previous or any(row.get('status') != 'open' for row in asks.parse(replacement)):
+                        value = target = side
             target.parent.mkdir(parents=True, exist_ok=True)
             temp = tempfile.NamedTemporaryFile(dir=target.parent, mode='w', encoding='utf-8', delete=False)
             tmp = Path(temp.name)

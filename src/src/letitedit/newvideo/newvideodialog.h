@@ -21,6 +21,8 @@
 #define NEWVIDEODIALOG_H
 
 #include "letitedit/newvideo/firstcut.h"
+#include "letitedit/newvideo/keptfiles.h"
+#include "letitedit/newvideo/mediascan.h"
 
 #include "letitedit/airoot.h"
 #include "letitedit/chat/aichatpanel.h"
@@ -576,6 +578,8 @@ private:
     QButtonGroup *m_drives = nullptr;
     QStringList m_recentFolders;
     QStringList m_selectedFiles;
+    // the clips ticked last time are gone: ask once before using the whole folder
+    bool m_selectionLost = false;
     QListWidget *m_folders = nullptr;
     QTreeWidget *m_media = nullptr;
     QPushButton *m_useOneNow = nullptr;
@@ -589,6 +593,8 @@ private:
     QTimer *m_resizeTimer = nullptr;
     QProcess *m_scan = nullptr;
     QByteArray m_scanBuffer;
+    // how many media files the scanned folder holds, or why it couldn't be listed
+    MediaScan m_scanFacts;
     QLabel *m_found = nullptr;
     QLabel *m_shapeNote = nullptr;
     QButtonGroup *m_kinds = nullptr;

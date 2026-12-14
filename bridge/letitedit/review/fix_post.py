@@ -227,6 +227,8 @@ def normalise(spec):
     if not isinstance(spec, dict) or spec.get('kind') not in KINDS:
         raise ValueError(f'a fix is {{kind: {"|".join(KINDS)}, ...settings}} (got {spec!r})')
     allowed = set(DEFAULTS[spec['kind']]) | set(COMMON) | {'kind'}
+    if spec['kind'] == 'punch':
+        allowed |= {'user_requested', 'detail'}
     unknown = sorted(set(spec) - allowed)
     if unknown:
         raise ValueError(f"fix {spec['kind']}: unknown setting(s) {', '.join(unknown)}; it takes "

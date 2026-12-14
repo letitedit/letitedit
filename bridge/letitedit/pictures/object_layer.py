@@ -23,6 +23,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -162,11 +163,98 @@ def _gpu_mb_free():
         return 0
 
 
-def _sam(raw, shape, jobs, chunk=None):
-    """Run SAM 2 jobs in the models environment, under the PC lock and the GPU turn."""
+SAM_COMMIT_GB = 9.5         # what the follower asks Windows to promise with a card: 9.3 GB measured, 4.9 GB of it in RAM (#154)
+LAST_DEVICE = {'device': None}   # the last SAM 2 run of this process: where ('gpu' | 'cpu'), estimate_s, seconds; for the reply
+# On the processor (#164, measured on a 4-core 16 GB PC, 1080p): one frame (try) 1.9 GB; 60-frame chunks 4.8 GB at most.
+# A chunk's frames cost their pictures (each held twice) and about 42 MB of SAM 2's state each, so the chunk is sized from
+# the frame size and the memory free, and frames too big to follow in even MIN_CHUNK are refused before anything starts.
+SAM_CPU_BASE_GB = 1.9       # the follower with its model and one frame
+SAM_CPU_STATE_MB = 42       # each frame of a chunk besides its pictures
+SAM_MARGIN_GB = 0.6         # kept free on top
+CPU_CHUNK = 60
+MIN_CHUNK = 8
+# Time: 149 s for 3 s of 1080p at 10 followed frames a second (about 4.5 s a frame after 20 s of start-up) on the processor.
+SAM_START_S = 20.0
+SAM_CPU_FRAME_S = 4.5
+SAM_GPU_FRAME_S = 0.4       # with a card (generous: a frame takes well under that)
+SAM_CPU_MAX_S = 1200.0      # a follow estimated longer than this on the processor is refused with the estimate
+cancel_check = None         # a job sets this to a function that says "stop": the follower is then ended
+
+
+def _cpu_frame_mb(h, w):
+    return SAM_CPU_STATE_MB + 2 * h * w * 3 / 2 ** 20
+
+
+def cpu_need_gb(chunk, h, w):
+    """What the follower on the processor asks the PC to promise for chunks of `chunk` frames of w x h, margin included."""
+    return SAM_CPU_BASE_GB + chunk * _cpu_frame_mb(h, w) / 1024 + SAM_MARGIN_GB
+
+
+def follow_estimate_s(shape, jobs, on_card):
+    """About how long SAM 2 takes for these jobs: start-up and a time per followed frame (more for frames past 1080p)."""
+    h, w = shape[1], shape[2]
+    frames = sum(len(set(j['indices']) | {j['key']}) for j in jobs) or 1
+    per = SAM_GPU_FRAME_S if on_card else SAM_CPU_FRAME_S * max(1.0, (h * w / (1920 * 1080)) ** .5)
+    return SAM_START_S + frames * per
+
+
+def _cpu_chunk(shape, want, room):
+    """The chunk the processor's follower can use: `want` frames if the PC can promise them, else as many as it can, at
+    least MIN_CHUNK; None when even that doesn't fit."""
+    h, w = shape[1], shape[2]
+    if not room.get('short_gb'):
+        return want
+    free = room.get('free_gb')
+    if free is None:
+        return None
+    fits = int((free - SAM_CPU_BASE_GB - SAM_MARGIN_GB) * 1024 / _cpu_frame_mb(h, w))
+    return min(want, fits) if fits >= min(want, MIN_CHUNK) else None
+
+
+def _worker_run(args, env, limit_s):
+    """The worker, tied to this process (it ends with the tool server), ended when it runs past limit_s or a job says
+    stop (cancel_check). Returns (returncode, stdout, stderr)."""
+    import letitedit.core.render_lock as render_lock
+    proc = render_lock.popen_tied(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                  text=True, errors='replace', env=env)
+    t0 = time.monotonic()
+    while True:
+        try:
+            out, err = proc.communicate(timeout=1.0)
+            return proc.returncode, out, err
+        except subprocess.TimeoutExpired:
+            stop = cancel_check is not None and cancel_check()
+            if not stop and time.monotonic() - t0 < limit_s:
+                continue
+            proc.kill()
+            proc.communicate()
+            if stop:
+                raise render_lock.Cancelled('Object follow was stopped.') from None
+            raise Refused(f'Object follow (SAM 2) was ended after {limit_s / 60:.0f} minutes, three times as long as it '
+                          'was expected to take. Try a shorter stretch, or try again when the PC is less busy.') from None
+
+
+def _sam(raw, shape, jobs, chunk=None, seconds=None):
+    """Run SAM 2 jobs in the models environment, under the PC lock and the one model turn (model_tools._gpu_turn: one
+    model job at a time on this PC, the processor's too). Without a card it can use (hardware.object_follow_device), on
+    the processor: slower (follow_estimate_s; past SAM_CPU_MAX_S refused with the estimate), in chunks sized from the
+    frame size and the memory free (#164). Inside the turn, letitedit's idle model helpers end first when the PC can't
+    promise what the follower commits (memory_room.make_room); still short, a plain refusal. The worker is ended at
+    three times its estimate. `seconds`: the footage's length, for the refusal's words."""
     import letitedit.core.first_use as first_use
+    import letitedit.core.hardware as hardware
+    import letitedit.core.memory_room as memory_room
     import letitedit.sound.model_tools as model_tools
     import letitedit.core.render_lock as render_lock
+    on_card = hardware.object_follow_device() == 'gpu'
+    estimate = follow_estimate_s(shape, jobs, on_card)
+    LAST_DEVICE.update(device='gpu' if on_card else 'cpu', estimate_s=round(estimate), seconds=None)
+    if not on_card and estimate > SAM_CPU_MAX_S:
+        part = f' (about {seconds * SAM_CPU_MAX_S / estimate:.0f} s of this footage fits)' if seconds else ''
+        raise Refused(f'Following this on the processor (this PC has no graphics card SAM 2 can use) would take about '
+                      f'{estimate / 60:.0f} minutes; one call follows at most about {SAM_CPU_MAX_S / 60:.0f} minutes there. '
+                      f'Keep start..end to the stretch the edit uses{part}, or leave in_front out (it follows every frame).')
+    h, w = shape[1], shape[2]
     try:
         first_use.need(env='models', models=[SAM_MODEL], feature='object layers')
     except Exception as ex:  # noqa: BLE001
@@ -175,22 +263,47 @@ def _sam(raw, shape, jobs, chunk=None):
     if not (model / 'model.safetensors').is_file():
         raise Refused('SAM 2, which object layers follow things with, is not on this PC.')
     worker = _paths.BRIDGE.joinpath('object_sam_worker.py')
+    env = None if on_card else {**os.environ, 'CUDA_VISIBLE_DEVICES': ''}     # a card too small for it is left alone
+    t0 = time.monotonic()
+    # the turn is exclusive (this program's threads and other letitedit programs), so the memory is read only while
+    # no other model job can start beside this one
     with render_lock.model_slot('object follow'), model_tools._gpu_turn():
-        free = _gpu_mb_free()
-        # about 42 MB a frame (measured); leave room for the model itself
-        limit = int(max(4, min(100, (free - 900) / 42))) if free else 60
-        spec = {'model': str(model), 'raw': str(raw), 'shape': list(shape), 'chunk': chunk or limit, 'jobs': jobs}
+        if on_card:
+            room = memory_room.make_room(SAM_COMMIT_GB, 'object follow (SAM 2)')
+            short = room.get('short_gb')
+            free = _gpu_mb_free()
+            # about 42 MB of the card a frame (measured); leave room for the model itself
+            use = chunk or int(max(4, min(100, (free - 900) / 42))) if free else (chunk or 60)
+        else:
+            want = min(chunk or CPU_CHUNK, CPU_CHUNK, max(1, shape[0]))
+            room = memory_room.make_room(cpu_need_gb(want, h, w), 'object follow (SAM 2)')
+            use = _cpu_chunk(shape, want, room)
+            short = use is None
+        if short and not on_card:
+            raise Refused(f"Object follow (SAM 2) was not started: on the processor, frames of {w}x{h} need about "
+                          f"{cpu_need_gb(min(MIN_CHUNK, want), h, w):.1f} GB free to promise even a few at a time, and "
+                          f"{room.get('free_gb') or 0:.1f} GB is. Close other programs (a browser, another editor) and try "
+                          'again, or follow a smaller copy of the footage.')
+        if short:
+            raise Refused(f"Object follow (SAM 2) was not started: {room.get('note') or 'the PC is short of memory'}. "
+                          'Close other programs (a browser, another editor) and try again, or follow a shorter stretch.')
+        spec = {'model': str(model), 'raw': str(raw), 'shape': list(shape), 'chunk': use, 'jobs': jobs}
         folder = Path(raw).parent
         spec_path = folder / f'sam-{uuid.uuid4().hex[:6]}.json'
         spec_path.write_text(json.dumps(spec), encoding='utf-8')
-        r = subprocess.run([str(_models_python()), '-I', str(worker), str(spec_path)], capture_output=True, text=True, errors='replace')
-    if r.returncode:
-        tail = (r.stderr or '').strip().splitlines()
-        if any('out of memory' in x.lower() for x in tail):
+        code, out, err = _worker_run([str(_models_python()), '-I', str(worker), str(spec_path)], env,
+                                     max(300.0, 3 * estimate))
+    LAST_DEVICE['seconds'] = round(time.monotonic() - t0)
+    if code:
+        tail = (err or '').strip().splitlines()
+        if any(re.search(r'paging file|os error 1455|WinError 1455|DefaultCPUAllocator|MemoryError', x) for x in tail):
+            raise Refused("The PC ran out of memory to promise while following this object (Windows' memory, not the "
+                          "graphics card's). Close other programs and try again, or follow a shorter stretch.")
+        if on_card and any('out of memory' in x.lower() for x in tail):
             raise Refused('The graphics card ran out of memory following this object. Close other programs using it or try '
                           'a shorter range.')
-        raise RuntimeError(f'SAM 2 did not finish (exit {r.returncode}): ' + ' / '.join(tail[-3:])[-500:] + (r.stdout or '')[-200:])
-    return json.loads(r.stdout.strip().splitlines()[-1])
+        raise RuntimeError(f'SAM 2 did not finish (exit {code}): ' + ' / '.join(tail[-3:])[-500:] + (out or '')[-200:])
+    return json.loads(out.strip().splitlines()[-1])
 
 
 def _read_mask(path):
@@ -726,7 +839,7 @@ def make(clip, start, end, at, this, not_this=None, in_front=None, progress=None
             jobs.append({'name': 'front', 'key': key, 'indices': list(range(count)), 'points': [list(map(float, p)) for p in in_front],
                          'labels': [1] * len(in_front), 'out': str(work / 'sam')})
         tick = time.perf_counter()
-        sam_report = _sam(raw, shape, jobs)
+        sam_report = _sam(raw, shape, jobs, seconds=end - start)
         stamp['follow_s'] = round(time.perf_counter() - tick, 1)
         key_mask = _read_mask(work / 'sam' / f'object_{key:05d}.png')
         if (key_mask > .5).sum() < 200:

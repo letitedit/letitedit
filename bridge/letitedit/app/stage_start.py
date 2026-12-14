@@ -28,6 +28,8 @@ GUIDES = {
     'review': ('edits', 'items', 'effects'),
 }
 MAX_BYTES = 512_000
+INLINE_READING_BYTES = MAX_BYTES * 3 // 4
+SUPPORT_SKILLS = ('letitedit-motion', 'letitedit-layers', 'letitedit-lighting', 'letitedit-broll', 'letitedit-shorts')
 END = '\n--- END COMPLETE STAGE START ---\n'
 
 # ------------------------------------------------------------------ routes (T331 P6d; T319's rule 2)
@@ -115,6 +117,7 @@ NOT_ATTACHED = {
     'letitedit-graphics/references/images.md': 'use:generated_picture: chosen mid-stage, pointer first',
     'letitedit-graphics/references/real-pictures.md': 'use:real_picture: chosen mid-stage, pointer first',
     'letitedit-graphics/references/fonts.md': 'use:fonts: chosen mid-stage, pointer first',
+    'letitedit-graphics/references/posts.md': 'use:post: chosen mid-stage, pointer first',
     'letitedit-layers/references/object-layer.md': 'use:object_layer: chosen mid-stage, pointer first',
     'letitedit-lighting/references/learn.md': 'learn: Learn runs never start here',
     # T364 (the owner's rule 2, the skills as checklists): every rule stays in its SKILL.md; each skill's manual holds the
@@ -823,7 +826,7 @@ NO_SKILL_TOOL = (
     'the files) and every skill the router or a fix needs. A tool reply that says its output was truncated is not '
     'complete: ask for less at a time or open the whole file it names before relying on it. ')
 AGY_READ = (
-    'REQUIRED READING, before any other work: the manuals that are not attached. This app takes messages under 180,000 '
+    'REQUIRED READING, before any other work: the manuals that are not attached. This app takes messages under {limit:,} '
     'bytes, so these are read with a call. Make every call listed, every part, and read each part IN FULL: they are as '
     'required as the attached ones. letitedit checks that each part arrived whole before it accepts this work.\n')
 
@@ -884,12 +887,13 @@ def _agy_rows(moved, root):
 
 def reading_text(rows):
     """The calls that read the manuals of these rows (a bundle's `reading`), as a message asks for them, or ''."""
+    from letitedit.app import antigravity_budget
     lines = []
     for name in dict.fromkeys(row['name'] for row in rows):
         of = [row for row in rows if row['name'] == name]
         lines.append(f'- {name} ({sum(row["bytes"] for row in of):,} bytes): {of[0]["call"]}' +
                      ''.join(f', then the same with @{row["part"]}' for row in of[1:]))
-    return AGY_READ + '\n'.join(lines) + '\n' if lines else ''
+    return AGY_READ.format(limit=antigravity_budget.PROMPT_LIMIT) + '\n'.join(lines) + '\n' if lines else ''
 
 
 def _agy_block(item):
@@ -981,6 +985,23 @@ def _agy_tools(items, moved, tools):
             'without saying so.\n')
 
 
+def _skill_reads(items, required):
+    """Budget only the installed instructions: 75% for bodies, 5% for framing and paths, 20% for the video.
+    Keep core, stage and explicitly requested skills inline. A supporting skill goes to a required whole-skill
+    read before work, never an excerpt. Only pointer-only manuals can give way after that."""
+    sizes = {name: len(body.encode('utf-8')) for name, body, _ in items}
+    total = sum(sizes.values())
+    calls = []
+    for skill in SUPPORT_SKILLS:
+        if total <= INLINE_READING_BYTES:
+            break
+        name = 'skill ' + skill
+        if name in sizes and skill not in required:
+            calls.append(name)
+            total -= sizes[name]
+    return calls, total, sizes
+
+
 def build(request, stage, project, *, ai='claude', handover=None, timeline=None, look=None,
           skills=(), evidence=(), input_record=None, lean=False, max_bytes=MAX_BYTES, root=CODE_ROOT,
           stop_after=None, end_turn_after=None, tools=None, by_step=False, step_from=None, sent=None, ahead=False):
@@ -989,7 +1010,9 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     timeline, when supplied, is the editor's complete authoritative live edit script (not a page).
     look is {id, settings, artifacts: [paths or {path, sha256}]}, as in a lean run.
     input_record is the person's staged Look-input JSON before it is kept beside the project.
-    max_bytes is the receiving client's actual UTF-8 message limit; overflow is an error.
+    max_bytes is an inclusive UTF-8 byte ceiling, not a model context size. MAX_BYTES is the fallback, matching
+    the editor's Claude and Codex stage starts. The headless runner passes its transport's START_BUNDLE_BYTES
+    when defined. Antigravity also requires fewer than antigravity_budget.PROMPT_LIMIT bytes per message.
     stage may be an AI phase id (phases.AI_PHASES); stop_after names the sub-step a preview of that phase ends at.
     end_turn_after names a sub-step after which the AI ends its turn and the phase's next step comes in the next
     message (the session runner's model switch under Auto routing, T331 P10).
@@ -1003,7 +1026,7 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     ahead (Antigravity): the caller sends result['ahead'], the manuals that don't fit, as messages of their own before
     this one, so that none of the work can start without them; without it they are left to calls (result['reading']).
     """
-    stages, _, guides, phase = _unit(stage)
+    stages, own, guides, phase = _unit(stage)
     if phase is not None and lean:
         raise IncompleteStart('Lean stage hand-offs and phases are separate runs; start one or the other.')
     if ai not in ('claude', 'codex', 'antigravity'):
@@ -1018,7 +1041,12 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
         max_bytes = min(max_bytes, antigravity_budget.PROMPT_LIMIT - 1)
     root, project = Path(root), Path(project)
     work = project.with_suffix('.letitedit')
-    brief = _json(work / 'brief.json') if (work / 'brief.json').exists() else {}
+    brief_path = work / 'brief.json'
+    if not brief_path.is_file():
+        brief_path = project.parent / 'brief.json'
+    from letitedit.timeline import asks
+    original_brief = _json(brief_path) if brief_path.is_file() else {}
+    brief = asks.for_review(original_brief, project)
     resolved = _look(request, brief, root, look)
     if not isinstance(resolved, dict) or not {'id', 'settings', 'artifacts'} <= resolved.keys() or \
             not isinstance(resolved['settings'], dict) or not isinstance(resolved['artifacts'], list):
@@ -1055,8 +1083,11 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
         carried = phase['carries']
     from letitedit.app import web_research
     for name in carried:
-        path = work / name
-        if path.is_file() and name == web_research.FILE:
+        path = brief_path if name == 'brief.json' else work / name
+        if name == 'brief.json' and brief != original_brief:
+            # A shared brief supplies requests only. Never attach a sibling cut's decisions.
+            attach(name, json.dumps(brief, ensure_ascii=False, indent=1))
+        elif path.is_file() and name == web_research.FILE:
             # what was found on the web, kept short however it was written (a chat may have saved a long one)
             text = web_research.capped(_bytes(path))
             if text.strip():
@@ -1140,6 +1171,7 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
         if 'finish' not in early and not phase_table._has_captions(phase_table.read_script(project)):
             kept.discard('letitedit-captions')
         later_names = [name for name in names if (name not in kept if sent is None else f'skill {name}' not in sent)]
+    reading_at = len(attachments)
     left_out = []
     for name in names:
         path = root / 'skills' / name / 'SKILL.md'
@@ -1153,6 +1185,13 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
                     left_out += left
                 continue
         file('skill ' + name, path, into=later if name in later_names else None)
+    if asks.studio(work):
+        # Studio has its own rule decisions. Remove the editor-only bullets from both full and scoped copies.
+        for group in (attachments, later):
+            for i, (title, text, path) in enumerate(group):
+                if title in ('skill letitedit', 'skill letitedit-gate'):
+                    text = re.sub(r'(?m)^- Editor New video only \(skip Studio jobs\)\..*\n(?:  .*\n)*\n?', '', text)
+                    group[i] = (title, text, path)
     scope_refs = {'substep': substep, 'scoped': scoped}
     attached_references = references(names, route['routes'], stages, root, switched, **scope_refs)
     if early:
@@ -1214,7 +1253,9 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
                         'says; do not stop merely because this startup names one stage.\n')
     head = (request + f'\n\n--- original request | sha256:{request_digest} | bytes:{len(request_bytes)} ---\n'
             + start_line + continuation +
-            'If you cannot continue on your own, start a plain line with "Blocked:" followed by the reason. '
+            'If the whole job cannot continue (no usable footage, no sign-in, a tool refuses), start a plain line '
+            'with "Blocked:" followed by the reason. One request that can\'t be met is not that: give its reason '
+            + ('' if asks.studio(work) else '(not_possible in brief.json\'s asks) ') + 'and go on. '
             'If you found a workaround, say what you did and keep going.\n'
             'The skills and inputs below are attached in full; read every required skill IN FULL before working. '
             'Do not re-load attached skills, references, the Look or these guide sections. '
@@ -1222,6 +1263,16 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
                'the Skill tool: the lead mode reference if not yet chosen, and every skill the router or a fix needs. ') +
             'A missing or cut attachment is a startup failure, never permission to skip it. '
             'The original request, brief, permissions and handover stand; never repeat completed stages.\n')
+    if 'log' in stages and not asks.studio(work):
+        head += ('In brief.json list every concrete ask from the person, one per id, even within a sentence. '
+                 'Keep exact lines, timing and subjects. Use "asks":[] if there are none.\n')
+    if 'asks' in brief:
+        head += ('Compare this cut and brief.json to the original request. Add missed clauses with a fresh id '
+                 'via letitedit_journal action=add, text=\'ask: {"id":"a2","text":"Ring the bell"}\'. '
+                 'Keep existing ids and wording. Update decisions with letitedit_journal '
+                 'action=add, text=\'ask: {"id":"a1","status":"placed","where":"0:04"}\' (format, length, style or file: '
+                 '"whole video") or give a reason '
+                 'for declined or not_possible. Leave later and hand-over work open.\n')
     if left_out:
         head += SCOPED_HEAD
     following = None
@@ -1258,6 +1309,17 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
             text += f'\n--- END {name} ---\n'
         return text + END, manifest
 
+    if not agy:
+        calls, inline_bytes, sizes = _skill_reads(attachments[reading_at:], set(own) | set(required))
+        if calls:
+            attachments = [item for item in attachments if item[0] not in calls]
+            left_out = [row for row in left_out if 'skill ' + row['skill'] not in calls]
+            head += ('Required skills NOT attached: read each IN FULL before any work, one call per skill. '
+                     'If the skill tool is off or a reply is cut, read the whole file shown with letitedit_stage_read. '
+                     'If any cannot be read in full, stop and report Blocked: with the reason.\n')
+            for name in calls:
+                skill = name[len('skill '):]
+                head += f'- letitedit_skill(sections=["{skill}"]) | {root / "skills" / skill / "SKILL.md"}\n'
     moved, required, before = [], [], []
     if agy:
         own = STAGE_SKILLS.get(stage) or ()
@@ -1289,9 +1351,10 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     left = []
     manuals = [rel for rel in attached_references if REFERENCES[rel].get('switch') and rel not in later_refs]
     share = SUBSTEP_MANUAL_SHARE if phase is not None and phase.get('noun') == 'sub-step' else MANUAL_SHARE
-    while not agy and manuals and len(payload) > max_bytes * share:
+    while not agy and manuals and (len(payload) > max_bytes * share or inline_bytes > INLINE_READING_BYTES):
         rel = manuals.pop()
         left.insert(0, rel)
+        inline_bytes -= sizes.get('reference ' + rel, 0)
         attachments = [item for item in attachments if item[0] != 'reference ' + rel]
         attached_references = [name for name in attached_references if name != rel]
         text, manifest = assemble(attachments)
@@ -1341,6 +1404,8 @@ def build(request, stage, project, *, ai='claude', handover=None, timeline=None,
     if agy:
         result.update(tool_profile=antigravity_budget.profile(stage), reading=required,
                       on_demand=[name for name, _, _ in moved], ahead=before)
+    elif calls:
+        result['on_demand'] = calls
     if left_out:
         result['left_out'] = left_out
     if phase is not None:
@@ -1476,6 +1541,8 @@ def _stage_file_entry(line):
         text = str(json.loads(line).get('text') or '')
     except (ValueError, AttributeError):
         return None
+    if text.startswith('ask:'):
+        return 'brief.json'
     match = STAGE_FILE_ENTRY.match(text)
     return match.group(1) + STAGE_FILE_EXT.get(match.group(1), '.json') if match else None
 

@@ -1400,13 +1400,17 @@ def bin(project, add=None, markers=None, remove=None, refuse=None):  # noqa: A00
     path = es._resolve(project)
     live = _live(path)
     read, source = {'state': 'saved'}, path
+    changing = bool(add or markers or remove)
     if live:     # the window as it is now, unsaved changes and the person's own markers included (T298)
         import letitedit.app.live_edit as live_edit
-        source, rev = live_edit.snapshot(live['instance_id'])
+        if changing:
+            source, expected = live_edit.marker_snapshot(live['instance_id'], path)
+            rev = expected['expected_revision']
+        else:
+            source, rev = live_edit.snapshot(live['instance_id'])
         read = live_edit.state_of(live, rev)
     proj = _Project(source)
     fps = proj.fps
-    changing = bool(add or markers or remove)
     result = {'project': str(path), 'fps': _r(fps, 4), 'read': read}
     if not changing:
         m, c, f = _read_bin(proj)
@@ -1432,7 +1436,7 @@ def bin(project, add=None, markers=None, remove=None, refuse=None):  # noqa: A00
             raise ValueError(why)
     if live and (c, f) == (bin_before, folders_before):
         # markers only: into the window as one undo step, nothing saved or reloaded (the editor's set_markers)
-        done = _bin_markers_live(path, live, proj, fps)
+        done = _bin_markers_live(path, live, proj, fps, expected)
         if done is not None:
             missing = sorted({x['file'] for x in c if x.get('file') and not Path(x['file']).exists()})
             result.update(markers=m, bin=c, folders=f, added=added, removed=removed, not_found=unmatched,
@@ -1484,7 +1488,7 @@ def retime_markers(project, retime, actor=None, saved_only=False):
     source = path
     if live:
         import letitedit.app.live_edit as live_edit
-        source = live_edit.snapshot(live['instance_id'])[0]
+        source, expected = live_edit.marker_snapshot(live['instance_id'], path)
     proj = _Project(source)
     fps = proj.fps
     moved, removed = _retime(proj, fps, *retime(_read_bin(proj)[0]))
@@ -1492,9 +1496,10 @@ def retime_markers(project, retime, actor=None, saved_only=False):
         return None
     if live:
         who = pj.actor(actor)
-        done = _bin_markers_live(path, live, proj, fps, actor=actor, label=f'{pj.label_prefix(who)}: {FOLLOW_LABEL}')
+        done = _bin_markers_live(path, live, proj, fps, expected, actor=actor, label=f'{pj.label_prefix(who)}: {FOLLOW_LABEL}')
         if done is not None:
-            return {'moved': moved, 'removed': removed, 'where': done.get('editor'), 'undo_label': done.get('undo_label')}
+            return {'moved': moved, 'removed': removed, 'where': done.get('editor'), 'undo_label': done.get('undo_label'),
+                    **({'warning': done['warning']} if 'warning' in done else {})}
         if live.get('modified'):
             return None                 # an older window build with unsaved changes: the markers stay where they are
         proj = _Project(path)           # an older window build: the saved file, as letitedit_bin writes it
@@ -1552,7 +1557,7 @@ def _retime(proj, fps, moves, remove):
     return moved, removed
 
 
-def _bin_markers_live(path, live, proj, fps, actor=None, label=None):
+def _bin_markers_live(path, live, proj, fps, expected, actor=None, label=None):
     """The timeline's marker list as `proj` has it, put into the open window as one undo step under the same edit
     lease as letitedit_timeline_apply (T298). Returns the reply's extra fields, or None when the window's build can't
     take markers (an older build: the caller writes the saved file as before). label: the undo step's name
@@ -1564,7 +1569,7 @@ def _bin_markers_live(path, live, proj, fps, actor=None, label=None):
     label = label or f'{pj.label_prefix(who)}: markers'
     try:
         with pj.writing(path, who) as lease:
-            got = live_edit.set_markers(live['instance_id'], rows, label)
+            got = live_edit.set_markers(live['instance_id'], rows, label, expected)
     except ValueError as exc:
         if "can't take markers" in str(exc):
             return None
@@ -1575,6 +1580,8 @@ def _bin_markers_live(path, live, proj, fps, actor=None, label=None):
     out = {'editor': f"markers went into the open letitedit window ({live['instance_id']}) as one undo step "
                      f"({label}); nothing was saved or reloaded", 'undo_label': label, 'lease': lease,
            'live': {'changed': bool((got or {}).get('changed', True)), 'markers': len(rows)}}
+    if 'expected_load' not in expected:
+        out['warning'] = live_edit.OLDER_MARKERS
     if saved.get('save_failed'):                    # said in the reply and the journal, never silent (T329)
         out.update(save_failed=saved['save_failed'], note=live_edit.save_note(saved))
     return out

@@ -6,6 +6,7 @@
 
 #include "letitedit/chat/aichatsettings.h"
 #include "letitedit/chat/aichatpanel.h"
+#include "letitedit/chat/aiplaces.h"
 #include "letitedit/mac/macwords.h"
 
 // The chat's settings file: <root>/chat/panel.json, or the file LETITEDIT_CHAT_SETTINGS names (a test window's own
@@ -348,16 +349,14 @@ QJsonObject aiChatSettings()
         if (best.isEmpty())
             best = QStandardPaths::findExecutable(QStringLiteral("codex"));
 #ifndef Q_OS_WIN
-        if (best.isEmpty()) // npm's per-user folder, often not on a desktop's PATH
-            best = QStandardPaths::findExecutable(QStringLiteral("codex"),
-                                                  {QDir::homePath() + QStringLiteral("/.local/bin"),
-                                                   QDir::homePath() + QStringLiteral("/.npm-global/bin")});
-#endif
 #ifdef Q_OS_MAC
-        if (best.isEmpty()) // Homebrew's, and the folder other installers use; an app opened from Finder has neither on PATH
+        const bool mac = true;
+#else
+        const bool mac = false;
+#endif
+        if (best.isEmpty()) // folders often not on a desktop's PATH, the Codex app's own copy on a Mac
             best = QStandardPaths::findExecutable(QStringLiteral("codex"),
-                                                  {QStringLiteral("/opt/homebrew/bin"),
-                                                   QStringLiteral("/usr/local/bin")});
+                                                  codexFolders(QDir::homePath(), mac));
 #endif
         s["codex"] = best;
     }

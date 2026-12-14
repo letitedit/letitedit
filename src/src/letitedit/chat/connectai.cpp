@@ -20,6 +20,7 @@
 #include "letitedit/airoot.h"
 #include "letitedit/chat/aichatpanel.h"
 #include "letitedit/chat/aichatsettings.h"
+#include "letitedit/chat/connecttest.h"
 #include "letitedit/letitedit.h"
 #include "mainwindow.h"
 #include "util.h"
@@ -123,10 +124,12 @@ bool anyAi()
     if (qEnvironmentVariableIsSet("LETITEDIT_QA")
         && QFileInfo::exists(qEnvironmentVariable("LETITEDIT_QA_NO_AI_FILE")))
         return false;
-    if (!qEnvironmentVariable("LETITEDIT_QA_MOCK_AI").isEmpty() || !claudeExe().isEmpty() || !codexExe().isEmpty())
+    if (!qEnvironmentVariable("LETITEDIT_QA_MOCK_AI").isEmpty())
         return true;
+    // An AI the person chose "Stop using in letitedit" for doesn't count, even when it is the only one on this PC:
+    // nothing is sent to it, and New video and the chat send the person here instead (#237).
     const QJsonObject settings = aiChatSettings();
-    for (const QString &id : aiConnectorIds()) {
+    for (const QString &id : aiEngineIds()) {
         if (aiEngineHere(settings, id))
             return true;
     }
@@ -516,7 +519,8 @@ Heard testConnector(const QString &engine, QProgressDialog *progress, const QEla
             if (line.contains("\"name\":\"mcp__letitedit__") || line.contains("\"name\": \"mcp__letitedit__"))
                 heard.usedTool = true;
             if (event.value("type").toString() == QLatin1String("result")) {
-                heard.answered = !event.value("is_error").toBool() && event.value("result").toString().contains(QLatin1String("READY"));
+                heard.answered = !event.value("is_error").toBool()
+                                 && saidReady(event.value("result").toString());
                 if (!heard.answered)
                     heard.printed = event.value("result").toString().toUtf8();
                 finished = true;
@@ -579,15 +583,9 @@ Heard testCodex(QProgressDialog *progress, const QElapsedTimer &clock)
         }
     }
     heard.printed = process.readAll();
-    for (const auto &line : heard.printed.split('\n')) {
-        const QJsonObject event = QJsonDocument::fromJson(line).object();
-        const QJsonObject item = event.value("item").toObject();
-        if (item.value("type").toString() == QLatin1String("mcp_tool_call"))
-            heard.usedTool = true;
-        if (item.value("type").toString() == QLatin1String("agent_message")
-            && item.value("text").toString().contains(QLatin1String("READY")))
-            heard.answered = true;
-    }
+    readCodexTest(heard.printed, &heard.usedTool, &heard.answered);
+    heard.answered = heard.answered && process.exitStatus() == QProcess::NormalExit
+                     && process.exitCode() == 0;
     return heard;
 }
 
@@ -611,21 +609,26 @@ Heard testClaude(QProgressDialog *progress)
     }
     // The same letitedit permission grant as the real chat. Without it, a
     // headless Claude test can report a healthy connection while every tool is denied.
-    leRun(claude,
-          QStringList{"-p", kAsk, "--mcp-config", config, "--strict-mcp-config", "--output-format", "stream-json",
-                      "--verbose", "--max-turns", "4", "--allowedTools", "mcp__letitedit__*"}
-              + aiClaudeLockdownArgs() + aiClaudeInstructionArgs() + aiClaudeChoiceArgs(aiChatSettings()),
-          progress,
-          &heard.printed,
-          240000);
-    for (const auto &line : heard.printed.split('\n')) {
-        if (line.contains("\"name\":\"mcp__letitedit__"))
-            heard.usedTool = true;
-        const QJsonObject event = QJsonDocument::fromJson(line).object();
-        if (event.value("type").toString() == QLatin1String("result") && !event.value("is_error").toBool()
-            && event.value("result").toString().contains(QLatin1String("READY")))
-            heard.answered = true;
-    }
+    const bool ran = leRun(claude,
+                           QStringList{"-p",
+                                       kAsk,
+                                       "--mcp-config",
+                                       config,
+                                       "--strict-mcp-config",
+                                       "--output-format",
+                                       "stream-json",
+                                       "--verbose",
+                                       "--max-turns",
+                                       "4",
+                                       "--allowedTools",
+                                       "mcp__letitedit__*"}
+                               + aiClaudeLockdownArgs() + aiClaudeInstructionArgs()
+                               + aiClaudeChoiceArgs(aiChatSettings()),
+                           progress,
+                           &heard.printed,
+                           240000);
+    readClaudeTest(heard.printed, &heard.usedTool, &heard.answered);
+    heard.answered = heard.answered && ran;
     if (!heard.answered && (heard.printed.contains("login") || heard.printed.contains("Invalid API key")))
         heard.stopped = QObject::tr("Claude Code is not signed in yet. Open a terminal, type claude, then type /login and finish in the browser; then test again.");
     return heard;
@@ -711,6 +714,12 @@ void refreshStatus(const QString &engine,
                      engine};
     if (models)
         args << QStringLiteral("--models");
+    // the copy this window shows is the one whose sign-in is read (the tools look in fewer places of their own)
+    const QString shown = engine == QLatin1String("claude")  ? claudeExe()
+                          : engine == QLatin1String("codex") ? codexExe()
+                                                             : QString();
+    if (!shown.isEmpty())
+        args << QStringLiteral("--program") << QDir::toNativeSeparators(shown);
     process->start(python(), args);
     process->closeWriteChannel();
 }

@@ -57,7 +57,7 @@ WHY_TIMEOUT_S = 20
 BOOKS_TIMEOUT_S = 60     # the books also read the asset library once for the licence notes
 NOTES_LAST = 12           # the run's own journal notes the hand-over quotes
 NOTE_CHARS = 400          # ... each cut to this length (journal.md has them whole)
-SKIP_NOTES = ('stage:', 'phase:', 'render:') + tuple(f'{name}:' for name in (
+SKIP_NOTES = ('stage:', 'phase:', 'render:', 'ask:') + tuple(f'{name}:' for name in (
     'brief', 'log', 'selects', 'story_plan', 'pickups', 'fine_pass', 'finish_pass', 'handover'))
 
 

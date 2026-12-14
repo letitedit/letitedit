@@ -6,13 +6,14 @@
 // request to the chat, and shows the stages the AI reports through bridge/learn_job.py. A New video started before the Look is
 // ready waits for it (a pending-video.json beside the job) and is sent by tick() when the Look is saved.
 
-#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/airoot.h"
+#include "letitedit/chat/aichatpanel.h"
 #include "letitedit/dialogs/sharelooks.h"
+#include "letitedit/home/setupfolder.h"
 #include "mainwindow.h"
 #include "settings.h"
-#include <QtWidgets>
 #include <algorithm>
+#include <QtWidgets>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #else
@@ -44,7 +45,11 @@ inline QString jobsFolder()
     const QString own = qEnvironmentVariable("LETITEDIT_LEARN_JOBS");
     if (!own.isEmpty())
         return QDir::cleanPath(own);
-    return QDir::cleanPath(QDir(Settings.videoProjectsFolder()).filePath(QStringLiteral("../Learning")));
+    return learnJobsFolder(aiWorkLocation(),
+                           Settings.appDataLocation(),
+                           qEnvironmentVariable("LETITEDIT_INSTANCE")
+                                   .startsWith(QStringLiteral("test-"))
+                               || qEnvironmentVariableIsSet("LETITEDIT_QA"));
 }
 
 // the usual time, measured once on this PC (tests/t128): about 11 minutes for one reference of under a minute

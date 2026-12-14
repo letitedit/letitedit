@@ -8,9 +8,7 @@ import subprocess
 import sys
 from letitedit.core import host  # noqa: E402
 
-VIDEO = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.mts', '.webm', '.mxf'}
-AUDIO = {'.wav', '.mp3', '.m4a', '.flac', '.aac', '.ogg'}
-PHOTO = {'.jpg', '.jpeg', '.png', '.heic', '.webp', '.bmp'}
+from letitedit.app.what_was_filmed import AUDIO, PHOTO, VIDEO  # noqa: E402,F401  (New video's one list)
 
 
 def orientation(width, height, rotation=0):

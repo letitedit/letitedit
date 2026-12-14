@@ -10,15 +10,18 @@
  */
 
 #include "letitedit/chat/aichatpanel.h"
+#include "dialogs/longuitask.h"
 #include "letitedit/chat/aichatsettings.h"
 #include "letitedit/chat/aicodexprobe.h"
 #include "letitedit/chat/newvideotools.h"
+#include "letitedit/chat/runnerstart.h"
 #include "letitedit/chat/stagesessionsline.h"
 #include "letitedit/mac/macwords.h"
 #include "letitedit/panels/mystyle.h"
 #include "letitedit/workspace/panelwheel.h"
 #include "util.h"
 #include <QComboBox>
+#include <QHash>
 
 #include <QStandardPaths>
 
@@ -358,32 +361,10 @@ static QString aiChatProjectKey(MainWindow *window)
                : QString();
 }
 
-static void aiChatSaveCurrent(AiChat *c)
+static QJsonObject aiChatCurrentRecord(AiChat *c)
 {
     if (c->chatId.isEmpty())
-        return;
-    QDir().mkpath(QFileInfo(aiChatHistoryPath()).absolutePath());
-    QLockFile lock(aiChatHistoryPath() + QStringLiteral(".lock"));
-    if (!lock.tryLock(500))
-        return;
-    // Other open editor windows may have added chats since this window loaded its list.
-    QFile existing(aiChatHistoryPath());
-    if (existing.open(QIODevice::ReadOnly))
-        for (const QJsonValue &v : QJsonDocument::fromJson(existing.readAll()).object().value("chats").toArray()) {
-            const QJsonObject disk = v.toObject();
-            bool found = false;
-            for (int i = 0; i < c->history.size(); ++i)
-                if (c->history[i].toObject().value("id") == disk.value("id")) {
-                    found = true;
-                    if (disk.value("id").toString() != c->chatId
-                        && disk.value("updated").toString() > c->history[i].toObject().value("updated").toString())
-                        c->history[i] = disk;
-                    break;
-                }
-            if (!found)
-                c->history.append(disk);
-        }
-    existing.close(); // Windows cannot replace an open history file when QSaveFile commits.
+        return {};
     QJsonArray messages;
     QString title;
     for (const AiChatBlock &b : c->blocks) {
@@ -411,20 +392,51 @@ static void aiChatSaveCurrent(AiChat *c)
         if (c->leanStages) // T294 (chat/ainewvideolean.h): only a lean run's record has it
             record["lean_stage_handoffs"] = aiLeanRecord(c);
     }
-    bool replaced = false;
-    for (int i = 0; i < c->history.size(); ++i) {
-        if (c->history[i].toObject().value("id").toString() == c->chatId) {
-            c->history[i] = record;
-            replaced = true;
-            break;
+    return record;
+}
+
+static void aiChatSaveCurrent(AiChat *chat, const QJsonObject &previous = {})
+{
+    if (chat->chatId.isEmpty())
+        return;
+    const QString path = aiChatHistoryPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QLockFile lock(path + QStringLiteral(".lock"));
+    const bool locked = lock.tryLock(500);
+    QJsonArray &history = chat->history;
+    QHash<QJsonValue, qsizetype> positions;
+    positions.reserve(history.size());
+    for (qsizetype index = history.size(); index > 0; --index)
+        positions.insert(history.at(index - 1).toObject().value("id"), index - 1);
+    const auto store = [&](const QJsonObject &record, bool fromDisk) {
+        const QJsonValue id = record.value("id");
+        const qsizetype index = positions.value(id, -1);
+        if (index < 0) {
+            positions.insert(id, history.size());
+            history.append(record);
+        } else if (!fromDisk
+                   || record.value("updated").toString()
+                          > history.at(index).toObject().value("updated").toString()) {
+            history[index] = record;
         }
+    };
+    // Other open editor windows may have added chats since this window loaded its list.
+    QFile existing(path);
+    if (locked && existing.open(QIODevice::ReadOnly)) {
+        const auto chats
+            = QJsonDocument::fromJson(existing.readAll()).object().value("chats").toArray();
+        existing.close(); // Windows cannot replace an open history file when QSaveFile commits.
+        for (const auto &value : chats)
+            store(value.toObject(), true);
     }
-    if (!replaced)
-        c->history.append(record);
-    QSaveFile f(aiChatHistoryPath());
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(QJsonObject{{"current", c->chatId}, {"chats", c->history}}).toJson());
-        f.commit();
+    if (!previous.isEmpty())
+        store(previous, false);
+    store(aiChatCurrentRecord(chat), false);
+    QSaveFile output(path);
+    if (locked && output.open(QIODevice::WriteOnly)) {
+        const QJsonObject data{{"current", chat->chatId}, {"chats", history}};
+        output.write(QJsonDocument(data).toJson());
+        output.commit();
     }
 }
 
@@ -483,7 +495,7 @@ static void aiChatLoadRecord(AiChat *c, const QJsonObject &record)
     c->lastPermission.clear();
 }
 
-static void aiChatNewRecord(AiChat *c, const QString &project)
+static void aiChatResetRecord(AiChat *c, const QString &project, const QJsonObject &settings)
 {
     c->carryAllowed = c->carryPending = c->carryStopped = c->carryHumanInput = false;
     if (c->carryBar)
@@ -491,7 +503,7 @@ static void aiChatNewRecord(AiChat *c, const QString &project)
     c->chatId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     c->projectKey = project;
     c->terminalWork.clear();
-    c->engine = aiChatEngineId(aiChatSettings());
+    c->engine = aiChatEngineId(settings);
     c->sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     c->sessionStarted = false;
     c->newVideoChat = false; // a chat the person starts keeps their own rules
@@ -516,7 +528,12 @@ static void aiChatNewRecord(AiChat *c, const QString &project)
     c->codexPending.clear();
     c->claudeChatAllowed.clear();
     c->lastPermission.clear();
-    aiChatSaveCurrent(c);
+}
+
+static void aiChatNewRecord(AiChat *chat, const QString &project)
+{
+    aiChatResetRecord(chat, project, aiChatSettings());
+    aiChatSaveCurrent(chat);
 }
 
 static void aiChatLoadHistory(AiChat *c)
@@ -2043,7 +2060,14 @@ static bool aiChatCanTake(AiChat *c, MainWindow *window, bool autonomousNewVideo
             ConnectAi::show(window);
         if (!ConnectAi::anyAi()) {
             const QString broken = ConnectAi::anyMissingWords();
-            c->refusal = broken.isEmpty() ? QStringLiteral("No AI is set up yet. Use Menu > AI > Connect Your AI.") : broken;
+            const bool stopped = !aiChatRawSettings().value("ais_off").toArray().isEmpty();
+            c->refusal
+                = !broken.isEmpty() ? broken
+                  : stopped
+                      ? QStringLiteral(
+                          "Every AI on this PC is set to \u201cStop using in letitedit\u201d. Turn "
+                          "one back on in Menu > AI > Connect Your AI.")
+                      : QStringLiteral("No AI is set up yet. Use Menu > AI > Connect Your AI.");
             c->status->setText(c->refusal);
             return false;
         }
@@ -2069,8 +2093,9 @@ static QString aiChatStartNewVideoRun(AiChat *c, MainWindow *window, QString mes
         aiTerminalStop(c);
     else if (c->proc)
         aiChatStopClaude(c);
-    aiChatSaveCurrent(c);
-    aiChatNewRecord(c, c->projectKey);
+    const QJsonObject previous = aiChatCurrentRecord(c);
+    const QJsonObject settings = aiChatSettings();
+    aiChatResetRecord(c, c->projectKey, settings);
     c->autonomousNewVideo = true;
     const QString learnJob = window->property("letitedit:learnJob").toString();
     c->autonomousWriteDir = learnJob.isEmpty()
@@ -2085,9 +2110,9 @@ static QString aiChatStartNewVideoRun(AiChat *c, MainWindow *window, QString mes
     c->limitWaits = 0;
     aiChatLimitClear(c);
     c->carryStarted = QDateTime::currentMSecsSinceEpoch();
-    c->carryEngine = aiChatEngineId(aiChatSettings());
-    c->carryModel = aiChatSettings().value(aiChatModelKeyOf(c->carryEngine)).toString();
-    c->carryEffort = aiChatSettings().value(aiChatEffortKeyOf(c->carryEngine)).toString();
+    c->carryEngine = c->engine;
+    c->carryModel = settings.value(aiChatModelKeyOf(c->carryEngine)).toString();
+    c->carryEffort = settings.value(aiChatEffortKeyOf(c->carryEngine)).toString();
     // T194: one conversation per stage when letitedit starts the AI itself (not a connector) for a video that isn't
     // Turbo: the request asks for a hand-over after each big stage (letitedit-firstcut FIRST-1s), and the carry-on
     // check starts the next stage in a fresh session (aiNewVideoFreshSession). A long conversation re-reads all of
@@ -2104,7 +2129,7 @@ static QString aiChatStartNewVideoRun(AiChat *c, MainWindow *window, QString mes
     aiLeanStart(c);
     if (c->carryBar)
         c->carryBar->hide();
-    aiChatSaveCurrent(c);
+    aiChatSaveCurrent(c, previous);
     return message;
 }
 
@@ -3806,6 +3831,7 @@ static void aiChatBuildConversation(AiChat *c, QWidget *panel)
 static QPushButton *aiChatBuildInput(AiChat *c, QWidget *panel, const QString &engineName)
 {
     c->input = new QPlainTextEdit(panel);
+    c->input->setProperty(LongUiTask::kTypingWhileWaiting, true);
     c->input->setObjectName(QStringLiteral("aiChatInput"));
     QObject::connect(c->input, &QPlainTextEdit::textChanged, c->dock, [c]() {
         if (c->autonomousNewVideo && !c->input->toPlainText().isEmpty())

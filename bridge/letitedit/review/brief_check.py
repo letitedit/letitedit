@@ -6,6 +6,7 @@ Brief fields this reads (all optional; the letitedit router's brief.json plus th
   goal, genre or mode, audience, tone, desired_response   editorial, reported for the reviewer
   deliverables: [{kind: short|long, target_s, tolerance}] length within tolerance seconds (tolerance_s also accepted),
                                                         else +/- max(5% of target, 2 s)
+  asks: [{id, text, status, where or reason}]            editor decisions, checked separately from hard wishes
   required_lines: ["line", {"line": ...}]               literal speech requirements
   must_keep: [{"line": ...}, {"source": file, "from": s, "to": s}, ...]
     bare strings retain literal checking unless the original request identifies them as editorial prose
@@ -57,6 +58,11 @@ def _journal_brief_time(journal):
 
 
 def load(brief=None, project=None):
+    from letitedit.timeline import asks
+    return asks.for_review(_load(brief, project), project)
+
+
+def _load(brief=None, project=None):
     """The brief as a dict: a dict, JSON text, a brief.json path, brief.json next to the project, or the newest
     project-journal note that is a brief (JSON with goal/deliverables/required_lines, optionally after 'brief:')."""
     if isinstance(brief, dict):
@@ -889,7 +895,7 @@ def _check_ending(brief, used, duration_s, add, cues, tail_from, hear):
 
 def check(brief, cues, duration_s=None, kind=None, timeline=None, captions=None, editor_words=None, written_from=None,
           fps=30.0, said=None, deaf=None, said_complete=False, transcript_ran=True, drawn=(), drawn_uncertain=False,
-          requested_from=None):
+          requested_from=None, project=None):
     """brief: dict. cues: the render's transcript [(start_s, end_s, text)]. duration_s/kind: of the render.
     timeline: a timeline_model.Timeline of the project (for source-range requirements and narration), or None.
     captions: captions drawn into the video (also checked for spelling of spoken claims), or None.
@@ -978,5 +984,15 @@ def check(brief, cues, duration_s=None, kind=None, timeline=None, captions=None,
         if brief.get(key):
             add('editorial', f"{key}: {brief[key]}", 'unknown', why='editorial: the reviewer must judge it')
 
+    # Code can check a location. The reviewer judges what actually happens there.
+    # An explained omission never clears a separate hard requirement.
+    from letitedit.timeline import asks
+    decisions = asks.placements(asks.for_review(brief, project), duration_s, project)
+    for item in decisions:
+        if item.get('problem'):
+            add('ask', f"{item['id']} {item['text']}".strip(), 'fail', why=item['problem'])
+
     counts = {s: sum(1 for r in reqs if r['state'] == s) for s in ('pass', 'fail', 'unknown')}
-    return {'requirements': reqs, 'counts': counts, **({'unheard': hear.unheard} if hear.unheard else {})}
+    return {'requirements': reqs, 'counts': counts, **({'unheard': hear.unheard} if hear.unheard else {}),
+            **({'asks': decisions} if decisions else {}),
+            **({'ask_project': Path(project).name} if decisions and project else {})}

@@ -37,7 +37,7 @@ from letitedit.timeline.edit_script_transitions import (  # noqa: E402,F401
 )
 # reading a project as an edit script with stable ids, with the track, master and caption readers it uses
 from letitedit.timeline.edit_script_reading import (  # noqa: E402,F401
-    _ids_for, item_view, read, reading_as, _resolve, CAPTION_STYLE_KEYS, _track_volume_filter, _mix_for, _track_filters,
+    _ids_for, _plays, item_view, read, reading_as, _resolve, CAPTION_STYLE_KEYS, _track_volume_filter, _mix_for, _track_filters,
     _track_fx, _track_audio, MASTER_SKIP, FLATTEN_ROLE, _master_filters, _describe_master, _master_view,
     _master_effects, _caption_burns, _geom_offset, compact, only_ids, in_range, page, COMPACT_AUTO,
     COMPACT_PAGE
@@ -935,7 +935,7 @@ def doc_frames(doc):
                 if b is None:
                     src = doc.elements.get(e.get('producer'))
                     b = (tm.clock_to_frames(src.get('out'), doc.fps) or 0) if src is not None else a
-                pos += b - a + 1
+                pos += (b - a + 1) * _plays(e)
         best = max(best, pos)
     return best
 
@@ -1015,7 +1015,7 @@ def _compile_item(doc, item, base_items, used, fps, track_fx=()):
             raise ValueError(f'{iid}: raw item without an original')
         e, prod, view = base
         entry = copy.deepcopy(e)
-        return entry, (doc.f(e.get('out')) - (doc.f(e.get('in')) or 0) + 1)
+        return entry, (doc.f(e.get('out')) - (doc.f(e.get('in')) or 0) + 1) * _plays(e)
     if 'graphic' in item:
         return _compile_graphic(doc, item, base_items, used, fps)
     if 'freeze' in item:
@@ -1076,8 +1076,15 @@ def _compile_item(doc, item, base_items, used, fps, track_fx=()):
         else:
             raise ValueError(f'{iid or item.get("clip")}: out point {to_seconds(item.get("out", 0)):.3f}s is past the end of '
                              f'the source ({plen / fps:.3f}s)')
-    entry = ET.Element('entry', {'producer': prod.get('id'), 'in': tm_clock(a, fps), 'out': tm_clock(b, fps)})
-    return entry, n
+    # Groups, cut filters and repeat belong to the entry. A producer can be
+    # cloned for another cut of the same source, so always remap its reference.
+    keep_cut = same_source and iid == base[2].get('id')
+    entry = copy.deepcopy(base[0]) if keep_cut else ET.Element('entry')
+    entry.set('producer', prod.get('id'))
+    if not keep_cut or not unchanged or b != b0:
+        entry.set('in', tm_clock(a, fps))
+        entry.set('out', tm_clock(b, fps))
+    return entry, n * _plays(entry)
 
 
 def _compile_scene(doc, item, base, used, fps):
@@ -2253,6 +2260,11 @@ LATE_OPS = ('score', 'level', 'declick', 'popups')
 SPLIT_OPS = ('split_edit',)
 
 
+def guard_framing(before, after):
+    import letitedit.looks.fx as fx
+    return fx.guard_framing(before, after)
+
+
 def edit(before, ops):
     """Apply edits by id to a copy of the script `before`: ops in order, then (when the main picture track changed)
     other tracks and captions move with their picture, then split edits (J/L cuts) are made and every split edit is
@@ -2269,6 +2281,8 @@ def edit(before, ops):
     late = [o for o in ops if is_late(o)]
     after = apply_ops(copy.deepcopy(before), early)
     notes = []
+    if any(o.get('effects') or o.get('add') or (o['op'] == 'insert' and o['item'].get('effects')) for o in early):
+        notes += guard_framing(before, after)
     main_b, main_a = main_track(before), main_track(after)
     sig = lambda t: [(x.get('clip'), x.get('in'), x.get('out'), x.get('speed'), x.get('gap'), x.get('len'),
                       str(x.get('transition'))) for x in t['items']] if t else []
@@ -2305,13 +2319,20 @@ def edit(before, ops):
     return after, notes
 
 
+def resolve_project(project):
+    """The timeline file a project names (a .mlt path, or an episode/cut folder's timeline)."""
+    return _resolve(project)
+
+
 def apply_changes(project, ops=None, script=None, keep_history=True, force=False, actor=None, label=None,
-                  lease_s=None, wait_s=None, journal=True):
+                  lease_s=None, wait_s=None, journal=True, expected_hash=None):
     """Apply a full script or edits-by-id to a saved project. Keeps a history copy for undo.
     When edits change the main picture track, the other tracks and captions follow their picture (resync).
     The write holds the project's edit lease for `actor` (project_journal.take: refused while another actor's lease
     is unexpired after wait_s; the lease then runs lease_s more seconds), refuses changes to tracks owned by another
     actor, and adds a journal entry.
+    expected_hash: the saved file's hash (file_hash) the changes were worked out on; checked under the lease, so a file
+    saved in between is refused (Conflict), never written over (#191).
     Returns {'project', 'history', 'changes', 'notes', 'lease'}."""
     import letitedit.timeline.project_journal as pj
     path = _resolve(project)
@@ -2319,6 +2340,9 @@ def apply_changes(project, ops=None, script=None, keep_history=True, force=False
     requests = pj.owner_requests(ops) if script is None else []
     import letitedit.looks.project_look as project_look
     with pj.writing(path, who, lease_s, wait_s) as lease:
+        if expected_hash is not None and file_hash(path) != expected_hash:
+            raise Conflict(f'{path.name} was saved again since these changes were worked out on it; nothing was '
+                           'written: read it again')
         before = read(path)
         if journal:
             project_look.note_hand_edits(path, script=before)     # the person's own edits since the AI's last
@@ -2329,7 +2353,8 @@ def apply_changes(project, ops=None, script=None, keep_history=True, force=False
             script['base'] = before['base']
         else:
             import letitedit.timeline.split_edit as split_edit
-            notes = split_edit.refresh(script)      # a whole script sent back: its split edits follow its picture
+            notes = guard_framing(before, script)
+            notes += split_edit.refresh(script)      # a whole script sent back: its split edits follow its picture
             from letitedit.looks import caption_timing, sound_targets
             notes += caption_timing.follow_words(before, script)
             notes += sound_targets.follow_captions(before, script)

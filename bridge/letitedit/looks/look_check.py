@@ -566,6 +566,13 @@ def _check_broll(name, status, entry, ids, script, requirements, video, problems
 def _check_caption_contrast(name, status, kit_result, project, entry, revision, findings, look_measured, timeline, problems, requirements, script, video, video_hash):
     """Check caption measurements and colour choice for this project and export."""
     if name == 'captions' and status == 'placed' and kit_result is None:
+        import letitedit.looks.caption_colour as caption_colour
+        rendered = caption_colour.measure_rendered(project, script, video, video_hash, requirements,
+                                                   entry.get('items', []))
+        if rendered:
+            if not rendered['passed']:
+                (timeline if video or look_measured else problems).append(rendered['reason'])
+            return {**entry, 'contrast': rendered}
         measured = caption_measurement(project, entry.get('contrast') or {}, revision)
         entry = {**entry, 'contrast': measured}
         for finding in measured.get('minor_findings', []):
@@ -581,7 +588,6 @@ def _check_caption_contrast(name, status, kit_result, project, entry, revision, 
                                                              + caption_failures(measured))
         policy = json.dumps(requirements).lower()
         if 'inverted-then-white' in policy or 'inverted_then_white' in policy:
-            import letitedit.looks.caption_colour as caption_colour
             choice = caption_colour.choice_status(project, script)
             if not choice['passed']:
                 timeline.append(choice['reason'])

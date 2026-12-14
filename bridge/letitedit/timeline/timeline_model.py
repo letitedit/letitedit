@@ -35,7 +35,7 @@ UNAVAILABLE = '<unavailable '
 # date count and a file written again with the same bytes doesn't; a bigger one (footage) by its size and date, as
 # before (reading gigabytes of footage at every export would cost more than it saves). A value that looks like a file
 # and isn't one is marked missing, so the file appearing later counts too; one that can't be read is marked so it
-# matches nothing (fail closed). Digests are kept for the process by path, size and date (_DIGESTS).
+# matches nothing (fail closed). Digests are kept for the process in _DIGESTS.
 CONTENT_HASH_BYTES = 20 * 1024 * 1024
 _DIGESTS = {}
 _DIGESTS_KEPT = 4096
@@ -44,7 +44,10 @@ _EXTENSION = re.compile(r'\.[A-Za-z][A-Za-z0-9]{0,7}$')
 
 
 def _content_digest(path, st):
-    key = (path, st.st_size, st.st_mtime_ns)
+    # A save can replace the file and preserve its size and modification time. File identity
+    # catches replacements, and POSIX change time catches in-place writes with restored dates.
+    # These invalidate the memo only. The range key still uses the bytes alone.
+    key = (path, st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino, st.st_ctime_ns)
     found = _DIGESTS.get(key)
     if found is None:
         h = hashlib.sha256()
@@ -208,6 +211,114 @@ def property_value(prop):
 
 def props(elem):
     return {p.get('name'): property_value(p) for p in elem.findall('property')}
+
+
+# MLT keyframes start with a frame number or clock and an optional interpolation marker.
+_KEYFRAME = re.compile(r'^\s*[+-]?\d[\d:;.,]*[|~$\-a-zA-D]?\s*=')
+
+
+# Effects on a track or on the whole video, for the reuse keys (range_fingerprint). A STEADY effect's output at a frame
+# depends only on that frame's input and its settings, never on where the frame is on the clock, so its bounds count only
+# where they meet the piece. Any other service (unknown, random grain or film damage, plugins with a time input) keeps
+# its place on the clock, as keyframes and timed text do: a wrong guess there costs a render, never a wrong piece.
+_STEADY = frozenset({
+    'brightness', 'lift_gamma_gain', 'gamma', 'invert', 'greyscale', 'sepia', 'mirror', 'threshold', 'chroma',
+    'chroma_hold', 'vignette', 'crop', 'qtcrop', 'affine', 'mask_start', 'mask_apply', 'spot_remover', 'subtitle',
+    'frei0r.premultiply', 'frei0r.cairoblend', 'frei0r.alphaspot', 'frei0r.spillsupress',
+    'avfilter.lut3d', 'avfilter.eq', 'avfilter.curves', 'avfilter.colorbalance', 'avfilter.deband', 'avfilter.drawbox',
+    'avfilter.v360', 'avfilter.hue', 'volume', 'panner', 'mono', 'channelcopy', 'audiomap', 'audiolevel', 'loudness'})
+# What an effect changes: the sound only, the picture only, or (unknown) both. Picture keys leave sound-only effects
+# out and sound keys picture-only ones, unless the picture is drawn from the sound (_FROM_SOUND: a waveform, a
+# spectrum, a dance or light show), which sees every sound effect before it.
+_SOUND_ONLY = frozenset({'volume', 'panner', 'mono', 'channelcopy', 'audiomap', 'audiolevel', 'audioseam', 'loudness',
+                         'dynamic_loudness', 'normalize', 'compressor', 'sox', 'avfilter.adeclip', 'avfilter.afftdn',
+                         'avfilter.anlmdn', 'avfilter.acompressor', 'avfilter.alimiter', 'avfilter.agate',
+                         'avfilter.highpass', 'avfilter.lowpass', 'avfilter.equalizer', 'avfilter.loudnorm',
+                         'avfilter.dynaudnorm', 'avfilter.deesser'})
+_SOUND_PREFIXES = ('sox.', 'ladspa.', 'lv2.', 'vst2.')
+_PICTURE_ONLY = frozenset({
+    'brightness', 'lift_gamma_gain', 'gamma', 'invert', 'greyscale', 'sepia', 'mirror', 'threshold', 'chroma',
+    'chroma_hold', 'vignette', 'crop', 'qtcrop', 'affine', 'mask_start', 'mask_apply', 'spot_remover', 'subtitle',
+    'dynamictext', 'qtext', 'gpstext', 'timer', 'grain', 'oldfilm', 'charcoal', 'rotoscoping', 'shape', 'luma',
+    'qtblend', 'pillar_echo', 'resize', 'rescale', 'avfilter.lut3d', 'avfilter.eq', 'avfilter.curves',
+    'avfilter.colorbalance', 'avfilter.deband', 'avfilter.drawbox', 'avfilter.v360', 'avfilter.hue'})
+_PICTURE_PREFIXES = ('frei0r.', 'movit.', 'opencv.', 'glsl.')
+_FROM_SOUND = re.compile(r'audio|spectrum|wave|dance|lightshow', re.I)
+_NUMBER = re.compile(r'\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*')
+# Dynamic text: the keywords that name the file or its metadata draw the same at every frame; any other (#timecode#,
+# #frame#, #frame+1#, #smpte_df#, #smpte_ndf#, ones added later) may read the frame's place on the clock.
+_TEXT_KEYWORD = re.compile(r'#([^#\s]+)#')
+_STEADY_TEXT = re.compile(r'resource|filename|basename|meta\..+')
+# An affine (Size, Position & Rotate) adds rotate_* and shear_* times the frame's position; fix_* are fixed angles.
+_AFFINE_MOTION = re.compile(r'(?:transition\.)?(?:rotate|shear)_[xyz]')
+# The ffmpeg filters on _STEADY: their settings are numbers (some take formulas of t, n or pos: av.eval=frame), except
+# these, which ffmpeg never evaluates as formulas (a file, a colour, a curve's points, a projection's name)
+_AV_WORDS = {
+    'avfilter.lut3d': {'av.file', 'av.interp', 'av.clut'},
+    'avfilter.curves': {'av.preset', 'av.master', 'av.m', 'av.red', 'av.r', 'av.green', 'av.g', 'av.blue', 'av.b',
+                        'av.all', 'av.psfile', 'av.interp'},
+    'avfilter.v360': {'av.input', 'av.output', 'av.interp', 'av.in_stereo', 'av.out_stereo', 'av.in_forder',
+                      'av.out_forder', 'av.in_frot', 'av.out_frot', 'av.in_trans', 'av.out_trans', 'av.h_flip',
+                      'av.v_flip', 'av.d_flip', 'av.ih_flip', 'av.iv_flip', 'av.alpha_mask', 'av.reset_rot'},
+    'avfilter.drawbox': {'av.color', 'av.c', 'av.replace'},
+    'avfilter.eq': {'av.eval'},
+    'avfilter.deband': {'av.blur', 'av.coupling'},
+    'avfilter.colorbalance': {'av.pl'},
+}
+
+
+def _media_of(service):
+    """'sound', 'picture', or None (both, or not known) for an effect's service."""
+    if service in _SOUND_ONLY or service.startswith(_SOUND_PREFIXES):
+        return 'sound'
+    if service in _PICTURE_ONLY or service.startswith(_PICTURE_PREFIXES):
+        return 'picture'
+    return None
+
+
+def _changes_over_time(settings):
+    """Whether an effect's output may depend on where the frame is on its clock (bounds aside): a service counts as
+    steady only when it is on _STEADY and its settings prove it (no keyframes, no clock keyword in its text, no
+    affine spin or shear, no ffmpeg formula, a mask's own filter steady too). Anything else keeps its place."""
+    service = settings.get('mlt_service') or ''
+    if any(_KEYFRAME.match(v) for k, v in settings.items() if k not in VOLATILE and k not in ('in', 'out')):
+        return True
+    if service in ('dynamictext', 'qtext'):
+        words = _TEXT_KEYWORD.findall(settings.get('argument', '#timecode#'))
+        return any(not _STEADY_TEXT.fullmatch(word) for word in words)
+    if service not in _STEADY:
+        return True
+    if service == 'mask_start':                     # a mask runs the filter it names: steady only when that one is
+        inner = {k[len('filter.'):]: v for k, v in settings.items() if k.startswith('filter.')}
+        return _changes_over_time({**inner, 'mlt_service': settings.get('filter') or ''})
+    if service == 'affine':
+        return any(_AFFINE_MOTION.fullmatch(k) and not (_NUMBER.fullmatch(v) and float(v) == 0)
+                   for k, v in settings.items())
+    if service.startswith('avfilter.'):             # numbers, or words ffmpeg never evaluates (never 90*t, n*2, ...)
+        words = _AV_WORDS.get(service, set())
+        return not all(_NUMBER.fullmatch(v) or k in words for k, v in settings.items() if k.startswith('av.'))
+    return False
+
+
+def _without_bounds(effect):
+    """The effect without its in and out (attributes or properties); the element itself when it has none."""
+    if not any(k in effect.attrib for k in ('in', 'out')) and not any(
+            c.tag == 'property' and c.get('name') in ('in', 'out') for c in effect):
+        return effect
+    clone = ET.Element(effect.tag, {k: v for k, v in effect.attrib.items() if k not in ('in', 'out')})
+    clone.extend(c for c in effect if not (c.tag == 'property' and c.get('name') in ('in', 'out')))
+    return clone
+
+
+def _uses_timeline_clock(effect, settings):
+    if settings.get('always_active') != '1' and any(k in effect.attrib or k in settings for k in ('in', 'out')):
+        return True
+    service = settings.get('mlt_service')
+    if service == 'timer':
+        return True
+    if service == 'dynamictext' and re.search(r'#(?:frame|timecode|smpte_ndf)#', settings.get('argument', '#timecode#')):
+        return True
+    return any(_KEYFRAME.match(v) for k, v in settings.items() if k not in VOLATILE)
 
 
 def parse_srt(text):
@@ -479,20 +590,77 @@ class Timeline:
             out += sorted(properties) + children
         return '|'.join(out)
 
-    def range_fingerprint(self, a, b, video=True, audio=False, visible_only=False, stable=False):
+    def _effect_place(self, effect, settings, a, b):
+        """Where a track or whole-video effect meets frames [a, b), relative to a, for the reuse key: None when it has
+        no bounds and is steady (nothing to add), 'outside' when it draws none of these frames, else a tuple. A steady
+        effect gives only the part of the piece it covers; one that changes over time gives its start against a and
+        its length (an animation can count from either end); a whole-video caption filter its own start (where its
+        cues' clock begins). Bounds the engine can't read keep the raw text and the piece's place (fail safe)."""
+        bounded = settings.get('always_active') != '1' and any(k in effect.attrib or k in settings for k in ('in', 'out'))
+        timed = _changes_over_time(settings)
+        if not bounded:
+            return ('clock', a, self.frames) if timed else None
+        try:
+            start = clock_to_frames(effect.get('in', settings.get('in')), self.fps) or 0
+            last = clock_to_frames(effect.get('out', settings.get('out')), self.fps)
+        except ValueError:
+            return ('raw', effect.get('in', settings.get('in')), effect.get('out', settings.get('out')), a)
+        end = None if last is None else last + 1
+        if start >= b or (end is not None and end <= a):
+            return 'outside'
+        if timed:
+            return ('from', start - a, 'length', None if end is None else end - start, self.frames if end is None else 0)
+        covered = (max(start, a) - a, (b if end is None else min(end, b)) - a)
+        place = ('covers',) if covered == (0, b - a) else ('part',) + covered
+        if settings.get('mlt_service') == 'subtitle':
+            place += ('starts', start)
+        return place
+
+    def _left_out(self, settings, media):
+        """Whether a key for `media` ('picture', 'sound' or None) leaves this track or whole-video effect out."""
+        kind = _media_of(settings.get('mlt_service') or '')
+        if media == 'sound':
+            return kind == 'picture'
+        return media == 'picture' and kind == 'sound' and not self._sound_drawn()
+
+    def _sound_drawn(self):
+        """Whether any effect draws a picture from the sound (a waveform, a spectrum): picture keys then keep the
+        sound effects."""
+        if not hasattr(self, '_from_sound'):
+            self._from_sound = any(_FROM_SOUND.search(service := (props(f).get('mlt_service') or ''))
+                                   and _media_of(service) != 'sound' for f in self.root.iter('filter'))
+        return self._from_sound
+
+    def range_fingerprint(self, a, b, video=True, audio=False, visible_only=False, stable=False, media=None):
         """Hash of everything that can affect frames [a, b) relative to a. Shifting a whole section in time keeps
-        its fingerprint, so re-rendering after an earlier insert/delete reuses the cache. visible_only leaves out the
+        its fingerprint unless a track or timeline effect depends on the absolute frame. visible_only leaves out the
         out point of a clip that goes on past b (it draws none of these frames), so trimming the end of a long overlay
-        changes only the range it ends in. stable: see canon (the rendered playback preview's keys)."""
+        changes only the range it ends in. stable: see canon (the rendered playback preview's keys).
+        A track or whole-video effect counts where it meets the piece (_effect_place): a cut after a piece that only
+        moves a covering effect's end keeps the piece's key. media: 'picture' leaves sound-only effects out (unless
+        a picture is drawn from the sound) and 'sound' picture-only effects and burned captions; None counts all."""
         h = hashlib.sha256()
         h.update(repr(sorted(self.profile.items())).encode())
         h.update(f'len={b - a}'.encode())
+        timed = False
         for t in self.tracks:
             if t.kind == 'audio' and not audio:
                 continue
             if t.kind == 'video' and not video:
                 continue
             h.update(f'track:{t.kind}:{t.hide}:{t.index}'.encode())
+            # Only the playlist's own filters. Its entries are scoped to this range below.
+            for effect in t.elem.findall('filter'):
+                settings = props(effect)
+                if self._left_out(settings, media):
+                    continue
+                place = self._effect_place(effect, settings, a, b)
+                if place == 'outside':
+                    continue
+                h.update((_ESCAPE + 't{' + self.canon(_without_bounds(effect), stable=stable) + '}').encode(
+                    'utf-8', 'replace'))
+                if place is not None:
+                    h.update(repr(('place', place)).encode())
             for it in t.items:
                 if it.end <= a or it.start >= b:
                     continue
@@ -508,15 +676,29 @@ class Timeline:
         # transitions between tracks (compositing) and timeline-level filters
         for tr in self.main.findall('transition'):
             h.update(self.canon(tr, stable=stable).encode())
-        for fp in self.burn_filters + self.master_filters:
-            h.update(repr(sorted((k, v) for k, v in fp.items() if k not in VOLATILE)).encode())
+            timed = timed or _uses_timeline_clock(tr, props(tr))
+        # Preserve the existing property and file keys, in application order, with bounds
+        # attached to the effect they control. Feed text still counts only per burned cue.
+        for effect in self.main.findall('filter'):
+            fp = props(effect)
+            if fp.get('mlt_service') == 'subtitle_feed' or self._left_out(fp, media):
+                continue
+            place = self._effect_place(effect, fp, a, b)
+            if place == 'outside':
+                continue
+            if place is not None:
+                h.update(repr(('place', place)).encode())
+            h.update(repr(sorted((k, v) for k, v in fp.items()
+                                 if k not in VOLATILE and (place is None or k not in ('in', 'out')))).encode())
             # the files they read (a look-up table on the whole video, a captions file), only when they name any
             marks = [f'{_name(k)}{m}' for k, v in sorted(fp.items()) if k not in VOLATILE and (m := self.file_mark(v))]
             if marks:
                 h.update(('#files:' + '|'.join(marks)).encode('utf-8', 'replace'))
+        if timed:
+            h.update(f'position:{a}'.encode())
         # only subtitles a burn filter draws: a feed for upload alone never reaches the picture, and counting it made a
         # subtitle re-timing change every chunk, so the whole video rendered again
-        burned = {fp.get('feed', 'Subtitles') for fp in self.burn_filters}
+        burned = {fp.get('feed', 'Subtitles') for fp in self.burn_filters} if media != 'sound' else set()
         for feed, cues in sorted(self.subtitle_feeds.items()):
             if feed not in burned:
                 continue

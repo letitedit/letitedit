@@ -204,6 +204,7 @@ QWidget *NewVideoDialog::footageBrowser(QWidget *parent)
         if (m_noFootage && !m_folder->text().trimmed().isEmpty())
             m_useFootageButton->setChecked(true); // typing or picking a folder means there is footage
         m_selectedFiles.clear();
+        m_selectionLost = false;
         if (m_useOneNow)
             m_useOneNow->setEnabled(false);
         markDrive();
@@ -252,6 +253,7 @@ QWidget *NewVideoDialog::footageBrowser(QWidget *parent)
     m_media->setMinimumWidth(260);
     connect(m_media, &QTreeWidget::itemSelectionChanged, this, [this]() {
         m_selectedFiles.clear();
+        m_selectionLost = false;
         for (int i = 0; i < m_media->topLevelItemCount(); ++i) {
             auto row = m_media->topLevelItem(i);
             const bool on = row->isSelected();
@@ -360,9 +362,10 @@ void NewVideoDialog::countMedia()
                                                            : tr("%1 files selected%2. Your AI will use only these.").arg(m_selectedFiles.size()).arg(of));
         if (m_useOneNow) {
             const QString suffix = QFileInfo(m_selectedFiles.first()).suffix().toLower();
-            static const QStringList visual{"mp4", "mov", "m4v", "mkv", "avi", "mts", "webm", "mxf",
-                                            "jpg", "jpeg", "png", "heic", "webp", "bmp"};
-            m_useOneNow->setEnabled(m_selectedFiles.size() == 1 && visual.contains(suffix));
+            static const QStringList photos{"jpg", "jpeg", "png", "heic", "webp", "bmp"};
+            m_useOneNow->setEnabled(
+                m_selectedFiles.size() == 1
+                && (videoSuffixes().contains(suffix) || photos.contains(suffix)));
         }
         return;
     }
@@ -373,7 +376,18 @@ void NewVideoDialog::countMedia()
         m_found->setText(path.isEmpty() ? QString() : tr("No folder with that name."));
         return;
     }
+    if (m_scanFacts.problem(0) == 'u') {
+        m_found->setText(
+            tr("letitedit can't read this folder (%1). Choose another, or check its permissions.")
+                .arg(m_scanFacts.error));
+        return;
+    }
     const int shown = m_media->topLevelItemCount();
+    if (m_scanFacts.problem(0) == 'e') {
+        m_found->setText(
+            tr("No videos, sounds or photos in this folder. Choose the folder with your footage."));
+        return;
+    }
     m_found->setText(shown == 1
                          ? tr("1 media file shown. Your AI uses it.")
                          : tr("%1 media files shown. None ticked: your AI uses the whole folder. Tick files to use only those.")
@@ -388,6 +402,7 @@ void NewVideoDialog::scanMedia()
         m_scan = nullptr;
     }
     m_media->clear();
+    m_scanFacts.reset();
     const QString path = m_folder->text().trimmed();
     if (!QFileInfo(path).isDir()) {
         countMedia();
@@ -404,7 +419,10 @@ void NewVideoDialog::scanMedia()
         while ((newline = m_scanBuffer.indexOf('\n')) >= 0) {
             const QJsonObject item = QJsonDocument::fromJson(m_scanBuffer.left(newline)).object();
             m_scanBuffer.remove(0, newline + 1);
-            if (item.contains("file")) {
+            m_scanFacts.read(item);
+            if (item.contains("count") && m_scanFacts.problem(0)) {
+                countMedia();
+            } else if (item.contains("file")) {
                 const QJsonObject file = item.value("file").toObject();
                 QString length;
                 if (file.contains("duration_s")) {
@@ -419,6 +437,12 @@ void NewVideoDialog::scanMedia()
                 row->setData(0, Qt::UserRole, file.value("path").toString());
                 row->setToolTip(0, file.value("kind").toString());
                 row->setData(0, Qt::UserRole + 1, file.value("orientation").toString());
+                if (m_selectedFiles.contains(file.value("path").toString())) {
+                    // ticked before New video was cancelled: shown ticked, with the rest of the list still to come
+                    const QSignalBlocker quiet(m_media);
+                    row->setSelected(true);
+                    row->setData(2, Qt::CheckStateRole, Qt::Checked);
+                }
                 countMedia();
             } else if (item.contains("thumbnail")) {
                 const QJsonObject thumb = item.value("thumbnail").toObject();
@@ -432,7 +456,7 @@ void NewVideoDialog::scanMedia()
                     }
                 }
             } else if (item.contains("error")) {
-                m_found->setText(item.value("error").toString());
+                countMedia(); // says it can't read the folder; the scan's end keeps it so
             }
         }
     });

@@ -357,7 +357,8 @@ bool NewVideoDialog::prepareRequest()
     }
     remember();
     const bool waitingForLook = m_look == QLatin1String("pending-learn");
-    if (!waitingForLook && aiChatState().value(QStringLiteral("busy")).toBool()) {
+    const AiChat *chat = aiChatInstance();
+    if (!waitingForLook && chat && chat->busy) {
         m_problem->setText(tr("Your AI is still answering the last request. Wait for it to finish (or press Stop in "
                               "the chat), then press Make my video again. Everything here stays filled in."));
         m_problem->show();

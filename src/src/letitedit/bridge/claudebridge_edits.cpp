@@ -3,63 +3,65 @@
  * The bridge's edits as one Undo step each: a section deleted across tracks, captions edited, tracks replaced, a whole edit transaction, and the window's collaboration notices.
  * (Split out of claudebridge.cpp; ClaudeBridge is declared in claudebridge.h.)
  */
-#include "letitedit/workspace/panelwheel.h"
-#include "letitedit/bridge/claudebridge.h"
-#include "letitedit/bridge/bridgehelpers.h"
-#include "letitedit/panels/musicpicker.h"
-#include "letitedit/export/othersizes.h"
-#include "letitedit/export/exportchecks.h"
+#include "jobqueue.h"
+#include "jobs/abstractjob.h"
 #include "letitedit/airoot.h"
-#include "letitedit/panels/aiaudiolibrary.h"
 #include "letitedit/bridge/aicollaboration.h"
+#include "letitedit/bridge/aitrackrows.h"
+#include "letitedit/bridge/bridgehelpers.h"
+#include "letitedit/bridge/claudebridge.h"
+#include "letitedit/chat/aichatpanel.h"
+#include "letitedit/dialogs/lefeatures.h"
+#include "letitedit/export/exportchecks.h"
+#include "letitedit/export/othersizes.h"
+#include "letitedit/panels/aiaudiolibrary.h"
 #include "letitedit/panels/hookpanel.h"
+#include "letitedit/panels/musicpicker.h"
 #include "letitedit/panels/myassets.h"
 #include "letitedit/panels/mystyle.h"
 #include "letitedit/review/reviewmode.h"
-#include "letitedit/dialogs/lefeatures.h"
-#include "jobqueue.h"
-#include "jobs/abstractjob.h"
-#include "letitedit/chat/aichatpanel.h"
+#include "letitedit/workspace/panelwheel.h"
 #include "models/subtitlesselectionmodel.h"
 #include "settings.h"
-#include <QStandardPaths>
+#include <QComboBox>
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QPixmap>
+#include <QPlainTextEdit>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QTabWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
-#include <QFormLayout>
-#include <QSpinBox>
-#include <QDoubleSpinBox>
-#include <QComboBox>
-#include <QListWidget>
-#include <QPlainTextEdit>
-#include <QTabWidget>
-#include <QDialogButtonBox>
-#include <QMenuBar>
-#include <QDateTime>
-#include <QPixmap>
 #include <QWindow>
 #include <qpa/qwindowsysteminterface.h>
 
 #include "Logger.h"
 #include "actions.h"
-#include "commands/timelinecommands.h"
+#include "commands/markercommands.h"
 #include "commands/subtitlecommands.h"
+#include "commands/timelinecommands.h"
 #include "controllers/filtercontroller.h"
 #include "docks/timelinedock.h"
 #include "mainwindow.h"
-#include "qmltypes/qmlutilities.h"
-#include "videowidget.h"
 #include "mltcontroller.h"
-#include "player.h"
-#include "models/markersmodel.h"
 #include "models/attachedfiltersmodel.h"
+#include "models/markersmodel.h"
 #include "models/metadatamodel.h"
 #include "models/multitrackmodel.h"
 #include "models/subtitles.h"
 #include "models/subtitlesmodel.h"
+#include "player.h"
 #include "qmltypes/qmlfilter.h"
 #include "qmltypes/qmlmetadata.h"
+#include "qmltypes/qmlutilities.h"
+#include "videowidget.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -114,6 +116,27 @@ static void retainPreparedProfile(mlt_service service, const std::shared_ptr<Mlt
     retainPreparedProfile(mlt_service_producer(service), profile, visited);
 }
 
+// #78: what the reply says about the tracks: changed in place (with their op counts) or swapped whole (and why).
+static QJsonObject nativeSummary(const QMap<int, std::shared_ptr<AiNativeTrack>> &native,
+                                 const QMap<QString, QString> &rebuilt)
+{
+    QJsonArray inPlace, whole;
+    for (const auto &track : native)
+        inPlace.append(QJsonObject{{"track", track->name},
+                                   {"ops", track->plan.ops.size()},
+                                   {"changed", track->plan.changed},
+                                   {"removed", track->plan.removed},
+                                   {"inserted", track->plan.inserted},
+                                   {"trimmed", track->plan.trimmed},
+                                   {"gaps", track->plan.resized},
+                                   {"labels", track->plan.labelled},
+                                   {"diff_ms", track->diffMs},
+                                   {"parse_ms", track->parseMs}});
+    for (auto it = rebuilt.cbegin(); it != rebuilt.cend(); ++it)
+        whole.append(QJsonObject{{"track", it.key()}, {"why", it.value()}});
+    return QJsonObject{{"in_place", inPlace}, {"rebuilt", whole}};
+}
+
 void ClaudeBridge::prepareTransaction(const QJsonObject &request, QLocalSocket *socket)
 {
     QElapsedTimer phase;
@@ -122,42 +145,72 @@ void ClaudeBridge::prepareTransaction(const QJsonObject &request, QLocalSocket *
         throw BridgeError("a project is still opening; try again in a moment");
     if (!MLT.isMultitrack())
         throw BridgeError("Open a timeline first");
-    if (m_preparingTransaction)
-        throw BridgeError("Edit conflict: another AI change is being prepared. Read the timeline again.");
     const auto params = request.value("params").toObject();
-    const QString expected = revision();
+    // #78: the project's text, read once: its revision, and the tracks the AI's are compared with
+    const QString projectText = projectXml().toString();
+    const QString expected = revisionOf(projectText);
     const QString project = MAIN.fileName();
     LOG_INFO() << "AI change revision ms" << phase.restart();
     const auto profile = std::make_shared<Mlt::Profile>(::mlt_profile_clone(MLT.profile().get_profile()));
     if (params.contains("expected_revision") && params.value("expected_revision").toString() != expected)
-        throw BridgeError("Edit conflict: the timeline changed since it was read. Read it again.");
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    checkPinned(params);
+    const quint64 load = m_loadId;
     QMap<QString, QString> afterXml;
     for (const auto &value : params.value("tracks").toArray()) {
         const auto track = value.toObject();
         const QString name = track.value("name").toString();
         afterXml.insert(name, track.value("xml").toString());
     }
-    m_preparingTransaction = true;
+    // #78: each named track's place among the main tractor's tracks (the first by that name, as replace_tracks takes)
+    QMap<QString, int> baseIndex;
+    if (auto *model = MAIN.timelineDock()->model())
+        for (auto entry = afterXml.cbegin(); entry != afterXml.cend(); ++entry)
+            for (int row = 0; row < model->rowCount(); ++row)
+                if (model->index(row, 0).data(MultitrackModel::NameRole).toString() == entry.key()) {
+                    baseIndex.insert(entry.key(), model->trackList().at(row).mlt_index);
+                    break;
+                }
+    const double fps = MLT.profile().fps();
     LOG_INFO() << "AI change snapshot ms" << phase.elapsed();
     auto *notice = new QLabel(tr("The AI is changing your timeline"), MAIN.statusBar());
     notice->setObjectName(QStringLiteral("aiTimelineChanging"));
     MAIN.statusBar()->addWidget(notice);
     auto *watcher = new QFutureWatcher<std::shared_ptr<PreparedTransaction>>(this);
     const QPointer<QLocalSocket> pending(socket);
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, pending, notice, request, expected, project]() {
+    // Each asynchronous part continues the same request, ahead of later clients.
+    // Go through the same guard if a person's Undo started while the worker ran.
+    const auto resume = [this, pending](std::function<void()> next) {
+        m_queue.suspend(pending);
+        return [this, pending, next = std::move(next)]() mutable {
+            m_queue.resume(pending, std::move(next));
+        };
+    };
+    auto preparedReady = [this, watcher, pending, notice, request, expected, project, load, resume] {
         const auto prepared = watcher->result();
         watcher->deleteLater();
         QElapsedTimer stopPhase;
         stopPhase.start();
         std::shared_ptr<RenderHold> hold;
+        // Stop before the final revision check. The command also guards
+        // every mutation in case playback resumes before commit.
         if (prepared->error.isEmpty() && pending && pending->state() == QLocalSocket::ConnectedState
             && !MAIN.isOpening() && MAIN.fileName() == project)
             hold = std::make_shared<RenderHold>();
         LOG_INFO() << "AI change consumer shutdown ms" << stopPhase.elapsed();
-        QTimer::singleShot(16, this, [this, pending, notice, request, expected, project, prepared, hold]() {
+        auto commit = [this,
+                       pending,
+                       notice,
+                       request,
+                       expected,
+                       project,
+                       load,
+                       prepared,
+                       hold,
+                       resume] {
             MAIN.statusBar()->removeWidget(notice);
             notice->deleteLater();
-            m_preparingTransaction = false;
             if (!pending || pending->state() != QLocalSocket::ConnectedState)
                 return;
             QJsonObject response;
@@ -165,9 +218,13 @@ void ClaudeBridge::prepareTransaction(const QJsonObject &request, QLocalSocket *
             phase.start();
             if (!prepared->error.isEmpty()) {
                 response = {{"id", request.value("id")}, {"ok", false}, {"error", prepared->error}};
-            } else if (MAIN.isOpening() || MAIN.fileName() != project || revision() != expected) {
-                response = {{"id", request.value("id")}, {"ok", false},
-                            {"error", "Edit conflict: the timeline changed while the AI prepared its change. Read it again."}};
+            } else if (MAIN.isOpening() || MAIN.fileName() != project || m_loadId != load
+                       || revision() != expected) {
+                response
+                    = {{"id", request.value("id")},
+                       {"ok", false},
+                       {"error",
+                        "Edit conflict: the timeline changed. Read the timeline again and retry."}};
             } else {
                 LOG_INFO() << "AI change final revision ms" << phase.restart();
                 m_preparedTransaction = prepared;
@@ -178,8 +235,7 @@ void ClaudeBridge::prepareTransaction(const QJsonObject &request, QLocalSocket *
                 LOG_INFO() << "AI change commit ms" << phase.elapsed();
                 if (response.value("ok").toBool()) {
                     auto *revisionWatcher = new QFutureWatcher<QString>(this);
-                    connect(revisionWatcher, &QFutureWatcherBase::finished, this,
-                            [revisionWatcher, pending, response]() mutable {
+                    auto reply = [revisionWatcher, pending, response]() mutable {
                         const QString committedRevision = revisionWatcher->result();
                         revisionWatcher->deleteLater();
                         if (!pending || pending->state() != QLocalSocket::ConnectedState)
@@ -189,38 +245,108 @@ void ClaudeBridge::prepareTransaction(const QJsonObject &request, QLocalSocket *
                         response.insert("result", result);
                         pending->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
                         pending->flush();
-                    });
+                    };
+                    connect(revisionWatcher, &QFutureWatcherBase::finished, this, resume(reply));
                     revisionWatcher->setFuture(revisionAsync());
                     LOG_INFO() << "AI change revision snapshot ms" << phase.elapsed();
                     return;
                 }
             }
-            pending->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
-            pending->flush();
-        });
-    });
-    watcher->setFuture(QtConcurrent::run([afterXml, profile]() {
-        auto prepared = std::make_shared<PreparedTransaction>();
-        const auto parse = [&prepared, &profile](const QMap<QString, QString> &xml,
-                                      QMap<QString, std::shared_ptr<Mlt::Producer>> &tracks) {
-            for (auto entry = xml.cbegin(); entry != xml.cend(); ++entry) {
-                auto producer = std::shared_ptr<Mlt::Producer>(
-                    new Mlt::Producer(*profile, "xml-string", entry.value().toUtf8().constData()),
-                    [](Mlt::Producer *retired) { (void) QtConcurrent::run([retired] { delete retired; }); });
-                if (!producer->is_valid() || producer->type() != mlt_service_playlist_type) {
-                    prepared->error = "Track " + entry.key() + ": invalid MLT playlist; no changes made";
-                    return;
-                }
-                producer->set("mlt_type", "mlt_producer");
-                producer->set("mlt_service", "playlist");
-                producer->set("xml", nullptr);
-                QSet<mlt_service> visited;
-                retainPreparedProfile(producer->get_service(), profile, visited);
-                tracks.insert(entry.key(), producer);
+            if (pending && pending->state() == QLocalSocket::ConnectedState) {
+                pending->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+                pending->flush();
             }
         };
+        QTimer::singleShot(16, this, resume(commit));
+    };
+    connect(watcher, &QFutureWatcherBase::finished, this, resume(preparedReady));
+    watcher->setFuture(QtConcurrent::run([afterXml, profile, projectText, baseIndex, fps]() {
+        auto prepared = std::make_shared<PreparedTransaction>();
+        // a playlist document read by the engine: the AI's whole track, or only the clips an edit in place puts in
+        const auto parse = [&profile](const QString &name, const QString &xml, QString *error) {
+            const auto retire = [](Mlt::Producer *retired) {
+                (void) QtConcurrent::run([retired] { delete retired; });
+            };
+            const QByteArray text = xml.toUtf8();
+            auto producer = std::shared_ptr<Mlt::Producer>(new Mlt::Producer(*profile,
+                                                                             "xml-string",
+                                                                             text.constData()),
+                                                           retire);
+            if (!producer->is_valid() || producer->type() != mlt_service_playlist_type) {
+                *error = "Track " + name + ": invalid MLT playlist; no changes made";
+                return std::shared_ptr<Mlt::Producer>();
+            }
+            producer->set("mlt_type", "mlt_producer");
+            producer->set("mlt_service", "playlist");
+            producer->set("xml", nullptr);
+            QSet<mlt_service> visited;
+            retainPreparedProfile(producer->get_service(), profile, visited);
+            return producer;
+        };
         try {
-            parse(afterXml, prepared->after);
+            std::unique_ptr<PlaylistDiff::Document> projectDoc;
+            for (auto entry = afterXml.cbegin(); entry != afterXml.cend(); ++entry) {
+                const QString &name = entry.key();
+                QElapsedTimer timer;
+                timer.start();
+                // #78: the smallest change from the window's track to the AI's
+                auto native = std::make_shared<AiNativeTrack>();
+                native->name = name;
+                const int mltIndex = baseIndex.value(name, -1);
+                PlaylistDiff::Document doc(entry.value());
+                if (mltIndex < 0) {
+                    native->plan.reason = QStringLiteral("a track this edit adds");
+                } else {
+                    if (!projectDoc)
+                        projectDoc = std::make_unique<PlaylistDiff::Document>(projectText);
+                    const QString id = projectDoc->trackPlaylist(mltIndex);
+                    if (id.isEmpty() || projectDoc->playlistName(id) != name) {
+                        native->plan.reason = QStringLiteral(
+                            "the track was not found in the project's text");
+                    } else {
+                        native->base = projectDoc->playlist(id, fps);
+                        // The timeline lays the whole track out again for every changed clip (89 ms each on a track
+                        // of 400), so many changes freeze the window for longer than swapping the track does (200
+                        // trims: 10.2 s against 2.2 s; 16 trims: 1.7 s against 0.8 s, live check of 12 Dec). In
+                        // place is for a few changes.
+                        PlaylistDiff::Limits few;
+                        few.minimum = 5;
+                        few.share = 0;
+                        native->plan = PlaylistDiff::diff(native->base,
+                                                          doc.playlist(doc.rootId(), fps),
+                                                          few);
+                    }
+                }
+                native->diffMs = timer.restart();
+                if (native->plan.native && !native->plan.parse.isEmpty()) {
+                    const QString subset = doc.subset(doc.rootId(),
+                                                      native->plan.parse,
+                                                      QStringLiteral("letitedit_native_subset"));
+                    QString error;
+                    native->subset = subset.isEmpty() ? nullptr : parse(name, subset, &error);
+                    if (native->subset
+                        && Mlt::Playlist(*native->subset).count() != native->plan.parse.size())
+                        native->subset.reset();
+                    if (!native->subset) {
+                        native->plan.native = false;
+                        native->plan.reason = QStringLiteral(
+                            "its new clips could not be read on their own");
+                    }
+                }
+                native->parseMs = timer.elapsed();
+                if (native->plan.native) {
+                    prepared->native.insert(name, native);
+                    continue;
+                }
+                prepared->rebuilt.insert(name, native->plan.reason);
+                QString error;
+                const auto whole = parse(name, entry.value(), &error);
+                if (!whole) {
+                    prepared->error = error;
+                    return prepared;
+                }
+                prepared->after.insert(name, whole);
+            }
         } catch (const std::exception &error) {
             prepared->error = QString::fromUtf8(error.what());
         } catch (...) {
@@ -329,14 +455,22 @@ static void replaceMarkers(MarkersModel *model, const QList<Markers::Marker> &no
     for(const auto &m: next)model->append(m);
 }
 
-// AI markers (T298): params {label, markers: [{text, start, end, color}], expected_revision?}. The timeline's whole
+// AI markers (T298): params {label, markers: [{text, start, end, color}], expected_revision}. The timeline's whole
 // marker list becomes this one (frames; color '#rrggbb'), as one undo step named by label, so a tool's markers land in
 // an open window, unsaved changes and all, without saving or reloading it. The same list changes nothing.
 QJsonValue ClaudeBridge::setMarkers(const QJsonObject &params)
 {
     if(!MLT.isMultitrack())throw BridgeError("Open a timeline first");
-    if(params.contains("expected_revision") && params.value("expected_revision").toString()!=revision())
-        throw BridgeError("Edit conflict: refresh live_context");
+    if (params.value("expected_revision").toString().isEmpty())
+        throw BridgeError("This letitedit window is newer than the AI's tools, so it can't check "
+                          "that the markers are still the ones the AI read. Nothing was changed. "
+                          "Tell the person: restart the AI session (close and reopen the AI's "
+                          "chat or app) to load the new tools; until then, change markers by hand "
+                          "in the window.");
+    if (params.value("expected_revision").toString() != revision())
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    checkPinned(params);
     const QList<Markers::Marker> next=markerListOf(params.value("markers").toArray());
     MarkersModel *model=MAIN.timelineDock()->markersModel();
     const QList<Markers::Marker> now=model->getMarkers();
@@ -347,18 +481,37 @@ QJsonValue ClaudeBridge::setMarkers(const QJsonObject &params)
     return QJsonObject{{"changed",true},{"markers",next.size()},{"revision",revision()}};
 }
 
+static int transactionTrackRow(MultitrackModel *m, const QString &name)
+{
+    int found = -1, count = 0;
+    for (int r = 0; r < m->rowCount(); ++r)
+        if (m->index(r, 0).data(MultitrackModel::NameRole).toString() == name) {
+            found = r;
+            ++count;
+        }
+    if (count > 1)
+        throw BridgeError("Two tracks are named " + name + "; rename one first; no changes made");
+    return found;
+}
+
 // AI edit-script apply: params {label, tracks: [{name, xml}], captions?: [{track, cues: [{start_ms, end_ms, text}]}],
 // expected_revision?}. Each xml is an MLT document whose root producer is the track's new playlist.
 QJsonValue ClaudeBridge::replaceTracks(const QJsonObject &params)
 {
     if(!MLT.isMultitrack())throw BridgeError("Open a timeline first");
     if(!m_preparedTransaction && params.contains("expected_revision") && params.value("expected_revision").toString()!=revision())
-        throw BridgeError("Edit conflict: the timeline changed since it was read. Read it again.");
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    if (!m_preparedTransaction)
+        checkPinned(params);
     auto *t=MAIN.timelineDock();auto *m=t->model();
     QMap<int,QString> xml;
     for(auto v:params.value("tracks").toArray()){
-        const auto o=v.toObject();const QString name=o.value("name").toString();int row=-1;
-        for(int r=0;r<m->rowCount();++r)if(m->index(r,0).data(MultitrackModel::NameRole).toString()==name){row=r;break;}
+        const auto o = v.toObject();
+        const QString name = o.value("name").toString();
+        const int row = transactionTrackRow(m, name);
+        if (xml.contains(row))
+            throw BridgeError("Duplicate track " + name + "; no changes made");
         if(row<0)throw BridgeError("No track named "+name+"; no changes made");
         if(t->isTrackLocked(row))throw BridgeError("Track "+name+" is locked; no changes made");
         const QString doc=o.value("xml").toString();
@@ -383,14 +536,34 @@ QJsonValue ClaudeBridge::replaceTracks(const QJsonObject &params)
     }
     if(xml.isEmpty() && caps.isEmpty())throw BridgeError("Nothing to change");
     UndoHelper::PreparedTracks after;
+    QMap<int, std::shared_ptr<AiNativeTrack>> native;
+    QMap<QString, QString> rebuilt = m_preparedTransaction ? m_preparedTransaction->rebuilt
+                                                           : QMap<QString, QString>();
     if (m_preparedTransaction)
         for (auto entry = xml.cbegin(); entry != xml.cend(); ++entry) {
             const QString name = m->index(entry.key(), 0).data(MultitrackModel::NameRole).toString();
-            after.insert(entry.key(), m_preparedTransaction->after.value(name));
+            if (const auto inPlace = m_preparedTransaction->native.value(name)) {
+                const QString why = AiNativeRows::ready(*m, entry.key(), *inPlace);
+                if (!why.isEmpty())
+                    throw BridgeError("Edit conflict: " + why + ". Read the timeline again.");
+                native.insert(entry.key(), inPlace);
+            } else {
+                after.insert(entry.key(), m_preparedTransaction->after.value(name));
+            }
         }
-    MAIN.undoStack()->push(new AiReplaceTracksCommand(t,xml,caps,params.value("label").toString("AI edit"), after));
-    return QJsonObject{{"applied",true},{"tracks",xml.size()},{"caption_tracks",caps.size()},{"undo","One native Undo step"},
-                       {"revision",m_preparedTransaction ? QString() : revision()}};
+    const auto label = params.value("label").toString("AI edit");
+    auto batch = std::make_unique<TimelineEditBatch>(*m, label);
+    batch->apply(
+        [&](auto push) { push(new AiReplaceTracksCommand(t, xml, caps, label, after, native)); });
+    MAIN.undoStack()->push(batch.release());
+    QJsonObject result{{"applied", true},
+                       {"tracks", xml.size()},
+                       {"caption_tracks", caps.size()},
+                       {"undo", "One native Undo step"},
+                       {"revision", m_preparedTransaction ? QString() : revision()}};
+    if (m_preparedTransaction)
+        result.insert("native", nativeSummary(native, rebuilt));
+    return result;
 }
 
 // One AI edit that may also add or remove tracks, add caption tracks and change track or whole-video effects, on
@@ -399,19 +572,6 @@ QJsonValue ClaudeBridge::replaceTracks(const QJsonObject &params)
 // list as the edit leaves it, in the same step, so one Undo puts clips and markers back together; the reply's
 // `markers` says the build took them.
 namespace {
-
-int transactionTrackRow(MultitrackModel *m, const QString &name)
-{
-    int found = -1, count = 0;
-    for (int r = 0; r < m->rowCount(); ++r)
-        if (m->index(r, 0).data(MultitrackModel::NameRole).toString() == name) {
-            found = r;
-            ++count;
-        }
-    if (count > 1)
-        throw BridgeError("Two tracks are named " + name + "; rename one first; no changes made");
-    return found;
-}
 
 QList<AiSetFiltersCommand::Props> transactionFilters(const QJsonArray &array, const QString &where)
 {
@@ -435,6 +595,7 @@ struct Caps { QString track, lang; bool create; QList<Subtitles::SubtitleItem> i
 
 struct TransactionPlan
 {
+    AiTrackRows targets;
     QList<QPair<QString, bool>> adds; // name, video?
     QMap<QString, QString> addAbove;  // a new video track's place: just above this track (default: on top)
     QStringList removes;
@@ -463,8 +624,10 @@ TransactionPlan validateTransaction(const QJsonObject &params, TimelineDock *t, 
             throw BridgeError("A track named " + name + " already exists; no changes made");
         const QString above = o.value("above").toString();
         if (!above.isEmpty()) {
-            if (kind != "video" || transactionTrackRow(m, above) <= 0)
+            const int anchor = transactionTrackRow(m, above);
+            if (kind != "video" || anchor <= 0 || m->trackList().at(anchor).type != VideoTrackType)
                 throw BridgeError("add_tracks: above takes an existing video track below the top one; no changes made");
+            plan.targets.bind(above, m->index(anchor));
             plan.addAbove.insert(name, above);
         }
         newNames << name;
@@ -477,15 +640,23 @@ TransactionPlan validateTransaction(const QJsonObject &params, TimelineDock *t, 
             throw BridgeError("No track named " + name + " to remove; no changes made");
         if (t->isTrackLocked(row))
             throw BridgeError("Track " + name + " is locked; no changes made");
+        if (plan.removes.contains(name))
+            throw BridgeError("Duplicate removal of " + name + "; no changes made");
+        plan.targets.bind(name, m->index(row));
         plan.removes << name;
     }
+    QSet<QString> edited;
     for (auto v : params.value("tracks").toArray()) {
         const auto o = v.toObject();
         const QString name = o.value("name").toString();
+        if (name.isEmpty() || edited.contains(name) || plan.removes.contains(name))
+            throw BridgeError("Missing, duplicate or removed track " + name + "; no changes made");
+        edited.insert(name);
         if (!newNames.contains(name)) {
             const int row = transactionTrackRow(m, name);
             if (row < 0)
                 throw BridgeError("No track named " + name + "; no changes made");
+            plan.targets.bind(name, m->index(row));
             if (t->isTrackLocked(row))
                 throw BridgeError("Track " + name + " is locked; no changes made");
         }
@@ -502,10 +673,13 @@ TransactionPlan validateTransaction(const QJsonObject &params, TimelineDock *t, 
     for (auto v : params.value("track_filters").toArray()) {
         const auto o = v.toObject();
         const QString name = o.value("name").toString();
+        if (name.isEmpty() || plan.removes.contains(name))
+            throw BridgeError("Missing or removed effects target " + name + "; no changes made");
         if (!newNames.contains(name)) {
             const int row = transactionTrackRow(m, name);
             if (row < 0)
                 throw BridgeError("No track named " + name + " for its effects; no changes made");
+            plan.targets.bind(name, m->index(row));
             // a lock protects everything on the track, its effects and sound settings too
             if (t->isTrackLocked(row))
                 throw BridgeError("Track " + name + " is locked, so its effects and sound can't change. Unlock it "
@@ -581,90 +755,115 @@ QJsonValue ClaudeBridge::applyTransaction(const QJsonObject &params)
     if (!MLT.isMultitrack())
         throw BridgeError("Open a timeline first");
     if (!m_preparedTransaction && params.contains("expected_revision") && params.value("expected_revision").toString() != revision())
-        throw BridgeError("Edit conflict: the timeline changed since it was read. Read it again.");
+        throw BridgeError(
+            "Edit conflict: the timeline changed. Read the timeline again and retry.");
+    if (!m_preparedTransaction)
+        checkPinned(params);
     auto *t = MAIN.timelineDock();
     auto *m = t->model();
     auto *sub = t->subtitlesModel();
     const QString label = params.value("label").toString("AI edit");
-    const TransactionPlan plan = validateTransaction(params, t, bool(m_preparedTransaction));
+    TransactionPlan plan = validateTransaction(params, t, bool(m_preparedTransaction));
 
     // then apply, as one undo step
     auto *stack = MAIN.undoStack();
+    // #231: never inside a step of the person's that is still open (Remove pauses fitting its music): the AI's
+    // step would become part of theirs, and one Undo would take both
+    if (undoMacroOpen(stack))
+        throw BridgeError(
+            "The window is still finishing a change of its own. Try again in a moment.");
     QElapsedTimer commitPhase;
     commitPhase.start();
-    RenderHold hold; // tracks come and go in this step too
+    auto batch = std::make_unique<TimelineEditBatch>(*m, label);
     bool markersChanged = false;
-    LOG_INFO() << "AI transaction stop ms" << commitPhase.restart();
-    stack->beginMacro(label);
-    try {
-        for (const auto &add : plan.adds) {
-            QSet<QString> names;
-            for (int r = 0; r < m->rowCount(); ++r)
-                names << m->index(r, 0).data(MultitrackModel::NameRole).toString();
-            int row = -1;
-            if (plan.addAbove.contains(add.first)) {
-                // the new row takes this track's place in the list: just above it in the stack
-                row = transactionTrackRow(m, plan.addAbove.value(add.first));
-                stack->push(new Timeline::InsertTrackCommand(*m, row, VideoTrackType));
-            } else {
-                stack->push(new Timeline::AddTrackCommand(*m, add.second));
-                for (int r = 0; r < m->rowCount(); ++r)
-                    if (!names.contains(m->index(r, 0).data(MultitrackModel::NameRole).toString()))
-                        row = r;
-            }
+    QMap<int, std::shared_ptr<AiNativeTrack>> native;
+    QMap<QString, QString> rebuilt = m_preparedTransaction ? m_preparedTransaction->rebuilt
+                                                           : QMap<QString, QString>();
+    batch->apply([&](auto push) {
+        const auto writable = [&](const QString &name) {
+            const int row = plan.targets.writable(name, [t](int r) { return t->isTrackLocked(r); });
             if (row < 0)
+                throw BridgeError("Edit conflict: track " + name + " is locked or gone.");
+            return row;
+        };
+        for (const auto &add : plan.adds) {
+            const int count = m->rowCount();
+            int row = add.second ? 0 : count;
+            if (plan.addAbove.contains(add.first)) {
+                row = plan.targets.row(plan.addAbove.value(add.first));
+                if (row <= 0)
+                    throw BridgeError("Edit conflict: lost the insertion point for " + add.first);
+                push(new Timeline::InsertTrackCommand(*m, row, VideoTrackType));
+            } else {
+                push(new Timeline::AddTrackCommand(*m, add.second));
+            }
+            if (m->rowCount() != count + 1)
                 throw BridgeError("Could not add the track " + add.first);
-            stack->push(new Timeline::NameTrackCommand(*m, row, add.first));
+            plan.targets.bind(add.first, m->index(row));
+            push(new Timeline::NameTrackCommand(*m, writable(add.first), add.first));
         }
         for (const auto &name : plan.removes)
-            stack->push(new Timeline::RemoveTrackCommand(*m, transactionTrackRow(m, name)));
+            push(new Timeline::RemoveTrackCommand(*m, writable(name)));
         for (const auto &c : plan.captions)
             if (c.create)
-                stack->push(new Subtitles::InsertTrackCommand(*sub, SubtitlesModel::SubtitleTrack{c.track, c.lang},
-                                                              sub->trackCount()));
+                push(new Subtitles::InsertTrackCommand(*sub,
+                                                       SubtitlesModel::SubtitleTrack{c.track,
+                                                                                     c.lang},
+                                                       sub->trackCount()));
         QMap<int, QString> xml;
         for (const auto &c : plan.contents)
-            xml.insert(transactionTrackRow(m, c.first), c.second);
+            xml.insert(writable(c.first), c.second);
         QMap<int, QList<Subtitles::SubtitleItem>> caps;
         for (const auto &c : plan.captions)
             caps.insert(sub->getTrackIndex(c.track), c.items);
         UndoHelper::PreparedTracks after;
         if (m_preparedTransaction)
             for (const auto &content : plan.contents) {
-                const int row = transactionTrackRow(m, content.first);
-                after.insert(row, m_preparedTransaction->after.value(content.first));
+                const int row = writable(content.first);
+                if (const auto inPlace = m_preparedTransaction->native.value(content.first)) {
+                    const QString why = AiNativeRows::ready(*m, row, *inPlace);
+                    if (!why.isEmpty())
+                        throw BridgeError("Edit conflict: " + why + ". Read the timeline again.");
+                    native.insert(row, inPlace);
+                } else {
+                    after.insert(row, m_preparedTransaction->after.value(content.first));
+                }
             }
         if (!xml.isEmpty() || !caps.isEmpty())
-            stack->push(new AiReplaceTracksCommand(t, xml, caps, label, after));
+            push(new AiReplaceTracksCommand(t, xml, caps, label, after, native));
         for (const auto &set : plan.filterSets)
-            stack->push(new AiSetFiltersCommand(t, set.first, set.second, label));
+            push(new AiSetFiltersCommand(t,
+                                         set.first.isEmpty() ? -1 : writable(set.first),
+                                         set.second,
+                                         label));
         for (const auto &style : plan.captionStyles)
-            stack->push(new AiSetCaptionStyleCommand(t, style.first, style.second, label));
+            push(new AiSetCaptionStyleCommand(t, style.first, style.second, label));
         if (!plan.projectProperties.isEmpty())
-            stack->push(MyStyle::projectPropertiesCommand(plan.projectProperties, label));
+            push(MyStyle::projectPropertiesCommand(plan.projectProperties, label));
         if (plan.setMarkers) {
             MarkersModel *markers = t->markersModel();
-            const QList<Markers::Marker> now = markers->getMarkers();
+            QList<Markers::Marker> now = markers->getMarkers();
             markersChanged = !sameMarkers(now, plan.markers);
-            if (markersChanged)
-                replaceMarkers(markers, now, plan.markers);
+            if (markersChanged) {
+                if (!now.isEmpty())
+                    push(new Markers::ClearCommand(*markers, now));
+                for (int i = 0; i < plan.markers.size(); ++i)
+                    push(new Markers::AppendCommand(*markers, plan.markers.at(i), i));
+            }
         }
-    } catch (...) {
-        stack->endMacro();
-        stack->undo();
-        throw;
-    }
-    stack->endMacro();
+    });
+    stack->push(batch.release());
     LOG_INFO() << "AI transaction mutations ms" << commitPhase.restart();
     // a change to effects alone touches no track's contents, so nothing else would say the project has unsaved work
     if (!plan.filterSets.isEmpty() || !plan.captionStyles.isEmpty())
         MAIN.setWindowModified(true);
-    hold.release();
     QJsonObject result{{"applied", true}, {"added_tracks", plan.adds.size()}, {"removed_tracks", plan.removes.size()},
                        {"tracks", plan.contents.size()}, {"caption_tracks", plan.captions.size()},
                        {"effect_sets", plan.filterSets.size()}, {"caption_styles", plan.captionStyles.size()}, {"project_properties", plan.projectProperties.size()},
                        {"look", MyStyle::projectStyle(&MAIN)}, {"undo", "One native Undo step"},
                        {"revision", m_preparedTransaction ? QString() : revision()}};
+    if (m_preparedTransaction)
+        result.insert("native", nativeSummary(native, rebuilt));
     if (plan.setMarkers) // a build that takes markers says so (an older one ignores them and leaves this out)
         result.insert("markers", QJsonObject{{"count", plan.markers.size()}, {"changed", markersChanged}});
     return result;

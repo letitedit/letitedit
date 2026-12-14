@@ -55,7 +55,11 @@ fast-forwards main to the new download page. A changed public main stops the run
 ## Publishing a release: `publish.py`
 
     python -I release/public-repo/publish.py --public <make_public_repo.py's folder>          # dry run, the default
-    python -I release/public-repo/publish.py --public <folder> --app-id <App ID> --key <app.pem> --go [--keep-private]
+    python -I release/public-repo/publish.py --public <folder> --app-id <App ID> --key <app.pem> --go [--release-check <gate/release-check.json>] [--keep-private]
+
+Windows releases require `--release-check` for `--go`. Use the passing receipt written by `tools/lead/release_check.py`
+beside the unchanged promotion `summary.json`. Keep both private. A changed installer needs a new check. The upload
+must also have the expected SHA-256 before the tag is pushed.
 
 Everything is done as the organization's GitHub App (`letitedit-release`, owned by the organization; its pushes and
 API calls show as `letitedit-release[bot]`), with installation tokens made from the App's private key. A person's

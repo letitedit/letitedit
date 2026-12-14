@@ -9,6 +9,16 @@ r"""First use of a feature that needs a local model or a model environment: get 
     optional(models=(), env=None, feature='') -> True when present / got now; False when the setting says ask/never
                                             or the download failed (for features with a fallback)
     events()                                what this process fetched or built (newest last)
+    fetching(kind, name)                    held while this process gets a model ('model', id) or builds an environment
+                                            ('env', name): need() holds it, and so does the first video's background
+                                            fetch (letitedit.core.first_video_models). A need() for the same one in
+                                            another process waits for it (a line on the card, with the progress the background
+                                            fetch writes to <root>\cache\first-video-models.json) instead of getting it
+                                            again; an environment another process is building is waited for the same way.
+                                            The lock is the operating system's (letitedit.core.fetch_lock), on a file
+                                            beside what it guards (models\.fetching-<id>.lock, envs\.fetching-<name>.lock):
+                                            a process that ends, however it ends, lets go of it by itself, and nothing
+                                            ever runs without holding it.
 
 Sizes are worked out before anything is downloaded and written, with each result, to <root>\cache\first-use.log
 (one JSON line per event) and to stderr (stdout is the MCP channel). Once a model or environment is confirmed
@@ -28,6 +38,9 @@ from letitedit.core import paths as _paths  # noqa: E402  (the install folder an
 from letitedit.core import host  # noqa: E402
 ROOT = Path(os.path.normpath(os.environ.get('LETITEDIT_ROOT') or _paths.CODE_ROOT))
 LOG = Path(os.environ.get('LETITEDIT_CACHE') or ROOT / 'cache') / 'first-use.log'
+STATUS = LOG.parent / 'first-video-models.json'     # the background fetch's progress (first_video_models)
+WAIT_S = 3 * 3600       # the longest a need() waits for another process's download or build
+POLL_S = 2.0
 _ok = set()
 _lock = threading.RLock()
 _notes = []
@@ -49,6 +62,7 @@ def _tell(feature, size_text):
     text = f"{name[:1].upper()}{name[1:]}: downloading {size_text}, first time only"
     _notes.append(text)
     _card(text)
+    return text
 
 
 def _card(text):
@@ -86,11 +100,80 @@ def events():
     return list(_events)
 
 
+def _started(pid):
+    """When the running process `pid` started, or None when it has exited or can't be read (a pid that now belongs to
+    a protected process after a restart is not ours either)."""
+    from letitedit.core import render_lock
+    try:
+        if render_lock.pid_state(pid) == 'gone':    # exited, even while a handle keeps its record (and start time)
+            return None
+        return render_lock.pid_started(pid)
+    except Exception:  # noqa: BLE001 - unreadable: not a process of ours
+        return None
+
+
+def fetching(kind, name, on_wait=None):
+    """Hold it while this process gets it (letitedit.core.fetch_lock.held: an operating-system lock, let go by itself
+    when a process ends): another holder is waited for (on_wait() each poll) up to WAIT_S, then fetch_lock.Busy is
+    raised; nothing runs without holding it. Inside, check again whether it is still missing: the other process may
+    have got it. model_fetch.fetch() and env_build.build() take the same lock themselves (nested here)."""
+    from letitedit.core import fetch_lock
+    return fetch_lock.held(kind, name, on_wait=on_wait)
+
+
+def _other(kind, name):
+    """The pid of another live process getting this model or building this environment (-1 while its note can't be
+    read yet), or None."""
+    from letitedit.core import fetch_lock
+    return fetch_lock.holder(kind, name)
+
+
+def _background(pid):
+    """' (1.2 GB of 2.4 GB)' when pid is the running background fetch (its status), else None."""
+    try:
+        st = json.loads(STATUS.read_text(encoding='utf-8-sig'))
+        if st.get('pid') != pid or st.get('state') != 'working':
+            return None
+        import letitedit.core.model_fetch as mf
+        total = st.get('total_bytes') or 0
+        return f" ({mf.human(st.get('done_bytes') or 0)} of {mf.human(total)})" if total else ''
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _wait_for_other(kind, name, feature):
+    """Wait while another process gets this one (the background fetch after setup, or another letitedit process), so
+    it is never fetched twice or built over another build. Returns the seconds waited (0: nobody else was getting it)."""
+    pid = _other(kind, name)
+    if pid is None:
+        return 0
+    t0 = time.monotonic()
+    said = None
+    what = f"{(feature or name)[:1].upper()}{(feature or name)[1:]}"
+    while pid is not None and time.monotonic() - t0 < WAIT_S:
+        bg = _background(pid)
+        text = (f"{what}: waiting for the download letitedit started in the background{bg}, first time only"
+                if bg is not None else f"{what}: waiting for another letitedit process that is getting it, first time only")
+        if text != said:
+            _say(text)
+            _card(text)
+            said = text
+        time.sleep(POLL_S)
+        pid = _other(kind, name)
+    _card(None)
+    waited = round(time.monotonic() - t0, 1)
+    _log({'kind': kind, 'name' if kind == 'env' else 'id': name, 'feature': feature,
+          'result': 'waited for the background download', 'seconds': waited})
+    return waited
+
+
 def _env(name, feature):
     if not name or ('env', name) in _ok:
         return
     import letitedit.core.env_build as eb
     try:
+        if not eb.is_ready(name):
+            _wait_for_other('env', name, feature)
         if eb.is_ready(name):
             _ok.add(('env', name))
             return
@@ -103,7 +186,8 @@ def _env(name, feature):
         _tell(feature or name, p['download_text'])
     t0 = time.monotonic()
     try:
-        eb.ensure(name, progress=_say)
+        with fetching('env', name):
+            eb.ensure(name, progress=_say)
     except Exception as ex:
         _card(None)
         _log({'kind': 'env', 'name': name, 'feature': feature, 'form': p.get('form'),
@@ -120,6 +204,7 @@ def _model(mid, feature):
     if ('model', mid) in _ok:
         return
     import letitedit.core.model_fetch as mf
+    _wait_for_other('model', mid, feature)
     try:
         p = mf.plan([mid])
     except (KeyError, FileNotFoundError, ValueError) as ex:   # not in the manifest: leave it to the feature
@@ -130,11 +215,14 @@ def _model(mid, feature):
         return
     _say(f"{feature or mid}: {mid} and what it needs: {p['download_text']} to download "
          f"({p['disk_free_text']} free)")
+    told = None
     if mf._setting() == 'auto':     # 'ask' and 'never' refuse below, with the size: nothing downloads
-        _tell(feature or mid, p['download_text'])
+        told = _tell(feature or mid, p['download_text'])
     t0 = time.monotonic()
     try:
-        mf.ensure(mid)
+        with fetching('model', mid):
+            # short of room the card says it waits, not that it downloads; once there is room, that it downloads
+            mf.ensure(mid, waiting=lambda text: _card(text if text is not None else told))
     except Exception as ex:
         _card(None)
         _log({'kind': 'model', 'id': mid, 'feature': feature, 'download_bytes': p['download_bytes'],
@@ -150,6 +238,12 @@ def downloads_allowed():
     """settings.json model_downloads is 'auto' (the default): what a first use needs may be downloaded now."""
     import letitedit.core.model_fetch as mf
     return mf._setting() == 'auto'
+
+
+def downloads_setting():
+    """settings.json model_downloads as it reads now: 'auto' (the default), 'ask' or 'never'."""
+    import letitedit.core.model_fetch as mf
+    return mf._setting()
 
 
 def program_zip(pin, into, feature):

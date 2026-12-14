@@ -787,13 +787,80 @@ def _fit_layers(ctx, fitted, joins, result, work, obstacles):
     return plans, obstacles
 
 
+LIVE_PREFIX = 'live:'     # a project_revision measured from an open window: 'live:<window>:<load>:<its revision>'
+
+
+def current(path, live=True):
+    """(file to measure, project_revision, read) of the project as it is now (T298, as letitedit_match_shots reads it):
+    the letitedit window that has it open, unsaved changes included, as a snapshot file (revision
+    'live:<window>:<revision>'), else the saved file (its hash). read says which (live_edit.state_of). live=False:
+    the saved file whatever a window shows (captions that follow an edit written to the file, caption_follow).
+    #191: a New video's fine and finish phase edits the open window and can't save it, so a fit of the saved file
+    laid out the rough cut's captions, not the ones on screen.
+    The saved file is read only when no window has the project open: a window that has it open and doesn't answer,
+    or gives no revision, is an error (fail closed), never a quiet fallback to the saved file, whose plan the shared
+    apply path would then write onto the window's newer timeline. The window's revision is the editor's own hash of
+    the timeline's edits (claudebridge revision()), so the same content gives the same revision."""
+    path = Path(path)
+    if live:
+        import letitedit.app.live_edit as live_edit
+        found, row = live_edit.find_window(path)
+        if found == 'unsure':
+            raise RuntimeError(f"a letitedit window ({', '.join(row) or 'one'}) is running but didn't answer, so it may "
+                               'have this project open; nothing was read or written: try again in a moment')
+        if found == 'open':
+            try:
+                source, rev, shown, load = live_edit.stable_snapshot(row['instance_id'])
+            except live_edit.WindowChanged as error:     # an older build, or no revision: it says which
+                raise RuntimeError(str(error)) from error
+            except Exception as error:  # noqa: BLE001 - the window has it open: never the saved file instead
+                raise RuntimeError(f'the letitedit window that has this project open did not answer '
+                                   f'({type(error).__name__}: {str(error)[:200]}); nothing was read or written: '
+                                   'try again in a moment') from error
+            if not shown or Path(shown).resolve() != path.resolve():
+                raise RuntimeError('the letitedit window switched to another project while it was read; nothing was '
+                                   'read or written')
+            read = live_edit.state_of(row, rev)
+            if not read.get('revision') or not read.get('window'):
+                raise RuntimeError('the letitedit window that has this project open did not give its revision, so a '
+                                   'plan could not be tied to what it shows; nothing was read or written')
+            tree = ET.parse(source)             # media named relative to the project's own folder stay found
+            _absolutise(tree.getroot(), path.resolve().parent)
+            tree.write(source, encoding='utf-8', xml_declaration=True)
+            return Path(source), f"{LIVE_PREFIX}{read['window']}:{load}:{read['revision']}", read
+    return path, es.file_hash(path), {'state': 'saved'}
+
+
+def pin_of(revision):
+    """The live_edit pin of a plan's project_revision: {'window', 'load', 'revision'} for
+    'live:<window>:<load>:<revision>' ({'window', 'revision'} for an older plan's 'live:<window>:<revision>', which
+    live_edit then refuses: no load), else 'saved' (a plan of the saved file: refused if a window has opened the project
+    since). apply_plan adds the plan's project, so the write lands only in that project (#191)."""
+    parts = str(revision).split(':', 3)
+    if str(revision).startswith(LIVE_PREFIX) and len(parts) == 4 and all(parts[1:]):
+        return {'window': parts[1], 'load': parts[2], 'revision': parts[3]}
+    if str(revision).startswith(LIVE_PREFIX) and len(parts) == 3 and parts[1] and parts[2]:
+        return {'window': parts[1], 'revision': parts[2]}
+    return 'saved'
+
+
+def same_revision(expected, now):
+    """Whether a caller's expected_revision names the project as it is now: caption_fit's own project_revision, or,
+    for an open window, the window's revision as letitedit_timeline_read reports it."""
+    if expected == now:
+        return True
+    pin = pin_of(now)
+    return isinstance(pin, dict) and str(expected) == pin['revision']
+
+
 def fit(project, tracks=None, platform=None, output=None, style=None, lock=None, min_size_px=None, protected=None,
         faces='auto', placements=None, prefer=None, regroup='auto', native_mode='track', max_lines=None,
         max_cps=20.0, min_duration_s=None, max_duration_s=7.0, keep_together=None, min_gap_em=0.12,
-        peak_gap_em=0.04, platform_zones='hard', render_check_frames=True, max_frames=40, work_dir=None):
+        peak_gap_em=0.04, platform_zones='hard', render_check_frames=True, max_frames=40, work_dir=None, live=True):
     """Lay out a project's captions. Returns the proposal (every field is documented in
-    caption_layout_tools.letitedit_caption_fit). Nothing in the project is written; renders and previews go to the
-    cache (CACHE/caption-fit/<run>)."""
+    caption_layout_tools.letitedit_caption_fit). The project is read as it is now (current(): an open window's
+    timeline with its unsaved changes; live=False: the saved file). Nothing in the project is written; renders and
+    previews go to the cache (CACHE/caption-fit/<run>)."""
     started = time.monotonic()
     clock = {'t': started}
     timings = {}
@@ -803,6 +870,7 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
         timings[name] = round(timings.get(name, 0.0) + now - clock['t'], 2)
         clock['t'] = now
     path = es._resolve(project)
+    source, revision, read = current(path, live)
     reuse_key = None
     if work_dir is None:
         # A repeated request for the same project revision and settings has the
@@ -815,31 +883,28 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
                    'keep_together': keep_together, 'min_gap_em': min_gap_em,
                    'peak_gap_em': peak_gap_em, 'platform_zones': platform_zones,
                    'render_check_frames': render_check_frames, 'max_frames': max_frames}
-        reuse_key = hashlib.sha256(json.dumps([str(path), es.file_hash(path), options],
+        reuse_key = hashlib.sha256(json.dumps([str(path), revision, options],
                                              sort_keys=True, default=str).encode()).hexdigest()[:24]
-        index = CACHE / 'fit-index' / f'{reuse_key}.txt'
-        try:
-            cached_id = index.read_text(encoding='utf-8').strip()
-            saved = load_plan(cached_id)
-            if not stale_reasons(saved):
-                saved['plan_file'] = str(CACHE / 'plans' / f"{saved['plan_id']}.json")
-                if cached_id == saved['plan_id'] and re.fullmatch(r'[0-9a-f]{16}', cached_id):
-                    paths.record_stage_output(saved['plan_file'])
-                saved['seconds'] = round(time.monotonic() - started, 1)
-                saved['timings'] = {'cached plan': saved['seconds']}
-                saved['cache_hit'] = True
-                return saved
-        except (OSError, ValueError, KeyError):
-            pass
-    script = es.read(path)
-    timeline = tm.load(path)
+        saved = _cached_plan(CACHE / 'fit-index' / f'{reuse_key}.txt', path, revision)
+        if saved:
+            drop_snapshot(source)      # nothing measured: the window's copy isn't needed (#191)
+            saved['plan_file'] = str(CACHE / 'plans' / f"{saved['plan_id']}.json")
+            if re.fullmatch(r'[0-9a-f]{16}', saved['plan_id']):
+                paths.record_stage_output(saved['plan_file'])
+            saved['seconds'] = round(time.monotonic() - started, 1)
+            saved['timings'] = {'cached plan': saved['seconds']}
+            saved['cache_hit'] = True
+            return saved
+    script = es.read(source)
+    timeline = tm.load(source)
     frame = frame_spec(script['profile'], platform, output, min_size_px)
     slots = _fit_slots(faces, frame, native_mode, placements, platform_zones, prefer, regroup)
     work = Path(work_dir) if work_dir else CACHE / f'{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:6]}'
     work.mkdir(parents=True, exist_ok=True)
     layers = find_layers(script, tracks)
     fitted = [l for l in layers if l.fit]
-    result = {'schema_version': SCHEMA_VERSION, 'project': str(path), 'project_revision': script['base'],
+    result = {'schema_version': SCHEMA_VERSION, 'project': str(path), 'project_revision': revision, 'read': read,
+              'measured_file': str(source),
               'frame': {'width': frame.width, 'height': frame.height, 'fps': round(frame.fps, 4), 'shape': frame.shape,
                         'platform': frame.platform, 'safe': _rbox(frame.safe),
                         'zones': [{'name': z['name'], 'box': _rbox(z['box']), 'status': z['status'],
@@ -871,7 +936,7 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
            'cuts': [s for s, _ in shots[1:]], 'shots': shots, 'wordcaps': wordcaps}
     joins = _fit_word_timings(fitted, result, script)
     lap('read and words')
-    obstacles, face_info = _fit_obstacles(faces, fitted, frame, lap, layers, max_frames, path, platform_zones,
+    obstacles, face_info = _fit_obstacles(faces, fitted, frame, lap, layers, max_frames, source, platform_zones,
         protected, result, script, shots, timeline, work)
     _fit_free_area(faces, frame, obstacles, opts, result, script)
     plans, obstacles = _fit_layers(ctx, fitted, joins, result, work, obstacles)
@@ -881,7 +946,7 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
     lap('edit check')
     if render_check_frames and plans:
         try:
-            render_check(path, timeline, frame, plans, obstacles, work, max_frames, result)
+            render_check(source, timeline, frame, plans, obstacles, work, max_frames, result)
         except Exception as exc:  # noqa: BLE001 - a proposal without pictures is still a proposal
             result['warnings'].append(f'render check failed: {type(exc).__name__}: {exc}')
         lap('render check')
@@ -892,7 +957,8 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
             index = CACHE / 'fit-index' / f'{reuse_key}.txt'
             index.parent.mkdir(parents=True, exist_ok=True)
             temp = index.with_suffix(f'.{uuid.uuid4().hex}.tmp')
-            temp.write_text(result['plan_id'], encoding='utf-8')
+            temp.write_text(json.dumps({'plan_id': result['plan_id'], 'project': _norm(path),
+                                        'revision': revision}), encoding='utf-8')
             os.replace(temp, index)
         except OSError:
             pass  # the fit is valid even when the optional cache cannot be written
@@ -951,11 +1017,9 @@ def _finish(result, started, plans, face_info):
     wh = [p.get('words_hash') for p in plans if p.get('words_hash')]
     if wh:
         fp['words'] = hashlib.sha1('|'.join(wh).encode()).hexdigest()[:12]
-    fp['media'] = _media_fingerprint(result['project'])
+    fp['media'] = _media_fingerprint(result.get('measured_file') or result['project'], Path(result['project']).parent)
     result['source_fingerprints'] = fp
-    result['plan_id'] = hashlib.sha1(json.dumps({'rev': result['project_revision'], 'fp': fp,
-                                                 'changes': result['changes']}, sort_keys=True, default=str)
-                                     .encode()).hexdigest()[:16]
+    result['plan_id'] = plan_id_of(result)
     result['seconds'] = round(time.monotonic() - started, 1)
     try:
         d = CACHE / 'plans'
@@ -970,12 +1034,13 @@ def _finish(result, started, plans, face_info):
 
 # ============================================================================ applying a plan
 
-def _media_fingerprint(project):
-    """Size and time of every media file the project uses (faces and pictures were measured on them)."""
+def _media_fingerprint(project, folder=None):
+    """Size and time of every media file the project uses (faces and pictures were measured on them); a relative
+    name is found in `folder` (the project's own folder; a window's snapshot names its media in full)."""
     h = hashlib.sha1()
     try:
         root = ET.parse(project).getroot()
-        folder = Path(project).resolve().parent
+        folder = Path(folder or Path(project).parent).resolve()
         files = set()
         for p in root.iter('property'):
             if p.get('name') in ('resource', 'warp_resource') and p.text:
@@ -991,6 +1056,40 @@ def _media_fingerprint(project):
     return h.hexdigest()[:16]
 
 
+def _norm(path):
+    return os.path.normcase(str(Path(path).resolve()))
+
+
+def _same_target(entry, path, revision):
+    """Whether a cached plan or index entry was made for this very project file at this revision (#191: identical
+    copies, or the same file opened again, never take each other's plan)."""
+    return _norm(entry.get('project') or entry.get('project_path') or '') == _norm(path) and         str(entry.get('revision', entry.get('project_revision'))) == str(revision)
+
+
+def _cached_plan(index, path, revision):
+    """The plan a repeated fit request may reuse, or None. Used only when both its index entry and the plan name this
+    very project file at this revision, the plan's id is its own (made after plans named their project) and nothing it
+    measured has changed (#191: an older index entry, a bare plan id, is never used; identical copies never share)."""
+    try:
+        entry = json.loads(index.read_text(encoding='utf-8-sig'))
+        saved = load_plan(entry['plan_id'])
+        if _same_target(entry, path, revision) and _same_target(saved, path, revision)                 and saved.get('plan_id') == entry['plan_id'] == plan_id_of(saved) and not stale_reasons(saved):
+            return saved
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def plan_id_of(result):
+    """A proposal's id: its project revision, measured sources and changes, and the project's own path (#191:
+    identical copies of a project share a revision and sources, never a plan, so one copy's plan never lands in the
+    other)."""
+    return hashlib.sha1(json.dumps({'rev': result['project_revision'], 'fp': result.get('source_fingerprints'),
+                                    'project': _norm(result['project']),
+                                    'changes': result['changes']}, sort_keys=True, default=str)
+                        .encode()).hexdigest()[:16]
+
+
 def load_plan(plan_id):
     f = CACHE / 'plans' / f'{plan_id}.json'
     if not f.exists():
@@ -1000,11 +1099,29 @@ def load_plan(plan_id):
 
 def stale_reasons(plan):
     """Why a plan no longer matches its project and what it measured (empty when it still does)."""
-    out = []
     path = Path(plan['project'])
     if not path.exists():
         return [f'the project {path} is gone']
-    if es.file_hash(path) != plan['project_revision']:
+    source, now, _ = current(path)     # always as it is now: a window opened since a saved-file plan makes it stale
+    try:
+        return _stale(plan, path, source, now)
+    finally:
+        drop_snapshot(source)          # a check's own copy of the window's timeline (#191)
+
+
+def drop_snapshot(source):
+    """Remove a copy of a window's timeline that current() made only for a check (never the project itself)."""
+    import letitedit.app.live_edit as live_edit
+    try:
+        if source and Path(source).resolve().parent == Path(live_edit.LIVE).resolve():
+            Path(source).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _stale(plan, path, source, now):
+    out = []
+    if now != plan['project_revision']:
         out.append('the project changed since the proposal (run letitedit_caption_fit again)')
     fp = plan.get('source_fingerprints') or {}
     for f, sig in (fp.get('fonts') or {}).items():
@@ -1026,7 +1143,7 @@ def stale_reasons(plan):
         now = f'{st.st_size}-{st.st_mtime_ns}' if st else 'missing'
         if now != fp['melt']:
             out.append('the export engine changed')
-    if fp.get('media') and _media_fingerprint(plan['project']) != fp['media']:
+    if fp.get('media') and _media_fingerprint(source, path.parent) != fp['media']:
         out.append('a media file the project uses changed (faces and pictures were measured on the old one)')
     if fp.get('platform'):
         try:
@@ -1099,7 +1216,7 @@ def apply_plan(plan_or_id, expected_revision=None, via='shared', label='Caption 
     edit before it stays the undo point (T360's captions that follow an edit). Returns the apply result and, per
     layer, whether every word is kept."""
     plan = load_plan(plan_or_id) if isinstance(plan_or_id, str) else plan_or_id
-    if expected_revision and expected_revision != plan['project_revision']:
+    if expected_revision and not same_revision(expected_revision, plan['project_revision']):
         raise Conflict(f"expected_revision {expected_revision} is not the plan's project revision "
                        f"{plan['project_revision']}")
     why = stale_reasons(plan)
@@ -1115,19 +1232,51 @@ def apply_plan(plan_or_id, expected_revision=None, via='shared', label='Caption 
                       "Options: platform_zones=soft (captions may then sit under the app's buttons instead of on the face), "
                       f'or keep the current layout.')
     path = plan['project']
-    before = es.read(path)
+    pin = pin_of(plan['project_revision'])
+    live = isinstance(pin, dict)
+    if live:
+        pin['project'] = str(path)      # only into this project, never an identical copy (#191)
+    if live and via == 'file':
+        raise Refused('Not applied, the project is unchanged: this plan was measured from the open letitedit window '
+                      "(its unsaved changes); it goes in through the window's apply path, not the saved file")
+    source = current(path)[0]              # stale_reasons checked the revision; the pin holds the write to it
+    try:
+        before = es.read(source)
+    finally:
+        drop_snapshot(source)
     _refuse_lost_words(plan, before)
+    import letitedit.app.live_edit as live_edit
     if via == 'file':
+        if live_edit.find_window(path)[0] != 'none':   # open, or an editor that doesn't answer: never behind a window
+            raise Conflict('the project is open in letitedit, or a letitedit window that may have it is not answering; '
+                           'nothing was written')
         import letitedit.review.review_bundle as review_bundle
         refused = review_bundle.edit_after_handover(es._resolve(path))   # as letitedit_timeline_apply's route
         if refused:
             raise Refused(refused)
-        res = es.apply_changes(path, ops=[dict(c) for c in changes], actor=actor, label=label,
-                               keep_history=keep_history)
+        try:
+            res = es.apply_changes(path, ops=[dict(c) for c in changes], actor=actor, label=label,
+                                   keep_history=keep_history, expected_hash=plan['project_revision'])
+        except es.Conflict as error:          # saved again since the fit: never written over (#191)
+            raise Conflict(f'{error} (run letitedit_caption_fit again)') from error
     else:
         import letitedit.server.timeline_tools as timeline_tools
-        res, _ = timeline_tools.apply_project(path, [dict(c) for c in changes], check=False, label=label, actor=actor)
-    after = es.read(path)
+        try:     # written into exactly the state it was measured on (pin), never rebased onto a newer one
+            res, _ = timeline_tools.apply_project(path, [dict(c) for c in changes], check=False, label=label,
+                                                  actor=actor, pin=pin,
+                                                  expected_hash=None if live else plan['project_revision'])
+        except (live_edit.WindowChanged, es.Conflict) as error:
+            raise Conflict(f'{error} (run letitedit_caption_fit again)') from error
+    try:     # the check reads where it was written: the window (pinned plan) or the saved file
+        written = current(path)[0] if live else es._resolve(path)
+        try:
+            after = es.read(written)
+        finally:
+            drop_snapshot(written)
+    except Exception as error:  # noqa: BLE001 - it is written: the receipt stands, the check says it could not run
+        return {'applied': True, 'plan_id': plan.get('plan_id'), 'result': res, 'words_kept': None,
+                'check': f'written; the check afterwards could not read the project ({type(error).__name__}: '
+                         f'{str(error)[:200]})'}
     kept = []
     for layer in plan.get('layers', []):
         names = set(layer.get('tracks_out') or []) | {layer['track'], *(layer.get('siblings') or [])}

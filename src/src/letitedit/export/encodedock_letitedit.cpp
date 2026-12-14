@@ -17,6 +17,8 @@
 #include "models/subtitlesmodel.h"
 #include "ui_encodedock.h"
 
+#include "dialogs/longuitask.h"
+
 #include "Logger.h"
 #include "actions.h"
 #include "dialogs/addencodepresetdialog.h"
@@ -101,7 +103,8 @@ bool prepareCodeScenesForExport(QWidget *parent, const QString &snapshot,
                 done = event.value(QStringLiteral("done")).toInt();
             }
         }
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 25);
+        // #78 review (C2): no key or click runs while the scenes are drawn
+        LongUiTask::processEventsWithoutInput(25);
     }
     output += process.readAll();
     diagnostics += output;

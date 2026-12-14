@@ -103,13 +103,31 @@ def require_enabled():
             "otherwise do not add effects.")
 
 
+MODEL_IDS = {"lama_fp32.onnx": "lama", "skyseg.onnx": "skyseg", "depth_anything_v2_small.onnx": "depth-anything-v2-small",
+             "modnet.onnx": "modnet", "birefnet_lite.onnx": "birefnet-lite"}
+
+
+def fetch_model(filename, feature):
+    """A model file under MODELS that the default install doesn't carry (LaMa, sky, depth): downloaded on first use
+    through letitedit's model manifest, its size and SHA-256 checked, or a plain refusal naming the size when the
+    settings turn downloads off (first_use.need). Outside letitedit's tools the file must already be there (#168)."""
+    if (MODELS / filename).is_file() or filename not in MODEL_IDS:
+        return
+    try:
+        from letitedit.core import first_use
+    except ImportError:
+        return
+    first_use.need(models=[MODEL_IDS[filename]], feature=feature)
+
+
 def blender_exe():
     env = os.environ.get("SHOTCUT_VFX_BLENDER")
     if env and Path(env).exists():
         return Path(env)
     base = VFX_ROOT / "blender"
     if IS_WINDOWS:
-        candidates = sorted(base.glob("blender-*/blender.exe"))
+        # setup_vfx.py unpacks it here; a first-use download (bridge blender_find.py) one level down
+        candidates = sorted(base.glob("blender-*/blender.exe")) + sorted(base.glob("*/blender-*/blender.exe"))
     elif IS_MAC:
         candidates = [base / "Blender.app" / "Contents" / "MacOS" / "Blender"]
     else:

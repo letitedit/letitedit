@@ -14,14 +14,14 @@ The installer checks the replacement and keeps your previous version.
 
 ### New since the last Linux beta
 
-- **Your PC can make music now, with no graphics card.** Ask for AI-made music and letitedit runs ACE-Step 1.5 on the processor: about 4 to 9 minutes for 30 seconds of music on a PC with 16 GB of memory, after a one-time 5.8 GB download. It says how long it will take before it starts. If the processor or the free memory can't do it, your AI uses a song or writes a score instead and says why.
-- **Facts from the web.** When a video needs facts (a place, a product, a date), the planning AI and the chat can look them up and keep where each one came from.
-- **Connect Your AI is simpler:** one card per AI, and each card's list of models updates itself.
-- **Cleaner endings.** New video no longer ends on a split second of another shot.
-- **Library sounds, icons, emoji and songs keep their licence and credit** in an installed copy.
-- **Object and face tracking works on a fresh install.** It downloads its small model (38 MB) the first time.
-- **Dubbing works from a long install path** (a long user name or a folder you chose).
-- The same 18 Looks as the Windows beta.
+- **New video no longer falls back to the chat on a default install.** With Claude Code it now starts its own way, without a window. We have tested its first steps on Linux, not yet a whole video made this way.
+- **New video finishes the job.** It counts as done only when the full-size video is exported and that same file has been reviewed, never on a rough cut. letitedit no longer refuses its own save partway through, which could end a video before its export. **Continue the edit** now also works after an interrupted review or a failed export. (Turbo still skips the full review.)
+- **Exports match your last change.** After you changed the volume or an effect on a whole track, the next export could keep the old sound or picture. Fixed. Exporting an unchanged video again is now a quick copy.
+- **Two crashes fixed:** **Remove pauses** on a long recording, and pressing Ctrl+Z again during a slow Undo.
+- **Your own edits are safer beside the AI's.** The AI waits while an Undo or another long task runs. Before it changes or undoes something in the open window, letitedit checks whether you changed the timeline in the meantime.
+- **Put a post on screen.** Give the chat a link to a public X post, a Reddit post or a news article. letitedit makes a picture of the real one, and your AI places it, highlights lines and moves it in time with what you say. This needs Chrome, Chromium or Edge.
+- **Animated stickers work when `/tmp` is a RAM disk.** Drawing one could fail there.
+- **Fewer surprises at the start.** The clips you ticked stay ticked when you cancel New video and come back, and a folder with nothing to edit says so.
 
 ### First-use downloads
 
@@ -42,11 +42,14 @@ Text layers need no download on Linux. Without an NVIDIA card of about 4 GB, per
 
 - **The first open after a restart is slow.** On a slow Windows test PC the window took 20 to 30 seconds to answer. Linux was not measured.
 - **A finished Short can take an hour or more.** One 12-second test Short took 52 minutes. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
-- **New video runs in the chat on a default install.** letitedit tells you it is making the video in this window instead, and carries on. That way skips the separate web research step (the chat can still look facts up), some of the checks between stages, and carrying on by itself after a stop. A fix is planned.
-- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue the edit** if it isn't finished.
-- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or picture.
+- **An edit can still stop early,** for example when your AI plan reaches its limit. letitedit then says your video stopped before it was finished. Press **Continue the edit**.
+- **Finished doesn't always mean ready to post.** The review can end with things it would still change, and it lists them. Watch the video before you post it.
+- **Save your project when a video is ready.** When New video runs in the chat, the finished edit is open in letitedit but not saved yet. Press **Ctrl+S**, or choose **Yes** when letitedit asks as you close it. With **No** the project goes back to an earlier cut; the exported video stays.
+- **Don't open and save a project while your AI is working on it without a window.** If you save just as the AI writes the same file, your save can be lost. Wait until it finishes, or have the project open in letitedit before you ask.
+- **Effects drawn from the sound** (a waveform or a spectrum) show in the editor but can be missing from the exported video.
+- **Very long timelines are slower.** With about 1,000 clips, each AI change can freeze the window for 2 to 3 seconds. Redoing **Remove pauses** can take a minute.
 - **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions. A system sandbox for it is planned.
-- **Some edits can read more of your files.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
+- **Some edits can read more of your files.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead with Codex, for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
 - **Type the file extension in "Save somewhere else".** If you leave it out, letitedit adds it after the overwrite question, so a file of that name can be replaced without asking.
 - **Caption checks are not complete.** The review may miss a wrong word or a wrong speaker. Watch the video before you post it.
 - **Clips from the Internet Archive and Wikimedia Commons can still get a sound claim** on the posting apps, and their search is slow at times.
@@ -56,7 +59,7 @@ Text layers need no download on Linux. Without an NVIDIA card of about 4 GB, per
 
 ### Uninstall keeps your finished work
 
-Run `uninstall.sh` in the install folder. It keeps your settings, finished Studio jobs, New video runs and files you added there. It removes the program and its downloaded models. Add `--all` to remove the kept folders and settings too.
+Run `uninstall.sh` in the install folder. It keeps your settings, finished Studio jobs, New video runs and files you added there. It removes the program and its downloaded models. Add `--all` to remove the kept folders and settings too, with everything else in the install folder, your own files included.
 
 ### Source
 

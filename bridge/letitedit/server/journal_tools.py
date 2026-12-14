@@ -275,6 +275,11 @@ def register(mcp, Image):
         action='add' or 'note': persist `text` and return a receipt without echoing it; 'read' returns the full note.
         entries: several notes in one call instead of `text`, written in order, each as `text` would be; the first
         refused one stops the rest (`refused` names it and why).
+        In the editor, `ask: {"id":"a2","text":"Ring the bell"}` adds an open request to this cut's brief.json.
+        Each id keeps its original text. `ask: {"id":"a1","status":"placed","where":"0:04"}` updates a decision.
+        A placement takes m:ss, seconds such as 4.5s, or a clip id in where. Status declined or not_possible takes
+        a reason instead. Status open clears a decision. A replacement brief note without asks keeps the list.
+        In Studio jobs ask notes are advisory and rule decisions are separate.
         JSON notes starting `brief:`, `log:`, `selects:` or
         `story_plan:` write those files in the project's .letitedit folder; `pickups:`, `fine_pass:`,
         `finish_pass:` and `handover:` write Markdown files (handover.md: the latest replaces the one before). A separate `stage:<name>:done` note is accepted only after its

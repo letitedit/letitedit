@@ -19,7 +19,8 @@ def named_files(entry):
     yield from entry.get('alt_files') or []
 
 
-def missing(root):
+def missing(root, planned=None):
+    """Check the native source tree, or the exact, slash-separated destinations of a portable copy plan."""
     out, total = [], 0
     for man in sorted((root / 'assets' / 'manifest').glob('*.json')):
         data = json.loads(man.read_text(encoding='utf-8-sig'))
@@ -28,8 +29,9 @@ def missing(root):
                 if not isinstance(rel, str) or not rel.startswith('assets/'):
                     continue
                 total += 1
-                if not (root / rel).is_file():
-                    out.append(f'{man.stem}: {rel}')
+                present = (root / rel).is_file() if planned is None else rel in planned
+                if not present:
+                    out.append(f'{rel}: named by {man.name}')
     return out, total
 
 

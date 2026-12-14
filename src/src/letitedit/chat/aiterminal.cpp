@@ -2,12 +2,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "letitedit/chat/aiterminal.h"
-#include "letitedit/airoot.h"
 #include "Logger.h"
-#include <QElapsedTimer>
+#include "dialogs/longuitask.h"
+#include "letitedit/airoot.h"
+#include <algorithm>
+#include <thread>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QKeyEvent>
@@ -19,10 +22,8 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QTimer>
-#include <QWheelEvent>
-#include <algorithm>
-#include <thread>
 #include <QVector>
+#include <QWheelEvent>
 extern "C" {
 #include "vterm.h"
 }
@@ -110,6 +111,7 @@ AiTerminal::AiTerminal(QWidget *parent) : QWidget(parent), d(std::make_unique<Pr
     });
     setObjectName(QStringLiteral("aiTerminal"));
     setFocusPolicy(Qt::StrongFocus);
+    setProperty(LongUiTask::kTypingWhileWaiting, true);
     setAttribute(Qt::WA_InputMethodEnabled);
     setMouseTracking(true);
     setAutoFillBackground(false);

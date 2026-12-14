@@ -18,6 +18,10 @@ comes from uv's python-build-standalone into <root>\python. Packages are install
 the build PC has. A finished environment has letitedit-env.json in its folder; one being built has
 .letitedit-building (a stopped build is redone from scratch). Log: <root>\cache\envs\<name>-build.log.
 An environment that exists without either file (made by hand, like the build PC's own) counts as ready.
+One build of an environment at a time across processes: build() holds its lock (letitedit.core.fetch_lock,
+envs\.fetching-<name>.lock; a build another process is running is waited for, then found ready), checks that the drive
+keeps its reserve with room_needed() more free (cache_budget.need_room: the refusal says how much to free on which
+drive), and runs uv tied to this process, so a build whose process ends leaves nothing installing.
 
 Command line:
     python env_build.py list
@@ -213,8 +217,12 @@ def _run(cmd, log, progress=None, ok=(0,)):
     with open(log, 'a', encoding='utf-8') as fh:
         fh.write('> ' + ' '.join(str(c) for c in cmd) + '\n')
         fh.flush()
-        p = subprocess.Popen([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             encoding='utf-8', errors='replace', env=_uv_env(), creationflags=NO_WINDOW)
+        from letitedit.core import render_lock
+        # tied to this process from birth, with everything it starts: a build whose process ends (a crash, a restart)
+        # never leaves uv installing into a folder the next build clears
+        p = render_lock.popen_tied([str(c) for c in cmd], strict=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+                                   env=_uv_env(), creationflags=NO_WINDOW)
         lines = []
         for line in p.stdout:
             fh.write(line)
@@ -269,18 +277,23 @@ def _is_junction(p):
         return False
 
 
-def _lock(name):
-    ENVS_HOME.mkdir(parents=True, exist_ok=True)
-    lp = ENVS_HOME / f'.build-{name}.lock'
-    try:
-        if lp.exists() and time.time() - lp.stat().st_mtime > 6 * 3600:
-            lp.unlink()
-        fd = os.open(str(lp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
-        return lp
-    except FileExistsError:
-        raise BuildError(f'the {name} environment is being built by another process ({lp}); try again later')
+def room_needed(p):
+    """Bytes a build needs free at its peak (beyond the drive's reserve): the environment itself, uv's unpacked copy of
+    every package in its cache until the build ends (copied, never linked), and the downloads in flight. A recipe
+    without an installed size counts three times its download."""
+    dl = p.get('download_bytes') or 0
+    inst = p.get('installed_bytes') or 3 * dl
+    return 2 * inst + dl
+
+
+def _room(name, form, progress):
+    """Wait for, or refuse with the plain reason, a build that would leave less than the reserve free."""
+    import letitedit.core.cache_budget as cache_budget
+    p = plan(name, form)
+    need = room_needed(p)
+    if need:
+        cache_budget.need_room(ENVS_HOME, need, f'build the {name} environment ({human(need)} at most while it builds)',
+                               progress=progress)
 
 
 def build(name, form=None, progress=None):
@@ -298,53 +311,56 @@ def build(name, form=None, progress=None):
     logs = ROOT / 'cache' / 'envs'
     logs.mkdir(parents=True, exist_ok=True)
     log = logs / f'{name}-build.log'
-    lock = _lock(name)
+    from letitedit.core import fetch_lock
+    with fetch_lock.held('env', name, what=f'the {name} environment'):
+        if is_ready(name):      # built by another process while this one waited
+            return {'name': name, 'form': form, 'python': str(python_path(name)), 'seconds': 0, 'already': True}
+        _room(name, form, progress)
+        return _build(name, form, s, v, req, f, log, progress)
+
+
+def _build(name, form, s, v, req, f, log, progress):
+    """The build itself, holding the environment's lock with room checked."""
     t0 = time.monotonic()
-    try:
-        log.write_text(f'letitedit environment {name} ({form}) {time.strftime("%Y-%m-%d %H:%M:%S")}\n', encoding='utf-8')
-        if f.exists():
-            if not (f / BUILDING).exists():
-                raise BuildError(f'{f} exists but is not a letitedit build; nothing changed')
-            shutil.rmtree(f)                       # what a stopped build of ours left
-        base = _base_python(s['python'], log, progress)
-        f.mkdir(parents=True)
-        (f / BUILDING).write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf-8')
-        if progress:
-            progress(f'making the {name} environment')
-        code, out = _run([base, '-I', '-m', 'venv', '--without-pip', f], log)
-        cfg = f / 'pyvenv.cfg'
-        if code != 0 or not cfg.is_file():
-            raise BuildError(f'could not make the environment (log: {log})')
-        lines = [('home = ' + str(base.parent)) if re.match(r'^home\s*=', l) else l
-                 for l in cfg.read_text(encoding='utf-8').splitlines()]
-        cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        if progress:
-            progress(f'downloading and installing {s["packages"]} packages ({human(v.get("download_bytes"))})')
-        cmd = [find_uv(), 'pip', 'install', '--python', python_path(name), '--no-deps', '-r', req]
-        if v.get('index'):
-            cmd += ['--extra-index-url', v['index'], '--index-strategy', 'unsafe-best-match']
-        code, out = _run(cmd, log, progress)
-        if code != 0:
-            raise BuildError(f'installing the packages failed: {" | ".join(out[-3:])} (log: {log})')
-        if progress:
-            progress('checking the environment')
-        chk = 'import importlib,sys\nfor m in sys.argv[1:]: importlib.import_module(m)\nprint("imports OK")'
-        code, out = _run([python_path(name), '-I', '-c', chk] + list(s.get('check') or []), log)
-        if code != 0:
-            raise BuildError(f'the environment does not load: {" | ".join(out[-3:])} (log: {log})')
-        info = {'name': name, 'form': form, 'python': s['python'], 'packages': v.get('packages') or s['packages'], 'recipe': v['file'],
-                'index': v.get('index'), 'built': time.strftime('%Y-%m-%d %H:%M:%S'),
-                'seconds': round(time.monotonic() - t0, 1)}
-        (f / DONE).write_text(json.dumps(info, indent=1) + '\n', encoding='utf-8')
-        (f / BUILDING).unlink()
-        shutil.rmtree(ROOT / 'cache' / 'uv', ignore_errors=True)      # downloaded wheels (copied into the env)
-        return {'name': name, 'form': form, 'python': str(python_path(name)), 'seconds': info['seconds'],
-                'log': str(log)}
-    finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
+    log.write_text(f'letitedit environment {name} ({form}) {time.strftime("%Y-%m-%d %H:%M:%S")}\n', encoding='utf-8')
+    if f.exists():
+        if not (f / BUILDING).exists():
+            raise BuildError(f'{f} exists but is not a letitedit build; nothing changed')
+        shutil.rmtree(f)                       # what a stopped build of ours left
+    base = _base_python(s['python'], log, progress)
+    f.mkdir(parents=True)
+    (f / BUILDING).write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf-8')
+    if progress:
+        progress(f'making the {name} environment')
+    code, out = _run([base, '-I', '-m', 'venv', '--without-pip', f], log)
+    cfg = f / 'pyvenv.cfg'
+    if code != 0 or not cfg.is_file():
+        raise BuildError(f'could not make the environment (log: {log})')
+    lines = [('home = ' + str(base.parent)) if re.match(r'^home\s*=', l) else l
+             for l in cfg.read_text(encoding='utf-8').splitlines()]
+    cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    if progress:
+        progress(f'downloading and installing {s["packages"]} packages ({human(v.get("download_bytes"))})')
+    cmd = [find_uv(), 'pip', 'install', '--python', python_path(name), '--no-deps', '-r', req]
+    if v.get('index'):
+        cmd += ['--extra-index-url', v['index'], '--index-strategy', 'unsafe-best-match']
+    code, out = _run(cmd, log, progress)
+    if code != 0:
+        raise BuildError(f'installing the packages failed: {" | ".join(out[-3:])} (log: {log})')
+    if progress:
+        progress('checking the environment')
+    chk = 'import importlib,sys\nfor m in sys.argv[1:]: importlib.import_module(m)\nprint("imports OK")'
+    code, out = _run([python_path(name), '-I', '-c', chk] + list(s.get('check') or []), log)
+    if code != 0:
+        raise BuildError(f'the environment does not load: {" | ".join(out[-3:])} (log: {log})')
+    info = {'name': name, 'form': form, 'python': s['python'], 'packages': v.get('packages') or s['packages'], 'recipe': v['file'],
+            'index': v.get('index'), 'built': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'seconds': round(time.monotonic() - t0, 1)}
+    (f / DONE).write_text(json.dumps(info, indent=1) + '\n', encoding='utf-8')
+    (f / BUILDING).unlink()
+    shutil.rmtree(ROOT / 'cache' / 'uv', ignore_errors=True)      # downloaded wheels (copied into the env)
+    return {'name': name, 'form': form, 'python': str(python_path(name)), 'seconds': info['seconds'],
+            'log': str(log)}
 
 
 def _setting():

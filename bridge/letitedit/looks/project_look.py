@@ -283,6 +283,25 @@ def note_export(project, output, snapshot, job_id=None, preview=False):
         pass
 
 
+def published_as(project, job_id, output, stamp=None):
+    """The file an export published: its name (corrected when a player kept the old file open) and, with stamp
+    (finished_export.stamp), its size and time, so the record still tells it after the export cache drops the job.
+    Keeps the original timeline and digests."""
+    from letitedit.core import store
+    try:
+        path = _side(project) / EXPORTS
+        record = _read_json(path, {}) or {}
+        for row in reversed(record.get('exports') or []):
+            if row.get('job_id') == job_id:
+                row['output'] = str(Path(output).resolve())
+                if stamp:
+                    row['output_stamp'] = {'size': stamp['size'], 'mtime_ns': stamp['mtime_ns']}
+                store.write_json(path, record)
+                break
+    except (OSError, ValueError, AttributeError):
+        pass  # The completed job itself remains authoritative.
+
+
 def _recorded_digests(project):
     """{export file (lower-case resolved): project_sha256} that the export and review records already hold."""
     project = Path(project)

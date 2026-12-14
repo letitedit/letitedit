@@ -70,7 +70,7 @@ DESCRIPTIONS = {
     'caption_readability':
         "Glyph contrast of captions on native 360px frames. inverted_then_white uses the Look's colour policy, or 3:1 without "
         "one; apply saves one colour per caption and a receipt without changing shape or motion. Burned-in caption tracks: per "
-        "cue, the contrast with the picture just outside its edge (native).",
+        "cue, the contrast with the picture just outside its edge (native). Captions baked into a layer: supply video.",
     'fix':
         "Repaired copies of the part of a source a clip uses (night: denoise and brighten; shake: stabilise; punch: 2x punch-in "
         "that can follow the subject; voice: enhance), applied as a {fix: ...} effect on the clip; a list of clips or a whole "
@@ -92,14 +92,15 @@ DESCRIPTIONS = {
     'export':
         "Render a project to MP4 in the background (preset, loudness, true_peak, start_s/end_s, platform, bitrates): a job id "
         "and the credit lines the video owes. preview=True: drawn smaller with the final's sound. wait_s waits and answers with "
-        "its status.",
+        "its status. An unchanged export may copy a verified earlier file.",
     'hooks':
         "Opening candidates for a project (a moment with in/out, 2-3 text options, approach, why), distinct and not shown before; "
         "more, previews, mark. add: [{from | id | source: {clip, in, out}, text: [1-3], label?, approach?, why?}]. Swap one in "
         "with {op: hook}.",
     'export_job':
         "An export job's status; wait_s waits. A finished one comes with a sheet (sheet_every_s), picture_change (shot lengths, "
-        "still stretches), sound_change (loudness over time), tones and credits.",
+        "still stretches), sound_change (loudness over time), tones and credits; a copied one skips the first three unless "
+        "asked.",
 }
 
 

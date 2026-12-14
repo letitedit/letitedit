@@ -22,6 +22,8 @@ LIMIT = re.compile(r"hit your [\w' -]*limit|usage limit|limit reached|reached yo
                    r"limit will reset|quota exceeded|exceeded your [\w ]*quota", re.I)
 NOT_A_PLAN_LIMIT = re.compile(r"context limit|prompt is too long|size limit|recursion limit|budget limit|spend limit|"
                               r"rate limit(?:ed)?(?! reached)", re.I)
+PLAN_LIMIT = re.compile(r"\b(?:usage|plan|weekly|daily|session|5-hour|opus|sonnet|fable) limit\b|"
+                        r"(?:hit|reached) your limit\b|out of usage|quota exceeded|exceeded your (?:usage )?quota", re.I)
 WEEKLY = re.compile(r"weekly|seven[_ ]day|7-day", re.I)
 SESSION = re.compile(r"5-hour|five[_ ]hour|session limit", re.I)
 MODEL = re.compile(r"(opus|sonnet|fable) limit", re.I)
@@ -30,7 +32,7 @@ RETRY_S = 30 * 60             # no reset time given: try again every 30 minutes
 MONTHS = {m: i for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'), 1)}
 DAYS = {d: i for i, d in enumerate(('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'))}
 TIME = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
-ZONE = r"(?:\s*\(([A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)?|UTC)\))?"
+ZONE = r"(?:\s*(?:\(([\w+./-]+)\)|((?:[\w+-]+/){1,2}[\w+-]+|UTC\b|(?-i:[A-Z]{2,5})\b)))?"
 
 
 def _zone(name):
@@ -41,7 +43,7 @@ def _zone(name):
     try:
         import zoneinfo
         return zoneinfo.ZoneInfo(name)
-    except Exception:  # noqa: BLE001 - no time-zone database: the PC's own clock is the best guess
+    except (ImportError, KeyError, ValueError, OSError):
         return None
 
 
@@ -87,24 +89,26 @@ def reset_time(line, now):
             break
     if not clock:
         return None
-    zone = _zone(found.group(4)) if found.group(4) else None
+    zone_name = found.group(4) or found.group(5)
+    zone = _zone(zone_name)
+    if zone_name and zone is None:
+        return None
     base = dt.datetime.fromtimestamp(now, zone) if zone else dt.datetime.fromtimestamp(now).astimezone()
-    month_day = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b", words, re.I) or None
+    month_day = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+"
+                          r"(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?", words, re.I)
     day_month = re.search(r"\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:\s+(\d{4}))?", words, re.I)
     weekday = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", words, re.I)
     target = base.replace(hour=clock[0], minute=clock[1], second=0, microsecond=0)
     if month_day or day_month:
-        if month_day:
-            month, day, year = MONTHS[month_day.group(1).lower()], int(month_day.group(2)), base.year
-        else:
-            month, day = MONTHS[day_month.group(2).lower()], int(day_month.group(1))
-            year = int(day_month.group(3) or base.year)
+        date = month_day or day_month
+        month, day = (date.group(1), date.group(2)) if month_day else (date.group(2), date.group(1))
+        year = int(date.group(3) or base.year)
         try:
-            target = target.replace(year=year, month=month, day=day)
+            target = target.replace(year=year, month=MONTHS[month.lower()], day=int(day))
+            if target < base - dt.timedelta(days=1) and not date.group(3):
+                target = target.replace(year=year + 1)
         except ValueError:
             return None
-        if target < base - dt.timedelta(days=1) and not (day_month and day_month.group(3)):
-            target = target.replace(year=year + 1)
     elif weekday:
         ahead = (DAYS[weekday.group(1).lower()] - base.weekday()) % 7
         target = target + dt.timedelta(days=ahead)

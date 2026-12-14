@@ -14,7 +14,9 @@ Elsewhere: jump-off points, time passing, the repetition ledger (letitedit-craft
 (letitedit-captions); the first frame (letitedit-shorts); how a scene moves (letitedit-motion); track order and aiming
 an effect (letitedit-layers). How-to defaults here are [GEN]; explanatory text clarifies the story, never merely
 decorates it [OURS]. Read by pointer: calls, references/devices.md; generated pictures, references/images.md; stock,
-references/stock.md; a lifted or outlined object, references/object-in-scene.md; why each rule holds, worked examples and tool
+references/stock.md; a lifted or outlined object, references/object-in-scene.md; a tweet or other public post on
+screen (`letitedit_real_picture` `post`: the real post, its parts and ways to show it, ideas not a fixed look),
+references/posts.md; why each rule holds, worked examples and tool
 details, `references/manual.md`.
 
 ## 1. The explain pass

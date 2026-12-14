@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 Meltytech, LLC
+ * Copyright (c) 2024-2026 Meltytech, LLC
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -105,6 +105,9 @@ public:
     void doRemoveSubtitleItems(int trackIndex, const QList<Subtitles::SubtitleItem> &subtitles);
     void doInsertSubtitleItems(int trackIndex, const QList<Subtitles::SubtitleItem> &subtitles);
     void doReplaceItems(int trackIndex, const QList<Subtitles::SubtitleItem> &items);
+    // letitedit #78: the track's cues become items by the smallest change (rows removed, inserted and changed, one feed
+    // commit) instead of a model reset that redraws every caption track. Same result as doReplaceItems.
+    void doReplaceItemsMinimal(int trackIndex, const QList<Subtitles::SubtitleItem> &items);
     void doSetText(int trackIndex, int itemIndex, const QString &text);
     void doSetTime(int trackIndex, int itemIndex, int64_t startTime, int64_t endTime);
 

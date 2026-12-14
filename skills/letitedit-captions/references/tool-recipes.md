@@ -39,14 +39,16 @@ Nothing in the project changes until `apply=True`; the approved words are never 
 grouping, cue edge times, size, place, outline and pop strength change, plus a space restored where the cached
 transcript shows two words), and every proposal is checked for that. Renders use the export engine, so outlines,
 shadows, font matching, shrink-to-fit and the biggest moment of a pop are the real thing.
-- It reads the saved project (a window's unsaved changes are not seen) and cached transcripts only (nothing is
-  transcribed here; cues without word times keep their grouping and are listed as unchecked): save and run
-  `letitedit_words(project=...)` first.
+- It reads the project as it is now (an open letitedit window with its unsaved changes, else the saved file; the
+  reply's `read` says which) and cached transcripts only (nothing is transcribed here; cues without word times keep
+  their grouping and are listed as unchecked): run `letitedit_words(project=...)` first.
 - A native caption track has one place and style for all its cues; `native_mode='tracks'` moves cues that need
   another place to a caption track of their own (`<track> (top)`); word captions take a place per cue.
 - With the project open in letitedit, applying a plan puts the regrouped cues and the caption style (place, size,
-  outline) into the window as one undo step. A window of an older letitedit build takes cue text and times only: a saved
-  project goes through the file (the window reloads), a window with unsaved changes refuses and says to save first.
+  outline) into the window as one undo step, and only into the state the fit measured (a window changed since: refused,
+  nothing written; fit again). A window of an older letitedit build can't hand over its timeline and revision in one
+  read, so the fit is refused while it has the project open, nothing read or written. Never save the person's window
+  to get round it; tell the person (update letitedit, or save and close the project).
 - About 15 s of layout for a 45 s short with 37 animated cues, plus 15-40 s of rendering.
 
 | Parameter | Default | Use |

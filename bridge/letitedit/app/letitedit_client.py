@@ -128,8 +128,9 @@ class ShotcutBridge:
         return BridgeUnavailable(
             f"letitedit window '{instances.current()}' timed out waiting for {phase} "
             f"for '{method}' (limit {self.timeout}s). No further request will be sent automatically. "
-            "A sent change may still finish in the window; "
-            "read its state before retrying a change.")
+            "The window may be busy with a step of the person's own (a progress window) or an earlier change. "
+            "A change that hadn't started is dropped now; one already running may still finish, "
+            "so read its state before retrying a change.")
 
     def _remaining(self, deadline, method, phase):
         remaining = deadline - time.monotonic()

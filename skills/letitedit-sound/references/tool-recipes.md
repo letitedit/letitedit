@@ -11,7 +11,8 @@ Order: `mode='song'` (analyse) -> `'plan'` (propose; nothing changes; listen to 
 since the plan: plan again, or `force=true`) -> `'measure'` with `plan_id` (the current mix against the plan's ranges,
 after hand edits too). `'apply'` without `plan_id` plans and applies at once. `background=true` runs long timelines as a
 job (`letitedit_jobs`).
-- It plans from the saved file: a window's unsaved changes are refused, so save first.
+- It plans from the saved file: a window's unsaved changes are refused. Never save the person's window to get round it:
+  use `{op: score}` or `letitedit_fit_music`, which work in the open window, or tell the person (they save, then plan).
 - It replaces every clip on its track (default `Music`, made if missing), including Add music's clips.
 - `{op: score}` writes the same gain keys: running score afterwards erases the soundtrack's section levels and deep
   ducks. One or the other per music track; speech levelling alone (`{op: level}`) is compatible.

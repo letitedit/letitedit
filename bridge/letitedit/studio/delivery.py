@@ -63,16 +63,43 @@ def _run(args, what, heavy=True, timeout=3600):
 def probe(path, *, timeout=60, threads=None):
     """{duration_s, width, height, fps, vcodec, pix_fmt, bits, transfer, primaries, matrix, hdr, has_audio, bytes} of a
     file, or None when it can't be read. hdr: sdr, hlg, pq or unknown (CONTRACT.md: index's `hdr`)."""
+    return _probe(path, timeout, threads)[0]
+
+
+# ffprobe's words when it couldn't open the file at all (another program holds it, it went away): no verdict on it
+_NOT_OPENED = re.compile(r'permission denied|being used by another process|resource busy|sharing violation|'
+                         r'no such file|resource temporarily unavailable', re.I)
+
+
+def probe_checked(path, *, timeout=60):
+    """(info, None) for a file with a picture and a length (probe's info); (None, 'unplayable') when ffprobe ran and
+    found no picture or no length, or couldn't read the data as a video; (None, 'unchecked') when there was no answer
+    about the file: ffprobe missing or not starting, timing out, or the file locked by another program or gone."""
+    info = probe(path, timeout=timeout)
+    if info is None and not _probe(path, timeout, None)[1]:       # asked again only to tell why there was no answer
+        return None, 'unchecked'
+    if not info or not info.get('width') or not info.get('duration_s'):
+        return None, 'unplayable'
+    return info, None
+
+
+def _probe(path, timeout, threads):
+    """(probe's info or None, whether ffprobe answered about the file itself)."""
     try:
         cap = ['-threads', str(threads)] if threads else []
         run = subprocess.run([str(media.ffprobe()), '-v', 'error', *cap, '-show_streams', '-show_format', '-of', 'json',
                               str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace',
                              timeout=timeout, creationflags=_flags())
-        data = json.loads(run.stdout or '{}')
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    if run.returncode != 0 or not data.get('streams'):
-        return None
+        return None, False
+    if run.returncode != 0:
+        return None, not _NOT_OPENED.search(run.stderr or '')
+    try:
+        data = json.loads(run.stdout or '{}')
+    except ValueError:
+        return None, True
+    if not data.get('streams'):
+        return None, True
     v = next((s for s in data['streams'] if s.get('codec_type') == 'video'
               and not (s.get('disposition') or {}).get('attached_pic')), None)
     a = next((s for s in data['streams'] if s.get('codec_type') == 'audio'), None)
@@ -94,7 +121,7 @@ def probe(path, *, timeout=60, threads=None):
                    bits=bits, transfer=v.get('color_transfer'), primaries=v.get('color_primaries'),
                    matrix=v.get('color_space'), rotation=rot, tags_video=v.get('tags') or {})
         out['hdr'] = hdr_of(out)
-    return out
+    return out, True
 
 
 def _rotation(v):

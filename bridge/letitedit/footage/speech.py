@@ -37,6 +37,9 @@ MODEL = os.environ.get('LETITEDIT_WHISPER_MODEL', 'medium.en')          # CPU mo
 GPU_MODEL_ID = 'whisper-large-v3-turbo'     # the better model's entry in the model list
 CPU_MODEL_ID = 'faster-whisper-medium-en'    # its entry in the model list (models-manifest.json)
 GPU_MODEL = os.environ.get('LETITEDIT_WHISPER_GPU_MODEL', 'large-v3-turbo')
+# Its transcripts' name since it hears the language spoken. Before 12 Dec 2026 it was told every clip was English; those
+# transcripts (named GPU_MODEL) stay in use like any other: a transcript is never made again on its own.
+GPU_TAG = f'{GPU_MODEL}-any'
 # GPU whisper's Python: LETITEDIT_WHISPER_GPU_PYTHON, else <root>\envs\whisper_gpu (built by env_build.py), else
 # the uv tool 'openai-whisper' in %APPDATA% (where the first one on the build PC lives).
 GPU_PYTHON = os.environ.get('LETITEDIT_WHISPER_GPU_PYTHON') or next(
@@ -47,6 +50,7 @@ GPU_PYTHON = os.environ.get('LETITEDIT_WHISPER_GPU_PYTHON') or next(
     str(host.venv_python(host.uv_tool('openai-whisper'))))
 WORKER = _paths.BRIDGE / 'whisper_gpu_worker.py'
 LONG = 20 * 60
+GPU_WORKER_GB = 8.5     # what the GPU worker commits at its peak (#154: 8.5 GB, large-v3-turbo)
 NO_WINDOW = 0x08000000
 _model = None
 _gpu = {'proc': None, 'ok': None, 'next': 1, 'lock': threading.Lock(), 'device': None}
@@ -109,8 +113,12 @@ def _gpu_worker():
         g['ok'] = False
         return None
     try:
+        import letitedit.core.memory_room as memory_room
         import letitedit.core.render_lock as render_lock
-        p = render_lock.popen_worker([GPU_PYTHON, '-I', str(WORKER), GPU_MODEL, '600'] + ([folder] if folder else []),
+        # #165: idle 600 s, about 60 s on a PC with 16 GB or less; there, other idle helpers end first when memory is short
+        idle = memory_room.helper_idle_s('LETITEDIT_MODEL_IDLE', 600)
+        memory_room.before_helper('whisper', GPU_WORKER_GB)
+        p = render_lock.popen_worker([GPU_PYTHON, '-I', str(WORKER), GPU_MODEL, f'{idle:g}'] + ([folder] if folder else []),
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                      encoding='utf-8', creationflags=NO_WINDOW)
         hello = json.loads(p.stdout.readline() or '{}')
@@ -204,7 +212,7 @@ def _transcribe_gpu_locked(wav):
                 rid = _gpu['next']
                 _gpu['next'] += 1
                 try:
-                    p.stdin.write(json.dumps({'id': rid, 'wav': str(wav), 'language': 'en'}) + '\n')
+                    p.stdin.write(json.dumps({'id': rid, 'wav': str(wav), 'language': None}) + '\n')   # detected
                     p.stdin.flush()
                     reply = json.loads(p.stdout.readline() or '{}')
                 except Exception:  # noqa: BLE001 - worker died: next call starts a new one
@@ -347,7 +355,7 @@ def _transcribe(path, offset=0.0, length=None):
             if media.audio_streams(path) == 0:          # raises UnreadableMedia when the file can't be read at all
                 return [], 'no-audio'
             raise media.unreadable(path, 'the sound' + (f' from {offset:.0f} s' if offset else ''))
-        got, engine = _transcribe_gpu(wav), GPU_MODEL
+        got, engine = _transcribe_gpu(wav), GPU_TAG
         if got is None:
             got, engine = _transcribe_cpu(wav), MODEL
         else:
@@ -437,14 +445,19 @@ def shown_in(w, path):
             + f'[{long_s:g} s: sound at {inside}' + (', nothing between' if len(spans) > 1 else '') + ']')
 
 
+def _gpu_can_hear():
+    """Can the GPU model transcribe on this PC (as far as can be told without starting it)?"""
+    return (_gpu['ok'] is not False and os.path.exists(GPU_PYTHON) and not _setting_cpu()
+            and not os.environ.get('LETITEDIT_WHISPER_CPU'))
+
+
 def engine():
     """Which engine transcribes on this PC: 'gpu (large-v3-turbo)' or 'cpu (medium.en)'."""
     import letitedit.core.render_lock as render_lock
     try:
         gpu = _ensure_gpu_worker() is not None
     except render_lock.Busy:       # a render has the PC: say which engine will do it, without loading anything now
-        gpu = (_gpu['ok'] is not False and os.path.exists(GPU_PYTHON) and not _setting_cpu()
-               and not os.environ.get('LETITEDIT_WHISPER_CPU'))
+        gpu = _gpu_can_hear()
     return f'gpu ({GPU_MODEL})' if gpu else f'cpu ({MODEL})'
 
 
@@ -452,7 +465,7 @@ def engine():
 
 def _cached(ident, suffix=''):
     """An existing transcript for this file (any engine), or None. One attached with attach() comes first.
-    LETITEDIT_TRANSCRIPT=<variant> (an engine name such as large-v3-turbo or medium.en, or 'own') uses only that
+    LETITEDIT_TRANSCRIPT=<variant> (an engine name such as large-v3-turbo-any or medium.en, or 'own') uses only that
     variant, so a test round can compare transcripts instead of silently sharing whichever came first."""
     want = os.environ.get('LETITEDIT_TRANSCRIPT', '').strip()
     if want:

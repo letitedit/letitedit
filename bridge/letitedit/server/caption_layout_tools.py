@@ -91,6 +91,17 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
     try:
         if plan_id:
             plan = caption_layout.load_plan(plan_id)
+            if apply and not project:
+                return None, {'error': f'applying plan {plan_id} needs the project it is for (project=...)'}
+            if project:
+                import letitedit.app.live_edit as live_edit
+                import letitedit.timeline.edit_script as es
+                if not live_edit.same_path(es._resolve(project), plan['project']):
+                    return None, {'error': f"plan {plan_id} was made for {plan['project']}, not {project}: run "
+                                           'letitedit_caption_fit on this project'}
+            if apply and caption_layout.plan_id_of(plan) != plan_id:    # an older plan: its id names no project file
+                return None, {'error': f'plan {plan_id} was made by an older letitedit, before plans named their '
+                                       'project file: run letitedit_caption_fit on the project again'}
             if not apply:
                 plan['stale'] = caption_layout.stale_reasons(plan)
                 return None, (_compact(plan) if detail == 'full' else _brief(plan))
@@ -102,8 +113,9 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
                           'summary': plan.get('summary'), 'unresolved': plan.get('unresolved')}
         if expected_revision:
             import letitedit.timeline.edit_script as es
-            now = es.file_hash(es._resolve(project))
-            if now != expected_revision:
+            source, now, _ = caption_layout.current(es._resolve(project))    # an open window as it is now (#191)
+            caption_layout.drop_snapshot(source)
+            if not caption_layout.same_revision(expected_revision, now):
                 return None, {'error': f'the project changed since revision {expected_revision} (now {now}): read it '
                                       f'again before laying out its captions'}
         result = caption_layout.fit(
@@ -120,6 +132,11 @@ def fit(project, tracks=None, platform=None, output=None, style=None, lock=None,
                     max_duration_s=max_duration_s, keep_together=keep_together, min_gap_em=min_gap_em,
                     peak_gap_em=peak_gap_em, platform_zones=platform_zones)
         caption_follow.remember_fit(result.get('project') or project, result.get('plan_id'), args)
+        if expected_revision and not caption_layout.same_revision(expected_revision, result['project_revision']):
+            # the project changed between the caller's read and the fit's own (#191): its condition holds, not the fit's
+            return None, {'error': f"the project changed since revision {expected_revision} (the fit measured "
+                                   f"{result['project_revision']}): nothing applied; read it again",
+                          'plan_id': result.get('plan_id')}
         if apply and result.get('changes'):
             result['applied'] = caption_layout.apply_plan(result, expected_revision=result['project_revision'])
             if (result['applied'] or {}).get('applied'):
@@ -162,7 +179,8 @@ def register(mcp, Image):
         of its own with native_mode='tracks' (named '<track> (top)' etc.). Word captions take a place per cue.
 
         Inputs
-        - project: .mlt path or episode/cut folder (the saved file; a window's unsaved changes are not seen).
+        - project: .mlt path or episode/cut folder, read as it is now: a letitedit window that has it open is
+          read with its unsaved changes (project_revision 'live:...', read says which), else the saved file.
         - tracks: caption track names to lay out, in order [all visible caption layers]; the others are obstacles.
           A laid-out layer is an obstacle for the layers after it (two text layers never overlap).
         - platform: profile whose covered areas are kept clear: 'phone' (the union of Shorts, TikTok and Reels),
@@ -215,10 +233,12 @@ def register(mcp, Image):
           Regrouping replaces caption items, so a plan can delete an item while every word stays. Otherwise: write the
           changes through letitedit_timeline_apply's path (an open Shotcut window gets them as one undo
           step, otherwise the file changes with an undo copy; letitedit_timeline_undo reverts). In an open window the
-          regrouped cues and the caption style (place, size, outline, colours) land together as that one undo step.
-          A window of an older letitedit build takes cue text and times only: with the project saved, the plan goes
-          through the file instead (the window reloads); with unsaved changes in the window, nothing is written and
-          the reply says to save first.
+          regrouped cues and the caption style (place, size, outline, colours) land together as that one undo step,
+          only into the window state the plan was measured on (changed since, closed or another project: refused,
+          nothing written). A window of an older letitedit build can't hand over its timeline and revision in one
+          read, so a fit is refused while it has the project open and nothing is read or written. The person's
+          window is never saved for it. A window that has the project open but doesn't answer is an error, never a
+          fit of the saved file.
           plan_id: apply (or, without apply, show) a proposal made earlier instead of making a new one; it is refused
           when the project, a font, the text engine or the template changed since. expected_revision: the
           project_revision the caller saw; refused when the project has changed.

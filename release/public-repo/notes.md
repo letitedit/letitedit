@@ -6,21 +6,26 @@ letitedit {version} is a free video editor for creators, built on Shotcut 26.9.2
 
 SHA-256 `{installer_sha256}` (every file's checksum is in `SHA256SUMS.txt` below)
 
-**Use the suggested folder, or a new, empty one.** Don't choose a folder that already holds your own files: setup and uninstall delete folders named `env`, `envs`, `python`, `cache`, `jobs`, `instances` and `temp` inside the folder you choose, even if they aren't letitedit's. (To update, use the folder letitedit is already in.)
+**Setup no longer goes into a folder that holds your own files.** It takes the suggested folder, a new or empty one, or the one letitedit is already in. Earlier Windows betas took any folder. They replaced a folder named `env` in it, and their uninstaller deleted the folders `env`, `envs`, `python`, `cache`, `jobs`, `instances` and `temp` there, even if they were yours.
+
+**Did you install an earlier beta into a folder with your own files? Don't uninstall yet.** Every version's uninstaller, this one's too, still deletes the folders with those names. Move your own files out first. Updating into the same folder is safe: of those folders it replaces only `env`, where letitedit keeps its Python tools.
 
 ### New since the last Windows beta
 
-- **Your PC can make music now, with no graphics card.** Ask for AI-made music and letitedit runs ACE-Step 1.5 on the processor: about 4 to 9 minutes for 30 seconds of music on a PC with 16 GB of memory, after a one-time 5.8 GB download. It says how long it will take before it starts. If the processor or the free memory can't do it, your AI uses a song or writes a score instead and says why.
-- **Facts from the web.** When a video needs facts (a place, a product, a date), the planning AI and the chat can look them up and keep where each one came from.
-- **Connect Your AI is simpler:** one card per AI, and each card's list of models updates itself.
-- **Antigravity can finish a whole New video.** letitedit now fits within its tool limit.
-- **Cleaner endings.** New video no longer ends on a split second of another shot.
-- **Fewer stopped edits.** When a save meets a file that is busy for a moment, letitedit tries again instead of stopping.
-- **Object and face tracking works on a fresh install.** It downloads its small model (38 MB) the first time.
+- **New video finishes the job.** It counts as done only when the full-size video is exported and that same file has been reviewed, never on a rough cut. letitedit no longer refuses its own save partway through, which could end a video before its export. **Continue the edit** now also works after an interrupted review or a failed export. (Turbo still skips the full review.)
+- **Exports match your last change.** After you changed the volume or an effect on a whole track, the next export could keep the old sound or picture. Fixed. Exporting an unchanged video again is now a quick copy.
+- **Two crashes fixed:** **Remove pauses** on a long recording, and pressing Ctrl+Z again during a slow Undo.
+- **Your own edits are safer beside the AI's.** The AI waits while an Undo or another long task runs. Before it changes or undoes something in the open window, letitedit checks whether you changed the timeline in the meantime.
+- **Put a post on screen.** Give the chat a link to a public X post, a Reddit post or a news article. letitedit makes a picture of the real one, and your AI places it, highlights lines and moves it in time with what you say.
+- **More works without a graphics card.** Following an object, erasing one, replacing the sky and 3D titles now run on the processor. They are slow there (following an object takes about 50 seconds for each second of footage), and the first use downloads what is missing, up to 380 MB each.
+- **Setup gets your first video's models ready.** It downloads them (about 2.4 GB) in the background while you start.
+- **Easier on PCs with 16 GB of memory.** letitedit's own AI models give their memory back about a minute after a job, instead of ten.
+- **Setup's buttons always show.** On a PC without an NVIDIA card, **Back** and **Set up** were hidden on the third page until you made the window bigger.
+- **Fewer surprises at the start.** The clips you ticked stay ticked when you cancel New video and come back, and a folder with nothing to edit says so.
 
 ### Update from the last beta
 
-Finish any edit, close letitedit, then run the new installer into the same folder. If you chose your own folder, pick it again. **Don't uninstall the last beta first:** its uninstaller deletes finished Studio jobs.
+Finish any edit, close letitedit, then run the new installer into the same folder. If you chose your own folder, pick it again. **Don't uninstall first.** You could lose files if letitedit's folder also holds your own (see Download above), or if you still have the first beta (26 November), whose uninstaller also deletes finished Studio jobs and New video runs. After this update, an ordinary uninstall keeps those jobs and runs.
 
 ### What you need
 
@@ -37,7 +42,7 @@ Text layers and shake fix use FFmpeg 8.1, a separate GPL-3 program that letitedi
 
 ### First-use downloads
 
-letitedit downloads models from their makers when you first use a feature. It says how big each download is. The main ones, with the Python packages they need:
+Setup starts downloading what a first video needs in the background. Every other model comes from its maker when you first use a feature that needs it. letitedit says how big each download is. The main ones, with the Python packages they need:
 
 | Feature | Without an NVIDIA card | With an NVIDIA card |
 |---|---|---|
@@ -54,11 +59,15 @@ Without an NVIDIA card of about 4 GB, person cut-outs are rougher and the night 
 ### Known limits in this beta
 
 - **The first open after a restart is slow.** On a slow PC the window took 20 to 30 seconds to answer. Later opens take 2 to 3 seconds.
-- **A finished Short can take an hour or more.** On a small test PC without a graphics card it took over two hours. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
-- **Check that you got the finished video.** If your AI reaches its limit or stops early near the end, letitedit can say it is done without a final video, or hand over the rough cut. Watch it before you post it, and use **Continue the edit** if it isn't finished.
-- **After you change the volume or an effect on a whole track, check the next export.** It can keep the old sound or picture.
+- **A finished Short can take an hour or more.** On small test PCs without a graphics card it took from 45 minutes to four hours. Leave letitedit open and the PC awake until it finishes. If it stops, **Continue the edit** picks it up.
+- **An edit can still stop early,** for example when your AI plan reaches its limit. letitedit then says your video stopped before it was finished. Press **Continue the edit**.
+- **Finished doesn't always mean ready to post.** The review can end with things it would still change, and it lists them. Watch the video before you post it.
+- **Save your project when a video is ready.** When New video runs in the chat, the finished edit is open in letitedit but not saved yet. Press **Ctrl+S**, or choose **Yes** when letitedit asks as you close it. With **No** the project goes back to an earlier cut; the exported video stays.
+- **Don't open and save a project while your AI is working on it without a window.** If you save just as the AI writes the same file, your save can be lost. Wait until it finishes, or have the project open in letitedit before you ask.
+- **Effects drawn from the sound** (a waveform or a spectrum) show in the editor but can be missing from the exported video.
+- **Very long timelines are slower.** With about 1,000 clips, each AI change can freeze the window for 2 to 3 seconds. Redoing **Remove pauses** can take a minute.
 - **AI-written code isn't sandboxed.** Code your AI writes for graphics, scenes and edits runs with your own permissions.
-- **Some edits can read more of your files.** The limit above covers New video and Studio runs without a window. New video runs in the chat instead for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, with Antigravity, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
+- **Some edits can read more of your files.** When New video or Studio runs without a window, the AI's own file tools can open only what that edit needs. New video runs in the chat instead with Codex or Antigravity, for Turbo, for a Short and a YouTube video together, for a kind of video you describe yourself, and when the run without a window can't start. Studio can fall back to a hidden letitedit window. There, the AI's own file tools aren't limited to the job's files.
 - **Antigravity uses Google's own connector.** Google's terms say that using other software to reach Antigravity can put an account at risk, and people at Google may read what you send. letitedit shows the details before first use. On a free plan the allowance can run out partway through a video.
 - **Type the file extension in "Save somewhere else".** If you leave it out, letitedit adds it after the overwrite question, so a file of that name can be replaced without asking.
 - **Caption checks are not complete.** The review may miss a wrong word or a wrong speaker. Watch the video before you post it.

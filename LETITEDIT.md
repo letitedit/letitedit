@@ -3,7 +3,7 @@
 letitedit combines a Shotcut-based video editor, tools your AI can call, and editing skills. AI edits land on an
 editable timeline, with one Undo per change. You can edit by hand, use the chat, or start with **New video**.
 
-This guide uses the paths of the Windows beta `v1.0.0-beta-20261211.1`. For the downloads and release status, see
+This guide uses the paths of the Windows beta `v1.0.0-beta-20261213.1`. For the downloads and release status, see
 [README.md](README.md). On Linux the default folder is `~/.local/share/letitedit`, its Python is `env/bin/python`, and
 projects are in `~/Documents/letitedit/Projects`. There are 89 tools and 18 Looks on both systems.
 
@@ -29,8 +29,9 @@ Your source footage stays where you put it.
 ## What runs where
 
 Bring a signed-in Claude Code, Codex or Antigravity and your own AI plan. The AI uses its provider's service;
-speech recognition, media analysis, effects and rendering use your PC. Free local models and their environments
-download when a feature first needs them. Performance depends on your hardware and the feature. Without an NVIDIA card of
+speech recognition, media analysis, effects and rendering use your PC. Windows setup starts
+downloading what a first video needs in the background; other free local models and their environments download when a
+feature first needs them. Performance depends on your hardware and the feature. Without an NVIDIA card of
 at least 6 GB, speech recognition is English only and slower; below 8 GB your AI looks at frames itself. The local music model runs on the
 processor with about 9 GB of free memory, and only when you ask for AI-made music.
 
@@ -38,8 +39,9 @@ processor with about 9 GB of free memory, and only when you ask for AI-made musi
 with an install identifier and version information. It does not send your footage or reference videos. Use
 **Settings > Share learned Looks...** to turn sharing off or remove what you shared.
 
-Motion graphics use your installed Edge or Chrome; without either, motion items fall back to graphics. Blender is
-a separate requirement for Blender-based 3D work. Clips from the Internet Archive and Wikimedia Commons need no key;
+Motion graphics use your installed Edge or Chrome; without either, motion items fall back to graphics. 3D
+effects use Blender: on Windows letitedit downloads its own copy the first time, unless you have one; on Linux and Mac,
+install it yourself. Clips from the Internet Archive and Wikimedia Commons need no key;
 Pixabay needs your own free key. These are optional features, not requirements for ordinary editing.
 
 ## Tools and automation

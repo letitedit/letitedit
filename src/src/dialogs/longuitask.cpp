@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020 Meltytech, LLC
+ * Copyright (c) 2020-2026 Meltytech, LLC
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -40,10 +40,11 @@ LongUiTask::~LongUiTask()
 
 void LongUiTask::reportProgress(QString text, int value, int max)
 {
+    QScopedValueRollback<bool> guard(s_processingEvents, true);
     setLabelText(text);
     setRange(0, max - 1);
     setValue(value);
-    QCoreApplication::processEvents();
+    pumpWhileWaiting(isVisible());
 }
 
 void LongUiTask::cancel()

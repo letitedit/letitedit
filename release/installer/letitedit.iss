@@ -72,6 +72,9 @@ Type: filesandordirs; Name: "{app}\motion\engine\node_modules\@img"
 Type: filesandordirs; Name: "{app}\motion\engine\node_modules\@emnapi"
 
 [Files]
+; first: a setup killed (or a power cut) while it copies leaves a folder setup knows as letitedit's, so the next try
+; can use it (OursOrEmpty)
+Source: "out\stage\install-marker.json"; DestDir: "{app}\setup"; DestName: "letitedit-install.json"; Flags: ignoreversion; Components: main
 Source: "{#Src}\Open letitedit.vbs"; DestDir: "{app}"; Flags: ignoreversion; Components: main
 Source: "{#Src}\assets\letitedit.ico"; DestDir: "{app}\assets"; Flags: ignoreversion; Components: main
 Source: "{#Src}\tools\register-mlt-association.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion; Components: main
@@ -102,9 +105,9 @@ Source: "{#Src}\bridge\*.ps1"; DestDir: "{app}\bridge"; Flags: ignoreversion; Co
 Source: "{#Src}\bridge\*.json"; DestDir: "{app}\bridge"; Flags: ignoreversion; Components: main
 ; the tool code by job (bridge\letitedit\<job>\); the files in bridge\ above start it or keep its old names
 Source: "{#Src}\bridge\letitedit\*.py"; DestDir: "{app}\bridge\letitedit"; Excludes: "__pycache__\*,test_*.py"; Flags: ignoreversion recursesubdirs; Components: main
-; letitedit Studio (jobs from other programs): its contract (CONTRACT.md, schemas, examples: what callers read)
+; letitedit Studio (jobs from other programs): its contract (CONTRACT.md, schemas: what callers read)
 ; and its typical times
-Source: "{#Src}\bridge\letitedit\studio\contract\*"; DestDir: "{app}\bridge\letitedit\studio\contract"; Excludes: "__pycache__\*,*.py,*.pyc,\examples"; Flags: ignoreversion recursesubdirs; Components: main
+Source: "{#Src}\bridge\letitedit\studio\contract\*"; DestDir: "{app}\bridge\letitedit\studio\contract"; Excludes: "__pycache__\*,*.py,*.pyc,\examples,\tests\channel-stills.json"; Flags: ignoreversion recursesubdirs; Components: main
 Source: "{#Src}\bridge\letitedit\studio\typical.json"; DestDir: "{app}\bridge\letitedit\studio"; Flags: ignoreversion; Components: main
 Source: "{#Src}\bridge\graphics_templates\*.py"; DestDir: "{app}\bridge\graphics_templates"; Flags: ignoreversion; Components: main
 Source: "{#Src}\bridge\vendor\rea_video\*"; DestDir: "{app}\bridge\vendor\rea_video"; Excludes: "__pycache__\*"; Flags: ignoreversion; Components: main
@@ -196,7 +199,6 @@ Source: "tools\uv\uv.exe"; DestDir: "{app}\setup\uv"; Flags: ignoreversion; Comp
 Source: "files\uv-LICENSE-*.txt"; DestDir: "{app}\setup\uv"; Flags: ignoreversion; Components: main
 ; Microsoft's own C++ runtime installer: setup runs it (one admin prompt) only when Windows lacks the runtime
 Source: "tools\vcredist\vc_redist.x64.exe"; DestDir: "{app}\setup"; Flags: ignoreversion; Components: main
-Source: "out\stage\install-marker.json"; DestDir: "{app}\setup"; DestName: "letitedit-install.json"; Flags: ignoreversion; Components: main
 
 [Icons]
 Name: "{autoprograms}\letitedit\letitedit editor"; Filename: "{app}\app\{#Exe}"; Parameters: "--noupgrade --appdata ""{app}\appdata"""; WorkingDir: "{app}\app"; Tasks: startmenu
@@ -232,6 +234,7 @@ Type: filesandordirs; Name: "{localappdata}\letitedit\playback-previews"; Check:
 Type: dirifempty; Name: "{localappdata}\letitedit\letitedit"; Check: not IsSandbox
 Type: dirifempty; Name: "{localappdata}\letitedit"; Check: not IsSandbox
 Type: filesandordirs; Name: "{app}\env"
+Type: filesandordirs; Name: "{app}\env.previous"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\setup\uv-cache"
 Type: filesandordirs; Name: "{app}\cache\uv"
@@ -351,6 +354,45 @@ begin
     (FolderKey(Installed) = FolderKey(ExpandConstant('{app}')));
 end;
 
+{ Setup and its uninstaller remove env, envs, python, cache, jobs, instances and temp inside the install folder. So a
+  folder is used only when it is new, empty, letitedit's own (installed, or an install that failed after its files were
+  copied), or what an uninstall of letitedit left: marked since 12 Dec 2026, before that only these names (none of
+  them a folder the uninstaller removes whole). Windows' own desktop.ini and thumbs.db don't count. }
+const
+  LEFT_BY_LETITEDIT = '|appdata|settings.json|chat|models|vfx|fonts|looks|setup|maps|on-demand|music-library|assets|app|skills|motion|codex|creator|platforms|written-music|licences|desktop.ini|thumbs.db|';
+  NOT_EMPTY = 'This folder already holds other files. letitedit goes into a new or empty folder, or the one it is already installed in, because setup and uninstall remove folders such as env, cache and temp inside it. Please choose another folder.';
+
+function OursOrEmpty(const Dir: String): Boolean;
+var
+  Found: TFindRec;
+  Name: String;
+begin
+  Result := True;
+  if not DirExists(Dir) or FileExists(AddBackslash(Dir) + 'setup\letitedit-install.json') or
+     FileExists(AddBackslash(Dir) + '.letitedit-uninstalled') or RegisteredNormal(Dir) then
+    Exit;
+  if FindFirst(AddBackslash(Dir) + '*', Found) then
+  try
+    repeat
+      Name := Lowercase(Found.Name);
+      if (Name <> '.') and (Name <> '..') and (Pos('|' + Name + '|', LEFT_BY_LETITEDIT) = 0) then
+        Result := False;
+    until (not Result) or (not FindNext(Found));
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpSelectDir) and not OursOrEmpty(WizardDirValue) then
+  begin
+    SuppressibleMsgBox(NOT_EMPTY, mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Dir: String;
@@ -364,7 +406,9 @@ begin
     Result := 'Please choose a folder without a quote mark ('') in its name.'
   else if DirExists(Dir + '\bridge') and not FileExists(Dir + '\setup\letitedit-install.json') then
     Result := 'This folder already holds a copy of letitedit that this installer did not make ' +
-              '(for example the one it was built from). Nothing was changed. Please choose another folder.';
+              '(for example the one it was built from). Nothing was changed. Please choose another folder.'
+  else if not OursOrEmpty(Dir) then
+    Result := NOT_EMPTY + ' Nothing was changed.';
 end;
 
 { Only with /SANDBOX=1, for run_sandbox_stuck.ps1: /TESTSTUCK=<step> or <step>-once puts a stand-in that never ends in place of that step (always, or for the first try
@@ -430,6 +474,26 @@ begin
   end;
 end;
 
+{ The reason install_env.ps1 gave for a failure (its last "FAILED: " line in setup\install-env.log), else ''. }
+function LastFailure(const App: String): String;
+var
+  Lines: TArrayOfString;
+  I, At: Integer;
+begin
+  Result := '';
+  if not LoadStringsFromFile(App + '\setup\install-env.log', Lines) then
+    Exit;
+  for I := GetArrayLength(Lines) - 1 downto 0 do
+  begin
+    At := Pos('FAILED: ', Lines[I]);
+    if At > 0 then
+    begin
+      Result := Copy(Lines[I], At + 8, Length(Lines[I]));
+      Exit;
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App, Text, Step: String;
@@ -470,6 +534,16 @@ begin
       end;
     end;
     EnvOk := Ok;
+    { install_env.ps1 keeps the earlier environment aside as env.previous until the new one loads, and puts it back
+      itself when it fails; a step setup had to stop can't, so it is put back here }
+    if (not Ok) and DirExists(App + '\env.previous') and not FileExists(App + '\env\letitedit-env.ok') then
+    begin
+      DelTree(App + '\env', True, True, True);
+      if RenameFile(App + '\env.previous', App + '\env') then
+        Log('Put the earlier Python tools back in place')
+      else
+        Log('Could not put the earlier Python tools back: ' + App + '\env.previous');
+    end;
     { T288: the editor's libraries are mapped once and the video engine loads every module once now, while setup is
       already running, so the person's first open doesn't wait while the antivirus checks each file for the first time
       (setup\warm_up.ps1). A failure here changes nothing. }
@@ -484,6 +558,10 @@ begin
                 'The editor is installed, but letitedit''s AI tools aren''t ready yet. Nothing of yours was changed.' + #13#10#13#10 +
                 'What to do: restart your PC, then run this installer again into the same folder. If it sticks again, pause your antivirus while it runs. ' +
                 'You can also use "Repair letitedit''s Python tools" from the Start menu. Details: ' + App + '\setup\install-env.log'
+      else if LastFailure(App) <> '' then
+        Text := 'letitedit''s Python tools could not be set up: ' + LastFailure(App) + #13#10#13#10 +
+                'The editor is installed. Run "Repair letitedit''s Python tools" from the Start menu later, or run this ' +
+                'installer again. Details: ' + App + '\setup\install-env.log'
       else
         Text := 'letitedit''s Python tools could not be set up (is the internet on?). The editor is installed. ' +
                 'Run "Repair letitedit''s Python tools" from the Start menu later, or run this installer again. Details: ' + App + '\setup\install-env.log';
@@ -794,6 +872,24 @@ begin
   end;
 end;
 
+{ Does the folder hold more than the uninstaller itself (which Windows removes, with the folder, after it ends)? }
+function KeptFiles(const Dir: String): Boolean;
+var
+  Found: TFindRec;
+  Name: String;
+begin
+  Result := False;
+  if FindFirst(AddBackslash(Dir) + '*', Found) then
+  try
+    repeat
+      Name := Lowercase(Found.Name);
+      Result := (Name <> '.') and (Name <> '..') and not ((Copy(Name, 1, 5) = 'unins') and (Length(Name) = 12));
+    until Result or (not FindNext(Found));
+  finally
+    FindClose(Found);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   App, Py, Params: String;
@@ -801,6 +897,9 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
     RestoreWorkFolders;
+  { what is left (settings, appdata, files the person saved here) is letitedit's: setup may use this folder again }
+  if (CurUninstallStep = usPostUninstall) and KeptFiles(ExpandConstant('{app}')) then
+    SaveStringToFile(ExpandConstant('{app}\.letitedit-uninstalled'), 'letitedit was uninstalled from this folder.', False);
   if (CurUninstallStep = usPostUninstall) and SandboxInstall then
     RegDeleteKeyIncludingSubkeys(HKCU, SandboxReceiptKey);
   if CurUninstallStep = usUninstall then

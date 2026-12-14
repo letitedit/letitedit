@@ -11,6 +11,7 @@
     venv_python(folder)             a virtual environment's interpreter
     local_data(env, windows_default)  where letitedit keeps per-person data (%LOCALAPPDATA%, XDG data home, macOS's
                                     Application Support)
+    new_video_runs(env)             where New video's AI starts (outside the default install on every system)
     documents()                     the person's Documents folder
     videos_folder(), projects_base()   ~/Videos and the folder letitedit's own folder of the person's work sits in
                                     (Documents); macOS ~/Movies for both
@@ -27,6 +28,7 @@
                                     processes, from /proc on Linux and libproc/sysctl on macOS (the Windows callers keep
                                     their own calls)
     watch_child(pid)                off Windows: end a child (and what it started) when this process ends
+    watch_file(path)                wait for writes or replacement, including atomic renames
     local_socket(name)              where Qt's local server of that name listens off Windows
     socket_too_long(path)           the plain words when a socket path is longer than the system takes, else None
     windows_only(feature)           the plain words for a feature that needs Windows
@@ -45,6 +47,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 WINDOWS = os.name == 'nt'
@@ -268,6 +271,16 @@ def local_data(env=None, windows_default=None):
         return Path.home() / 'Library' / 'Application Support'
     value = env.get('XDG_DATA_HOME')
     return Path(value) if value else Path.home() / '.local' / 'share'
+
+
+def new_video_runs(env=None):
+    """Where New video starts its AI, one folder per video. Windows: <local_data>\\letitedit\\new-video-runs (the
+    install is in <local_data>\\Programs\\letitedit). macOS and Linux install into <local_data>/letitedit itself, and the
+    session runner refuses an AI that would start inside letitedit's own folder, so there it is
+    <local_data>/letitedit-new-video-runs, beside the install."""
+    if WINDOWS:
+        return local_data(env) / 'letitedit' / 'new-video-runs'
+    return local_data(env) / 'letitedit-new-video-runs'
 
 
 def documents():
@@ -1012,6 +1025,56 @@ def _watch(stream):
         if _group_members(group, since):
             with contextlib.suppress(OSError):
                 os.killpg(group, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def watch_file(path):
+    """Arm before reading. Windows notifies on the containing directory; elsewhere watch the file stamp."""
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL('kernel32')
+        kernel.FindFirstChangeNotificationW.argtypes = (wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD)
+        kernel.FindFirstChangeNotificationW.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.FindNextChangeNotification.argtypes = (wintypes.HANDLE,)
+        kernel.FindCloseChangeNotification.argtypes = (wintypes.HANDLE,)
+        file_name, last_write, wait_timeout = 1, 16, 258
+        handle = kernel.FindFirstChangeNotificationW(str(path.parent), False, file_name | last_write)
+        if handle and handle != wintypes.HANDLE(-1).value:
+            def notified(seconds):
+                result = kernel.WaitForSingleObject(handle, max(1, int(seconds * 1000)))
+                if result == 0 and kernel.FindNextChangeNotification(handle):
+                    return
+                if result != wait_timeout:
+                    time.sleep(min(seconds, 0.1))
+
+            try:
+                yield notified
+            finally:
+                kernel.FindCloseChangeNotification(handle)
+            return
+
+    def stamp():
+        try:
+            info = path.stat()
+            return info.st_ino, info.st_mtime_ns, info.st_size
+        except OSError:
+            return None
+
+    previous = stamp()
+
+    def changed(seconds):
+        nonlocal previous
+        until = time.monotonic() + seconds
+        while (current := stamp()) == previous:
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(remaining, 0.1))
+        previous = current
+
+    yield changed
 
 
 # ------------------------------------------------------------------ the editor's local socket

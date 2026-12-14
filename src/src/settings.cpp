@@ -18,6 +18,7 @@
 #include "settings.h"
 
 #include "letitedit/airoot.h"
+#include "letitedit/home/setupfolder.h"
 
 #include "Logger.h"
 #include "qmltypes/qmlapplication.h"
@@ -1739,11 +1740,20 @@ QString ShotcutSettings::videoProjectsFolder() const
     if (path.isEmpty() && (qEnvironmentVariable("LETITEDIT_INSTANCE").startsWith(QStringLiteral("test-"))
                            || qEnvironmentVariableIsSet("LETITEDIT_QA")))
         path = QDir(appDataLocation()).filePath(QStringLiteral("Projects"));
-    if (path.isEmpty())
-        path = settings
-                   .value("letitedit/projectsFolder",
-                          QDir(aiWorkLocation()).filePath(QStringLiteral("letitedit/Projects")))
-                   .toString();
+    if (path.isEmpty()) {
+        // the folder Windows setup was told new projects go in (settings.json output_folder), else the default
+        const QString fallback
+            = QDir(aiWorkLocation()).filePath(QStringLiteral("letitedit/Projects"));
+        path = setupProjectsFolderToKeep(qEnvironmentVariableIsSet("LETITEDIT_SETTINGS")
+                                             ? qEnvironmentVariable("LETITEDIT_SETTINGS")
+                                             : aiRootPath(QStringLiteral("settings.json")),
+                                         fallback);
+        // decided once: from now on it is the folder Settings shows, whatever appears in Documents later
+        if (!path.isEmpty())
+            const_cast<ShotcutSettings *>(this)->setVideoProjectsFolder(path);
+        else
+            path = fallback;
+    }
     QDir().mkpath(path);
     return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }

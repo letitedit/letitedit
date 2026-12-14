@@ -21,8 +21,9 @@ From a shell (any agent): python model_tools.py <function> '<JSON object of argu
 
 The models run in two worker processes in their own Python environments (model_worker.py in envs\models: Demucs and
 CLAP; voice_worker.py in envs\voice: Chatterbox), started on first use, kept alive between calls (they exit after
-LETITEDIT_MODEL_IDLE seconds idle, default 600) and restarted if they die. One GPU job of these tools runs at a time
-(a lock file shared by every process using this module); when a job needs GPU memory that is not free, the other
+LETITEDIT_MODEL_IDLE seconds idle, default 600, about 60 on a PC with 16 GB or less) and restarted if they die; on such
+a PC a worker about to start first asks idle ones, here and in other processes, to end when memory is short (#165).
+One GPU job of these tools runs at a time (a lock file shared by every process using this module); when a job needs GPU memory that is not free, the other
 worker's models move to RAM, then this process's speech transcription worker ends; when that is still not enough and
 other processes (other AI sessions' servers, background jobs) hold models on the GPU, they are asked to move their
 idle ones off it and the job waits for the memory (up to LETITEDIT_GPU_WAIT_S, default 180 s) instead of loading
@@ -66,7 +67,13 @@ VOICE_PYTHON = Path(os.environ.get('LETITEDIT_VOICE_PYTHON', host.venv_python(EN
 MUSIC_PYTHON = Path(os.environ.get('LETITEDIT_MUSIC_PYTHON', host.venv_python(ENVS / 'music_acestep')))
 MODELS_HOME = Path(os.environ.get('LETITEDIT_MODELS_HOME', os.path.join(_SAI_ROOT, 'models')))
 CACHE = Path(os.environ.get('LETITEDIT_CACHE', os.path.join(_SAI_ROOT, 'cache'))) / 'models'
-IDLE_S = float(os.environ.get('LETITEDIT_MODEL_IDLE', '600'))
+# #165: 600 s idle, about 60 s on a PC with 16 GB or less (memory_room.helper_idle_s); LETITEDIT_MODEL_IDLE overrides
+IDLE_S = memory_room.helper_idle_s('LETITEDIT_MODEL_IDLE', 600)
+# #165: about what each helper commits at its peak (#154, tests/t154/REPORT-issue154.md); on a small PC a helper about
+# to start first asks idle ones to end when that much isn't free to promise (memory_room.before_helper)
+# (music: its lightest way's commit_gb, MUSIC_WAYS; music_gen makes room for the way it picks too)
+HELPER_GB = {'models': 6.5, 'models-cpu': 6.5, 'voice': 10.1, 'vision': 10.1, 'voice-dots-tts': 23.1, 'music': 13.0}
+HELPER_GB_DEFAULT = 6.5
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 CLAP_MODEL = 'laion/clap-htsat-unfused'
@@ -306,6 +313,7 @@ class _Worker:
     def _start(self, timeout=300):
         if not self.python.exists():
             raise RuntimeError(f'the {self.name} environment is missing: {self.python}')
+        memory_room.before_helper(self.name, HELPER_GB.get(self.name, HELPER_GB_DEFAULT))   # #165: idle ones end first
         self.log.parent.mkdir(parents=True, exist_ok=True)
         (MODELS_HOME / 'hf').mkdir(parents=True, exist_ok=True)
         (MODELS_HOME / 'torch').mkdir(parents=True, exist_ok=True)

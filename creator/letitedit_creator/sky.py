@@ -24,6 +24,7 @@ def _sky_model():
     if _session is None:
         import onnxruntime as ort
         path = common.MODELS / "skyseg.onnx"
+        common.vconf.fetch_model(path.name, "sky replacement")
         if not path.exists():
             raise FileNotFoundError(f"{path} missing (sky model)")
         try:

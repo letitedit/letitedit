@@ -11,9 +11,9 @@ shows this event's own part, fault or result; note which in its `why:` marker (`
 
 ## 2. Detail crop
 - On the clip, keyed so it punches in only for the detail:
-  `{op: set, id: <clip id>, effects: [<its other effects>, {zoom: {keys: [[0, 1.0], [2.0, 1.0], [2.4, 1.6, ease_in_out], [5.0, 1.6]]}, focus: [0.62, 0.40]}]}`
-  (`focus` is the point it zooms toward, in fractions of the frame; key times are seconds into the clip; `effects`
-  replaces the list, so restate the clip's other effects).
+  `{op: set, id: <clip id>, effects: [<its other effects>, {zoom: {keys: [[0, 1.0], [2.0, 1.0], [2.4, 1.6, ease_in_out], [5.0, 1.6]]}, focus: [0.62, 0.40], detail: true}]}`
+  (`focus` is the point it zooms toward, in fractions of the frame; key times are seconds into the clip; `detail: true`
+  keeps it when it crops other text on the shot; `effects` replaces the list, so restate the clip's other effects).
 - Or a magnified inset that keeps the context: `letitedit_annotate(..., kind='magnify', target=[...])` (the detail comes
   from the source at full resolution, so it stays sharper than a timeline zoom of the same size).
 - Limits [GEN]: about 1.25x on a 1080p source, about 2x on 4K in a 1080 timeline; past that the detail goes soft.

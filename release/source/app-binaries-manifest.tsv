@@ -13,7 +13,7 @@ ggml-cpu.dll	896966	51389d55bb53ce0bf9a24e178b0facb37d6fe2baea4a1c61847d25cd088e
 ggml-vulkan.dll	56891657	67f2800e1319269ad476adbcd629055301a8c2e9f3a4bccdd828d5692e79cefd	shotcut-26.9.27-ci src/whisper.cpp
 ggml.dll	91371	899ecb91014ef5eac32b28e507d879508379597056393819537587285818d2bd	shotcut-26.9.27-ci src/whisper.cpp
 gopro2gpx.exe	317616	891d96879ccd76badab551247f9c5e87e0ef6774dfa4c70fba7a93de842ae906	shotcut-26.9.27-ci src/gopro2gpx
-letitedit-20261211.1.exe	13187599	f6e1ce79559a92720ab8b8baad1a5ec0eaeedd9244b7f4ad0b0f8d3b21649cdf	letitedit-fork
+letitedit-20261213.1.exe	13457935	1dc442c0995eff5b4151692a0f893b19e2872b7e17497fd59d1f7ccd5a661e75	letitedit-fork
 lib/frei0r-1/3dflippo.dll	29250	171f0ba8dd1d12d56cf2d5c6fd8db135dceacdf628d712611178b1f7c4bfe340	shotcut-26.9.27-ci src/frei0r
 lib/frei0r-1/3dperspective.dll	30863	206ac96223abad18d0fffa455959ed56a267127e72f5c85671946da67ca47308	shotcut-26.9.27-ci src/frei0r
 lib/frei0r-1/addition.dll	37838	a70bf30f38a38a8aef92a6aa817da1b7147f8617b207c3d844cc07a0c55e084b	shotcut-26.9.27-ci src/frei0r

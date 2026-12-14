@@ -32,10 +32,12 @@ Local AI models (downloaded later, not part of the install)
   disk. On a PC without an NVIDIA GPU the smaller CPU forms are used (about 0.4 GB to download, about 2 GB on
   disk); some voices and music need the GPU.
 - So a PC with no graphics card that only edits talking videos needs roughly 2.1 GB for the install plus 1.5 GB for
-  the speech model; picture search, sound labels, separation and the like add a model environment (about 2 GB on
-  disk) and their own models. A PC with a strong NVIDIA card that uses every feature needs tens of GB.
+  the speech model, and letitedit leaves 5 GB free on the drive besides (it waits, then says what to free, rather
+  than fill it): about 9 GB free in all. Picture search, sound labels, separation and the like add a model
+  environment (about 2 GB on disk) and their own models. A PC with a strong NVIDIA card that uses every feature needs tens of GB.
 
-Default folder: %LOCALAPPDATA%\Programs\letitedit. Any folder works (no quote marks in the name).
+Default folder: %LOCALAPPDATA%\Programs\letitedit. Another folder works when it is new or an empty folder (no quote
+marks in the name); to update, use the folder letitedit is already in.
 
 Licences: the editor is free software under the GNU GPL v3; Qt and MLT under the GNU LGPL. Full list:
 THIRD-PARTY-NOTICES.md in the install folder.

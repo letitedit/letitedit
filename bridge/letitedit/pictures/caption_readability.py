@@ -502,22 +502,27 @@ def word_frame_value(actual, ink, visible, fill, drawn, word, floor=4.5):
     near = cv2.dilate((d > .02).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     if (v & ~near).sum() > max(4, WORD_STRAY * (d > .5).sum()):
         return 0., 'rendered ink where the drawing has none', {}
-    letters = f > .05
+    values = edge_contrast(a, cores & k, f > .05, own)
+    if not values.size:
+        return 0., 'no surround around the letters', {}
+    return (float(np.percentile(values, WORD_RING_SHARE * 100)), None,
+            {'lowest_pixel': float(values.min()), 'under_share': float((values < floor).mean())})
+
+
+def edge_contrast(luma, cores, letters, own):
+    """Delivered contrast around each letter edge, relative to the nearest letter core."""
     reach = np.ones((2 * WORD_RING_PX + 1, 2 * WORD_RING_PX + 1), np.uint8)
     ring = cv2.dilate((letters & own).astype(np.uint8), reach).astype(bool) & ~letters
     edge = cv2.dilate((letters & own).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~letters
-    if not ring.any() or not edge.any():
-        return 0., 'no surround around the letters', {}
-    cores &= k
+    if not ring.any() or not edge.any() or not cores.any():
+        return np.empty(0, np.float32)
     _, labels = cv2.distanceTransformWithLabels((~cores).astype(np.uint8), cv2.DIST_L2, 5,
                                                 labelType=cv2.DIST_LABEL_PIXEL)
     levels = np.zeros(int(labels.max()) + 1, np.float32)
-    levels[labels[cores]] = a[cores]
+    levels[labels[cores]] = luma[cores]
     contrast = np.zeros(ring.shape, np.float32)
-    contrast[ring] = ratios(a[ring], levels[labels[ring]])
-    values = cv2.dilate(contrast, reach)[edge]          # the strongest separation near each pixel of the edge
-    return (float(np.percentile(values, WORD_RING_SHARE * 100)), None,
-            {'lowest_pixel': float(values.min()), 'under_share': float((values < floor).mean())})
+    contrast[ring] = ratios(luma[ring], levels[labels[ring]])
+    return cv2.dilate(contrast, reach)[edge]
 
 
 def word_caption_items(script, timeline, names, width, height):

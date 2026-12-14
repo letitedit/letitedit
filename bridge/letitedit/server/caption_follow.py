@@ -152,7 +152,7 @@ def follow(path, before, changes, label, who, result):
         if not picture_changed(before, es.read(path)):
             return
         import letitedit.pictures.caption_layout as caption_layout
-        plan = caption_layout.fit(str(path), render_check_frames=False, **rec['args'])
+        plan = caption_layout.fit(str(path), render_check_frames=False, live=False, **rec['args'])   # the file just written
     except Exception as error:  # noqa: BLE001 - the edit stands as it is
         result['captions_followed'] = {'applied': False, 'why': f'the fit could not run: {type(error).__name__}: '
                                                                 f'{str(error)[:200]}'}

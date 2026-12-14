@@ -12,7 +12,7 @@
 # those it recorded), the program files listed in the installed release's file list, the font list it gave the video
 # engine and its caches (~/Library/Caches/letitedit), the editor's playback copies and previews, the tools folder's
 # cache/, instances/ and temp/, then moves letitedit.app to the Trash. Everything else in the tools folder stays, at its own path: settings.json, appdata/,
-# Studio jobs, New video runs and files saved there.
+# Studio jobs and files saved there, and New video runs (beside the tools folder, in letitedit-new-video-runs).
 # The person's work (~/Movies/letitedit: videos, My Looks, My assets) is never touched, --all included. A check runs first; when something
 # would block the removal, nothing is changed and this script stays to run again.
 set -u

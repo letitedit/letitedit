@@ -67,7 +67,7 @@ def text_fields(inp):
     kind, given = inp['layout'], inp.get('text') or {}
     allowed = set(drawing.LAYOUTS[kind]['fields'])
     if set(given) - allowed:
-        raise state.StudioError('invalid_job', 'Unknown text fields for this layout: ' +
+        raise state.StudioError('invalid_job', f'Remove these unsupported text fields from {kind}: ' +
                                 ', '.join(sorted(set(given) - allowed)), retry='after_change')
     text = copy.deepcopy(given)
     if kind in ('photo', 'photo_dump'):
@@ -86,11 +86,27 @@ def text_fields(inp):
         if any(not isinstance(s, str) or not s.strip() or len(s) > 100 for s in text['lines']):
             raise state.StudioError('invalid_job', 'Each fact line must contain 1–100 characters.', retry='after_change')
     required = {'this_or_that': ('question', 'left', 'right'), 'fact_card': ('title',)}.get(kind, ())
-    if any(not isinstance(text.get(k), str) or not text[k].strip() for k in required):
-        raise state.StudioError('invalid_job', 'Supply the layout’s required text fields.', retry='after_change')
-    if any(not isinstance(v, (str, list)) for v in text.values()):
-        raise state.StudioError('invalid_job', 'Text fields must be strings or fact lines.', retry='after_change')
+    missing = [key for key in required if not isinstance(text.get(key), str) or not text[key].strip()]
+    if missing:
+        raise state.StudioError('invalid_job', 'Supply text for: ' + ', '.join(missing), retry='after_change')
+    invalid = [key for key, value in text.items() if not isinstance(value, (str, list))]
+    if invalid:
+        raise state.StudioError('invalid_job', 'Use plain text for: ' + ', '.join(invalid), retry='after_change')
     return text
+
+
+def static_picture_problem(inp):
+    features = []
+    if inp.get('motion'):
+        features.append('motion')
+    if (inp.get('music') or {}).get('mode') not in (None, 'none'):
+        features.append('music')
+    if features:
+        return 'This layout makes a static picture. Turn off ' + ' and '.join(features) + '.'
+
+
+def brand_problem(keys):
+    return 'This still supports only brand fonts, colours and handle. Remove: ' + ', '.join(keys) + '.'
 
 
 def validate_inputs(inp, version=None):
@@ -99,21 +115,25 @@ def validate_inputs(inp, version=None):
     name = inp.get('layout')
     trying = 'still' in os.environ.get('LETITEDIT_STUDIO_TRY_KINDS', '').split(',')
     if name not in drawing.LAYOUTS or name not in ENABLED and not trying:
-        raise state.StudioError('layout_unknown', f'The layout {name} is not available.', retry='after_change')
+        raise state.StudioError('layout_unknown', f'The layout {name} is not available. Choose a listed still layout.',
+                                retry='after_change')
     wrong = still_rules.size_problems(inp, version or contract.CONTRACT_VERSION)
     if wrong:
         raise state.StudioError('still_size', wrong[0]['message'], retry='after_change')
-    if inp.get('motion') or inp.get('music') and inp['music'].get('mode') not in (None, 'none'):
-        raise state.StudioError('invalid_job', 'These layouts make static pictures without music.', retry='after_change')
+    problem = static_picture_problem(inp)
+    if problem:
+        raise state.StudioError('invalid_job', problem, retry='after_change')
     count = len(inp.get('pictures') or [])
     lo, hi = {'photo': (1, 1), 'photo_dump': (1, 10), 'before_after': (2, 2), 'this_or_that': (2, 2),
               'quote': (0, 1), 'fact_card': (0, 1)}[name]
     if not lo <= count <= hi:
-        raise state.StudioError('invalid_job', f'{name} takes {lo}–{hi} pictures.', retry='after_change')
+        needed = str(lo) if lo == hi else f'{lo}–{hi}'
+        raise state.StudioError('invalid_job', f'You supplied {count} for {name}. Supply {needed} ' +
+                                ('picture.' if hi == lo == 1 else 'pictures.'), retry='after_change')
     brand = inp.get('brand_kit') or {}
-    if any(brand.get(k) for k in ('logo', 'intro', 'end_card')):
-        raise state.StudioError('invalid_job', 'A static Story currently supports brand fonts, colours and handle; '
-                                'logo, intro and end card need another layout.', retry='after_change')
+    unsupported = [key for key in ('logo', 'intro', 'end_card') if brand.get(key)]
+    if unsupported:
+        raise state.StudioError('invalid_job', brand_problem(unsupported), retry='after_change')
     return text_fields(inp)
 
 
@@ -128,19 +148,22 @@ def resolve(picture):
             if moment:
                 path = next((p for p in ledger.get('paths', []) if Path(p).is_file()), None)
                 if not path:
-                    break
+                    raise state.StudioError('source_missing', f'The source file for moment {mid} is missing. '
+                                            'Restore it or choose another moment.', retry='after_change')
                 start, end = moment['in'], moment['out']
                 if at is not None:
                     if at > end - start:
-                        raise state.StudioError('invalid_job', 'The requested frame is outside its moment.',
+                        raise state.StudioError('invalid_job', 'The frame is past the moment. Choose an earlier frame.',
                                                 retry='after_change')
                     return path, [start + at], mid
                 if Path(path).suffix.lower() in pixels.PHOTOS:
                     return path, [0], mid
                 return path, sorted(set([start, (start + end) / 2, max(start, end - .1)])), mid
-        raise state.StudioError('source_missing', f'The moment {mid} is missing from the index.', retry='after_change')
+        raise state.StudioError('source_missing', f'Moment {mid} is missing from the index. Re-index the source '
+                                'or choose another moment.', retry='after_change')
     if not path or not Path(path).is_file():
-        raise state.StudioError('source_missing', 'A still picture is missing.', retry='after_change')
+        raise state.StudioError('source_missing', 'A picture is missing. Check its path or choose another file.',
+                                retry='after_change')
     return path, [at or 0], None
 
 
@@ -162,7 +185,7 @@ def frame_problems(inp, home):
             indexed = library.moments(home) if indexed is None else indexed
             moment = indexed.get(mid, (None, None))[1]
             if moment and at > moment['out'] - moment['in']:
-                out.append({**problem, 'message': 'The requested frame is outside its moment.'})
+                out.append({**problem, 'message': 'The frame is past the moment. Choose an earlier frame.'})
         elif path and Path(path).suffix.lower() not in pixels.PHOTOS and time.monotonic() < until:
             try:
                 sketch_worker.check_file(Path(path), 'path')
@@ -171,20 +194,21 @@ def frame_problems(inp, home):
             length = (delivery.probe(path, timeout=min(FRAME_FILE_S, max(0.1, until - time.monotonic())))
                       or {}).get('duration_s')
             if length and at > length:
-                out.append({**problem, 'message': f'The requested frame is past the end of its file ({length:g} s).'})
+                out.append({**problem, 'message': f'The frame is past the end of its file ({length:g} s). '
+                            'Choose an earlier frame.'})
     return out
 
 
 def input_problems(inp, home, version=None):
     """validate's answer for a still of an offered layout: every problem, each with its own code."""
     out = still_rules.text_problems(inp) + still_rules.picture_problems(inp) + still_rules.size_problems(inp, version)
-    if inp.get('motion') or inp.get('music') and inp['music'].get('mode') not in (None, 'none'):
+    problem = static_picture_problem(inp)
+    if problem:
         out.append({'field': 'inputs.motion' if inp.get('motion') else 'inputs.music', 'code': 'invalid_job',
-                    'message': 'These layouts make static pictures without music.'})
+                    'message': problem})
     for k in ('logo', 'intro', 'end_card'):
         if (inp.get('brand_kit') or {}).get(k):
-            out.append({'field': f'inputs.brand_kit.{k}', 'code': 'invalid_job', 'message': 'A static Story currently '
-                        f'supports brand fonts, colours and handle; {k} needs another layout.'})
+            out.append({'field': f'inputs.brand_kit.{k}', 'code': 'invalid_job', 'message': brand_problem([k])})
     return out + frame_problems(inp, home)
 
 
@@ -196,7 +220,8 @@ def look_recipe(look_id):
     try:
         return looks.read(look_id)['recipe_text']
     except KeyError as exc:
-        raise state.StudioError('look_unknown', 'The requested Look is not available.', retry='after_change') from exc
+        raise state.StudioError('look_unknown', 'The requested Look is unavailable. Choose a listed Look or Auto.',
+                                retry='after_change') from exc
 
 
 def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase='layout'):
@@ -255,11 +280,13 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
                    0 <= p['candidate'] < len(data['candidates']) and
                    data['candidates'][p['candidate']]['index'] == source_index]
         if len(matches) != 1:
-            raise state.StudioError('ai_failed', 'The AI did not choose one frame for each source.', retry='yes')
+            raise state.StudioError('ai_failed', 'The AI did not choose exactly one frame for picture '
+                                    f'{source_index + 1}. Retry the job.', retry='yes')
         item = matches[0]
         drawing.normal_box(item.get('subject'))
         if not isinstance(item.get('faces'), list):
-            raise state.StudioError('ai_failed', 'The AI did not check faces.', retry='yes')
+            raise state.StudioError('ai_failed', f'The AI did not check faces in picture {source_index + 1}. '
+                                    'Retry the job.', retry='yes')
         for face in item['faces']:
             drawing.normal_box(face)
         chosen.append({**data['candidates'][item['candidate']], 'judgment': item})
@@ -270,7 +297,7 @@ def layout(ctx, job_dir, job, attempt, check=lambda: None, guidance=None, phase=
         chosen.sort(key=lambda c: roles.index(supplied[c['index']]['role']))
     selected_font = judgment.get('font') or family
     if selected_font not in available_fonts:
-        raise state.StudioError('ai_failed', 'The AI selected a font outside the available list.', retry='yes')
+        raise state.StudioError('ai_failed', 'The AI selected an unavailable font. Retry the job.', retry='yes')
     data.update(pictures=chosen, font=drawing.font_family(selected_font), placement=judgment.get('placement', 'bottom'),
                 background=judgment.get('background', '#101820'), look_note=judgment.get('look_note', ''))
     save(job_dir, data)
@@ -327,7 +354,6 @@ def render_page(data, page, inp, overlay_items, size='story_9x16'):
     sticker = None
     if inp.get('sticker_room'):
         sticker = (zone[0] + 100, zone[1] + zone[3] - 260, zone[2] - 200, 240)
-        occupied.append(sticker)
     if kind in ('before_after', 'this_or_that'):
         for picture, rect in zip(pictures, [(0, 0, w, h // 2), (0, h // 2, w, h // 2)]):
             faces += drawing.paste(canvas, picture['working'], rect, picture['judgment'])
@@ -352,7 +378,7 @@ def render_page(data, page, inp, overlay_items, size='story_9x16'):
     for key, words, area in fields:
         item = _item(f'txt-{page + 1}-{key}', words)
         rect, measure = drawing.place_text(canvas, item, area, faces, data['font'], data['placement'],
-                                            one_line=kind in ('photo', 'photo_dump'), occupied=occupied)
+                                            one_line=kind in ('photo', 'photo_dump'), occupied=occupied, sticker=sticker)
         occupied.append(rect)
         placed.append(item)
         measurements.append(measure)
@@ -363,12 +389,12 @@ def render_page(data, page, inp, overlay_items, size='story_9x16'):
             area = zone
             prefer = item['overlay'].get('placement', 'bottom')
             rect, measure = drawing.place_text(canvas, item, area, faces, data['font'], prefer=prefer,
-                                                occupied=occupied)
+                                                occupied=occupied, sticker=sticker)
             occupied.append(rect)
             measurements.append(measure)
         placed.append(item)
-    if sticker and any(drawing.overlap(sticker, f) for f in faces):
-        raise state.StudioError('render_failed', 'The sticker space covers a face. Choose another photo.', retry='after_change')
+    if sticker and any(drawing.overlap(sticker, face) for face in faces):
+        raise state.StudioError('render_failed', drawing.STICKER_FACE, retry='after_change')
     return canvas, placed, measurements, faces, sticker
 
 
@@ -414,25 +440,28 @@ def validate_rules(given, results):
     with its reason and the still is delivered, as a Short does; a prefer not met is kept as a note (contract 1.5: a
     prefer never fails the job), for check's one redo and then the result."""
     if not isinstance(results, list) or len(results) != len(given):
-        raise state.StudioError('ai_failed', 'The AI did not check every rule.', retry='yes')
+        raise state.StudioError('ai_failed', 'The AI did not return one check for every rule. Retry the job.', retry='yes')
     out = []
     for n, rule in enumerate(given):
         matches = [r for r in results if r.get('id') == rule['id']]
         if len(matches) != 1:
-            raise state.StudioError('ai_failed', 'A rule judgment is missing or duplicated.', retry='yes')
+            raise state.StudioError('ai_failed', f'The check for rule {rule["id"]} is missing or duplicated. '
+                                    'Retry the job.', retry='yes')
         r = matches[0]
         if r.get('status') not in ('applied', 'not_applicable', 'could_not_check', 'not_met'):
-            raise state.StudioError('ai_failed', 'The AI returned an invalid rule judgment.', retry='yes')
+            raise state.StudioError('ai_failed', f'The AI returned an invalid status for rule {rule["id"]}. '
+                                    'Retry the job.', retry='yes')
         if r['status'] != 'applied' and not r.get('reason'):
-            raise state.StudioError('ai_failed', 'A rule judgment needs a reason.', retry='yes')
+            raise state.StudioError('ai_failed', f'The AI gave no reason for rule {rule["id"]}. Retry the job.', retry='yes')
         if r.get('gave_way_to'):
             higher = {x['id'] for k, x in enumerate(given) if x['kind'] in ('must', 'never') or
                       x['kind'] == 'prefer' and k < n}
             if rule['kind'] != 'prefer' or r['status'] != 'not_applicable' or not set(r['gave_way_to']) <= higher:
-                raise state.StudioError('ai_failed', 'A prefer rule gave way to an invalid rule.', retry='yes')
+                raise state.StudioError('ai_failed', 'The AI reported an invalid priority conflict for rule '
+                                        f'{rule["id"]}. Retry the job.', retry='yes')
         if r['status'] == 'not_met' and rule['kind'] != 'prefer':
             raise state.StudioError('render_failed', f'The still does not satisfy rule {rule["id"]}: '
-                                    f'{r.get("reason", "not checked")}', retry='after_change')
+                                    f'{r["reason"]} Change the picture or text to meet this rule.', retry='after_change')
         out.append({k: v for k, v in {**r, 'how': 'ai_review'}.items()
                     if k in ('id', 'status', 'how', 'reason', 'gave_way_to')})
     return out
@@ -455,9 +484,17 @@ def _judge(job, data, folder, rules, check, phase='check'):
                       p['judgment'].get('alt') for p in data['pictures']]}, ensure_ascii=False))
     judged = ai.ask({**job, 'ai': data['ai_choice']}, folder, phase, prompt,
                     [p['phone'] for p in data['pages']], check)
-    if judged.get('legible_at_phone_size') != 'yes' or judged.get('faces_clear') not in ('yes', 'no_faces'):
-        raise state.StudioError('render_failed', 'The AI found an unreadable or face-covering still. '
-                                'Shorten the text or change the picture.', retry='after_change')
+    problems = []
+    if judged.get('legible_at_phone_size') == 'no':
+        problems.append('The text is hard to read on a phone. Shorten the text or choose a clearer font.')
+    elif judged.get('legible_at_phone_size') != 'yes':
+        problems.append('The AI could not confirm phone readability. Retry the check.')
+    if judged.get('faces_clear') == 'no':
+        problems.append('A face is covered. Choose another photo or remove an overlay.')
+    elif judged.get('faces_clear') not in ('yes', 'no_faces'):
+        problems.append('The AI could not confirm that faces are clear. Retry the check.')
+    if problems:
+        raise state.StudioError('render_failed', ' '.join(problems), retry='after_change')
     return judged, validate_rules(rules, judged.get('rules'))
 
 
@@ -564,7 +601,8 @@ def export(ctx, job_dir, job, attempt, check=lambda: None):
                 max_bytes = min(max_bytes, p['max_mb'] * 1_000_000)
         if target.stat().st_size > max_bytes:
             target.unlink()
-            raise state.StudioError('render_failed', 'The picture exceeds a platform image cap. Request jpg.',
+            advice = 'Request jpg.' if image_format != 'jpg' else 'Choose a less detailed photo or a simpler layout.'
+            raise state.StudioError('render_failed', f'The {image_format} exceeds the {max_bytes:,.0f}-byte image cap. {advice}',
                                     retry='after_change')
         made.append(files.output_entry(job_dir, rel, 'image', size=size, width=drawing.SIZE[size][0],
                                        height=drawing.SIZE[size][1],

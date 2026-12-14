@@ -38,13 +38,84 @@ def _bridge(instance_id):
     return Ctx()
 
 
-def snapshot(instance_id):
+def snapshot(instance_id, *, expected_project=None):
     """Write the window's current timeline (with unsaved changes) to a file and return (path, revision)."""
-    import letitedit.timeline.letitedit_extras as extras
+    state, xml, rev = _snapshot_parts(instance_id, expected_project)
+    return _write_snapshot(instance_id, state, xml), rev
+
+
+def _snapshot_parts(instance_id, expected_project=None):
     with _bridge(instance_id) as b:
         state = b.call('state')
-        xml = b.call('project_xml')
-        rev = b.call('live_context').get('revision')
+        if expected_project is None:
+            xml = b.call('project_xml')
+            rev = b.call('live_context').get('revision')
+        else:
+            from letitedit.app.letitedit_client import BridgeError
+            expected = Path(expected_project).resolve()
+            changed = f'The project in the editor changed. Open {expected.name} and try again.'
+
+            def same_project(reply):
+                return bool(reply.get('project')) and Path(reply['project']).resolve() == expected
+            for attempt in range(2):
+                rev = state.get('revision')
+                if not rev or not same_project(state):
+                    raise ValueError(changed)
+                # The editor checks the revision in the same dispatch as the XML read.
+                # Two projects can have identical revisions, so check the name again too.
+                try:
+                    xml = b.call('project_xml', {'expected_revision': rev})
+                except BridgeError as exc:
+                    if 'Edit conflict' not in str(exc):
+                        raise
+                    # an edit landed between the two reads: the same project still open is read once more
+                    if not same_project(b.call('ping')):
+                        raise ValueError(changed) from exc
+                    if attempt:
+                        raise ValueError(f'{expected.name} was edited while the export read it, so nothing was '
+                                         'exported; try again when the edit has landed.') from exc
+                    state = b.call('state')
+                    continue
+                if not same_project(b.call('ping')):
+                    raise ValueError(changed)
+                break
+    return state, xml, rev
+
+
+OLDER_EDITOR = ("this letitedit window is an older build that can't hand over its timeline and revision in one read, "
+                "so a measured caption plan can't be tied to what it shows; nothing was read or written. Update "
+                "letitedit, then ask again")
+
+
+def stable_snapshot(instance_id):
+    """(path, revision, project, load) of the window read as one state: the editor's live_snapshot request gives the
+    timeline, the project it belongs to and its revision together, so no edit can land between them (#191).
+    Separate reads could not: the revision hashes the timeline's content, so an edit and its Undo in between
+    (revision A, timeline B, revision A again) paired timeline B with revision A, and a plan tied to A would then be
+    written over B. An older editor without live_snapshot gets WindowChanged(OLDER_EDITOR), never a read pieced
+    together; a window that gives no revision says so. load: the editor's count of timelines loaded in the window, so
+    a pinned write can tell this project from the same file opened again or an identical copy (same revision)."""
+    import letitedit.app.letitedit_client as letitedit_client
+    try:
+        with _bridge(instance_id) as b:
+            reply = b.call('live_snapshot') or {}
+    except letitedit_client.BridgeError as error:
+        if 'unknown method' in str(error):
+            raise WindowChanged(OLDER_EDITOR) from error
+        raise
+    rev = reply.get('revision')
+    if not rev or rev == 'empty':
+        raise WindowChanged('the letitedit window gave no revision for its timeline (it may have no project loaded), so '
+                            'a plan could not be tied to what it shows; nothing was read or written')
+    if not isinstance(reply.get('xml'), str) or not reply['xml'].strip():
+        raise WindowChanged('the letitedit window gave no timeline with its revision; nothing was read or written')
+    if not reply.get('load_id'):
+        raise WindowChanged(OLDER_EDITOR)      # an editor that can't tell one load of a project from another
+    return _write_snapshot(instance_id, reply, reply['xml']), rev, reply.get('project'), str(reply['load_id'])
+
+
+def _write_snapshot(instance_id, state, xml):
+    import letitedit.timeline.letitedit_extras as extras
     if not isinstance(xml, str):
         xml = xml.get('xml', '')
     prof = state.get('profile') or {}
@@ -52,7 +123,7 @@ def snapshot(instance_id):
     LIVE.mkdir(parents=True, exist_ok=True)
     path = LIVE / f'live-{instance_id}-{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:4]}.mlt'
     path.write_text(xml, encoding='utf-8')
-    return path, rev
+    return path
 
 
 def window_for(path):
@@ -72,6 +143,26 @@ def window_for(path):
         except OSError:
             continue
     return None
+
+
+def find_window(path):
+    """('open', row) when a window that answered has this project open; ('none', None) when every running editor
+    answered and none has it; ('unsure', [instance ids]) when an editor runs but didn't answer, or the editors couldn't
+    be listed: it may have the project open (#191: a busy window is never taken for no window). window_for, which
+    reads 'unsure' as None, stays for the tools that only read."""
+    try:
+        import letitedit.app.letitedit_instances as inst
+        rows, silent = inst.discover()
+        want = Path(path).resolve()
+    except Exception as exc:  # noqa: BLE001 - can't list them: can't say none has it
+        return 'unsure', [f'({type(exc).__name__})']
+    for r in rows:
+        try:
+            if r.get('project') and Path(r['project']).resolve() == want:
+                return 'open', r
+        except OSError:
+            continue
+    return ('unsure', silent) if silent else ('none', None)
 
 
 def state_of(row, revision=None):
@@ -280,14 +371,55 @@ def save_note(saved):
             f"{saved['save_failed']}. Tools that read the saved file see the cut before this edit until it saves.")
 
 
-def set_markers(instance_id, markers, label):
+TIMELINE_CHANGED = "The timeline changed. Read the timeline again and retry."
+OLDER_MARKERS = ("This older editor cannot read markers and their revision together. "
+                 "An edit during that read could be missed.")
+
+
+def undo_expectations(context):
+    """Identify the top applied step in this live_context, even when history is truncated."""
+    hist = context.get('history') or {}
+    top = next((e for e in hist.get('entries', []) if e.get('index') == hist.get('cursor', 0) - 1), None)
+    if not top:
+        return {}
+    expected = {'expected_label': top.get('label') or '', 'expected_index': top['index']}
+    if context.get('revision'):
+        expected['expected_revision'] = context['revision']
+    if context.get('load_id'):
+        expected.update(expected_load=context['load_id'], expected_project=context.get('project'))
+    return expected
+
+
+def marker_snapshot(instance_id, path=None):
+    """Read the markers and the revision that must still match when the list goes back."""
+    try:
+        source, rev, project, load = stable_snapshot(instance_id)
+    except WindowChanged as exc:
+        if str(exc) != OLDER_EDITOR:
+            raise
+        # Before live_snapshot, at least check both sides of the separate XML read.
+        state, xml, rev = _snapshot_parts(instance_id)
+        if not rev or rev == 'empty' or state.get('revision') != rev:
+            raise WindowChanged(TIMELINE_CHANGED) from exc
+        source, project, load = _write_snapshot(instance_id, state, xml), state.get('project'), None
+    if path and not same_path(path, project):
+        raise WindowChanged(TIMELINE_CHANGED)
+    expected = {'expected_revision': rev}
+    if load:
+        expected.update(expected_project=project, expected_load=load)
+    return source, expected
+
+
+def set_markers(instance_id, markers, label, expected):
     """Put the timeline's whole marker list into the open window as one undo step (the editor's set_markers, builds
     since T298): markers [{text, start, end, color}] in frames. Raises ValueError when the window's build doesn't
     have it."""
     with _bridge(instance_id) as b:
         try:
-            return b.call('set_markers', {'label': label, 'markers': markers})
+            return b.call('set_markers', {'label': label, 'markers': markers, **expected})
         except Exception as exc:  # noqa: BLE001 - an older build
+            if 'Edit conflict' in str(exc):
+                raise WindowChanged(TIMELINE_CHANGED) from exc
             if 'unknown' in str(exc).lower() or 'not supported' in str(exc).lower():
                 raise ValueError("this letitedit build can't take markers into an open window") from exc
             raise
@@ -525,7 +657,41 @@ def _clips(script, ids):
     return out
 
 
-def apply(instance_id, ops, label=None, markers=None):
+class WindowChanged(Exception):
+    """A pinned edit (pin: the window and revision a plan was measured on, #191) met the window in another state, or
+    another window, or none: nothing was written. Never a ValueError, so no caller falls back to the saved file."""
+
+
+def same_path(a, b):
+    """Whether two names are the same project file (case and slashes as the system takes them, links and junctions
+    followed, as find_window resolves them)."""
+    import os
+    if not a or not b:
+        return False
+    try:
+        return os.path.normcase(os.path.realpath(str(a))) == os.path.normcase(os.path.realpath(str(b)))
+    except (OSError, ValueError):
+        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+
+
+def check_pin(instance_id, revision, pin, shown=None, load=None):
+    """Raise WindowChanged unless the window is the pinned one, at the pinned revision, showing the pinned project
+    (when the pin names one) in the same load of it (#191: an identical copy, or the same file opened again, has the
+    same revision)."""
+    if pin is None:
+        return
+    if instance_id != pin.get('window') or not revision or str(revision) != str(pin.get('revision')):
+        raise WindowChanged(f"the letitedit window changed since the plan was measured (revision {pin.get('revision')} "
+                            f"in {pin.get('window')}, now {revision or 'unknown'} in {instance_id}); nothing was written")
+    if not pin.get('load') or str(load) != str(pin['load']):
+        raise WindowChanged('the project in the letitedit window was opened again (or the plan was measured by an older '
+                            'version) since the plan was measured; nothing was written: measure it again')
+    if pin.get('project') and not same_path(shown, pin['project']):
+        raise WindowChanged(f"the letitedit window shows another project now ({shown or 'none'}, not {pin['project']}); "
+                            'nothing was written')
+
+
+def apply(instance_id, ops, label=None, markers=None, pin=None):
     """ops by id into the open window as one undo step. The window's timeline can change between this read and the
     edit (the person's own hand edit, or the window's background work): the window then refuses the edit as a clash,
     and it is read again and the same ops go into what is there now, up to MERGE_TRIES times in all. It fails only
@@ -536,13 +702,20 @@ def apply(instance_id, ops, label=None, markers=None):
     window's snapshot and the compiled edit before anything is sent. The rows go into the window's apply_transaction,
     in the edit's own undo step. The reply's `markers_follow` says what happened: 'carried' (in the edit's step;
     `markers_followed` has the receipt), 'none' (nothing moved, or an error in `markers_followed`) or 'not_taken'
-    (an older build ignored them: the edit went in without them)."""
+    (an older build ignored them: the edit went in without them).
+
+    pin ({'window', 'revision'}): the ops were worked out on exactly that state of that window (a caption fit, #191):
+    any other state is refused with WindowChanged, never read again and merged, and the window itself refuses the
+    write if it changes between the read and the edit (expected_revision)."""
     import letitedit.app.letitedit_client as letitedit_client
     seen = {}
     for attempt in range(MERGE_TRIES):
         try:
-            result = _apply_once(instance_id, copy.deepcopy(list(ops)), label, seen, markers)
+            result = _apply_once(instance_id, copy.deepcopy(list(ops)), label, seen, markers, pin)
         except letitedit_client.BridgeError as exc:
+            if pin is not None and 'Edit conflict' in str(exc):
+                raise WindowChanged('the letitedit window changed while the plan was being written; nothing was '
+                                    'written') from exc
             if 'Edit conflict' not in str(exc) or attempt == MERGE_TRIES - 1:
                 raise
             continue
@@ -575,8 +748,17 @@ def _caption_styles(before, after, new):
     return out
 
 
-def _apply_once(instance_id, ops, label, seen, markers=None):
-    base, revision = snapshot(instance_id)
+def _apply_once(instance_id, ops, label, seen, markers=None, pin=None):
+    # pinned: the timeline and its revision read as one state, so the check below holds for what the edit compiles on
+    if pin is not None:
+        base, revision, shown, load = stable_snapshot(instance_id)
+        check_pin(instance_id, revision, pin, shown, load)
+    elif markers:
+        # A transaction can replace the whole marker list too.
+        base, marker_state = marker_snapshot(instance_id)
+        revision = marker_state['expected_revision']
+    else:
+        base, revision = snapshot(instance_id)
     before = es.read(base)
     named = _named_ids(ops)
     now = _clips(before, named)
@@ -659,6 +841,10 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
     if carried and carried.get('rows') is not None:
         # the markers as the edit leaves them, in the same undo step (T356): only apply_transaction takes them
         params['markers'] = carried['rows']
+        if pin is None:
+            params.update(marker_state)
+            if 'expected_load' not in marker_state:
+                notes.append(OLDER_MARKERS)
         transaction = True
     if caption_styles and not _knows_caption_styles(instance_id):
         raise ValueError("This letitedit window is an older build that can't change how captions are drawn while the "
@@ -683,6 +869,9 @@ def _apply_once(instance_id, ops, label, seen, markers=None):
         method = 'apply_transaction'
     else:
         method = 'replace_tracks'
+    if pin is not None:
+        # the editor refuses the write if the window shows another project or another load of it by then (#191)
+        params.update(expected_project=shown, expected_load=load)
     with _bridge(instance_id) as b:
         result = b.call(method, params)
     final, _ = snapshot(instance_id)

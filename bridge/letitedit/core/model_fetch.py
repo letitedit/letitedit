@@ -17,6 +17,11 @@ that doesn't is deleted (FetchError.plain says so in plain words). check = {'rul
 on this PC under a name in accept_existing (an earlier letitedit's download): they count, as they are, when they pass it.
     remove(id)            -> deletes only the files this module downloaded for it (downloaded.json)
 
+fetch() holds each model's lock while it gets it (letitedit.core.fetch_lock: models/.fetching-<id>.lock), whoever calls
+it (setup, the first video's background fetch, a video's first use): another process's download of it is waited for,
+then counts as present. downloaded.json is read, changed and written under its own lock (downloaded.json.lock), each
+writer with its own temporary file.
+
 Manifest: LETITEDIT_MODEL_MANIFEST, else <models>\manifest.json, else <root>\release\installer\models-manifest.json
 (made by release\installer\make_manifest.py from the SOURCE.md files). <root> is the folder above this bridge folder;
 <models> = LETITEDIT_MODELS_HOME or <root>\models; vfx\models and maps\ entries go under LETITEDIT_VFX / <root>\vfx
@@ -32,6 +37,7 @@ Command line (run with the tool server's Python):
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -217,14 +223,39 @@ def check_rule(path, rule):
     return True, 'ok'
 
 
+def _hub_ref(e):
+    """A Hugging Face cache's refs/main (the local hub reads it to find the snapshot by name), else None."""
+    if e.get('layout') != 'hf-cache':
+        return None
+    return dest_dir(e) / 'hub' / ('models--' + e['repo'].replace('/', '--')) / 'refs' / 'main'
+
+
+def _ref_ok(e):
+    """True unless the model is a Hugging Face cache whose refs/main doesn't name the manifest's revision."""
+    ref = _hub_ref(e)
+    if ref is None:
+        return True
+    try:
+        return ref.read_text(encoding='utf-8').strip() == e['revision']
+    except OSError:
+        return False
+
+
+def _repairs(model_id):
+    """The model's files verify() found damaged: downloaded again by the next fetch, whatever their size says."""
+    return set(_record().get(model_id, {}).get('repair', []))
+
+
 def status(model_id):
     e = entry(model_id) if isinstance(model_id, str) else model_id
+    repair = _repairs(e['id'])
     here = [(f, _present(e, f)) for f in e['files']]
-    missing = [f for f, name in here if not name]
+    missing = [f for f, name in here if not name or f['path'] in repair]
     mb = sum(f.get('bytes') or 0 for f in missing)
     earlier = [name for f, name in here if name and name != f['path']]
     return {'id': e['id'], 'title': e.get('title'), 'features': e.get('features'), 'tiers': e.get('tiers'),
-            'licence': e.get('licence'), 'origin': e.get('origin'), 'present': not missing and not _unbuilt(e),
+            'licence': e.get('licence'), 'origin': e.get('origin'),
+            'present': not missing and _ref_ok(e) and not _unbuilt(e),
             **({'unavailable': NO_BUILD_HERE} if _unbuilt(e) else {}),
             'size_bytes': e.get('size_bytes'), 'size_text': human(e.get('size_bytes') or 0),
             'missing_bytes': mb, 'missing_text': human(mb), 'folder': str(dest_dir(e)), 'requires': e.get('requires', []),
@@ -340,8 +371,9 @@ def _download(url, target, nbytes, sha256, progress=None, label='', rule=None):
 
 
 def fetch_zip(url, into, nbytes, sha256, record, origin='', label='', progress=None):
-    """A pinned zip that isn't a model (macOS: motion graphics' browser): downloaded with its size and SHA-256 checked,
-    unpacked beside `into` by ditto, which keeps the programs' permissions and links, and put in place in one step.
+    """A pinned zip that isn't a model (macOS: motion graphics' browser; Windows: Blender for the 3D effects): downloaded
+    with its size and SHA-256 checked, unpacked beside `into` (on a Mac by ditto, which keeps the programs' permissions
+    and links; on Windows member by member, each checked to land inside), and put in place in one step.
     The folder is noted under `record` in downloaded.json, so remove(record) and the uninstaller take it away again.
     Returns the zip's {'bytes', 'sha256'}."""
     into = Path(into)
@@ -356,19 +388,26 @@ def fetch_zip(url, into, nbytes, sha256, record, origin='', label='', progress=N
         packed = work / 'download.zip'
         _download(url, packed, nbytes, sha256, progress, label)
         got = {'bytes': packed.stat().st_size, 'sha256': _sha256(packed)}
-        run = subprocess.run(['/usr/bin/ditto', '-x', '-k', str(packed), str(work / 'unpacked')], capture_output=True,
-                             text=True)
-        if run.returncode:
-            raise FetchError(f"{label}: couldn't be unpacked: {run.stderr.strip()[-300:]}", NOT_SAVED)
+        if host.MAC:
+            run = subprocess.run(['/usr/bin/ditto', '-x', '-k', str(packed), str(work / 'unpacked')],
+                                 capture_output=True, text=True)
+            if run.returncode:
+                raise FetchError(f"{label}: couldn't be unpacked: {run.stderr.strip()[-300:]}", NOT_SAVED)
+        else:       # Windows (Blender for the 3D effects): every member checked to land inside, then unpacked
+            (work / 'unpacked').mkdir()
+            try:
+                _extract(packed, work / 'unpacked', None)
+            except OSError as ex:
+                raise FetchError(f"{label}: couldn't be unpacked: {ex}", NOT_SAVED) from ex
+            packed.unlink()         # the zip's room back before the folder moves into place
         try:
             os.rename(work / 'unpacked', into)
         except OSError as ex:
             if not into.is_dir():           # else: another process put it there first
                 raise FetchError(f'{label}: {ex}', NOT_SAVED) from ex
-        rec = _record()
-        rec[record] = {'files': [], 'extracted': [str(into)], 'bytes': got['bytes'],
-                       'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'origin': origin, 'checked': {url: 'sha256'}}
-        _save_record(rec)
+        with _changing_record() as rec:
+            rec[record] = {'files': [], 'extracted': [str(into)], 'bytes': got['bytes'],
+                           'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'origin': origin, 'checked': {url: 'sha256'}}
         return got
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -479,63 +518,114 @@ def _record():
 def _save_record(rec):
     p = _record_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + '.tmp')
-    tmp.write_text(json.dumps(rec, indent=1) + '\n', encoding='utf-8')
-    os.replace(tmp, p)
+    tmp = p.with_name(f'{p.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp')     # this writer's own: never another's
+    try:
+        tmp.write_text(json.dumps(rec, indent=1) + '\n', encoding='utf-8')
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def fetch(ids, progress=None):
-    """Download the models (and what they require) that are not complete on this PC."""
+RECORD_WAIT_S = 120     # a record change takes milliseconds; a holder this long is stuck
+
+
+@contextlib.contextmanager
+def _changing_record():
+    """downloaded.json read, changed and written by one process at a time (an OS lock on downloaded.json.lock), so two
+    downloads finishing together never lose each other's entries. Yields the record to change; written on the way out
+    (not when the block raises)."""
+    from letitedit.core import fetch_lock
+    p = _record_path()
+    with fetch_lock.file_lock(p.with_name(p.name + '.lock'), wait_s=RECORD_WAIT_S, poll_s=0.05,
+                              what="the record of letitedit's downloads"):
+        rec = _record()
+        yield rec
+        _save_record(rec)
+
+
+def fetch(ids, progress=None, waiting=None):
+    """Download the models (and what they require) that are not complete on this PC. Short of room on the drive,
+    waiting(text) hears that it waits for room (cache_budget.need_room) before anything downloads, and waiting(None)
+    once there is room and the download goes on."""
     done, already = [], []
     need = sum(status(i)['missing_bytes'] for i in _with_requires(list(ids)))
     if need:
         import letitedit.core.cache_budget as cache_budget
-        cache_budget.need_room(MODELS_HOME, need, 'download this model')
+        for i in _with_requires(list(ids)):         # a download abandoned hours ago may be what makes the room
+            e = entry(i)
+            for f in e['files']:
+                _clear_stale(file_dir(e) / f['path'])
+        said = []
+        cache_budget.need_room(MODELS_HOME, need, 'download this model',
+                               progress=(lambda text: (said.append(text), waiting(text))) if waiting else None)
+        if said:
+            waiting(None)
+    from letitedit.core import fetch_lock
     for i in _with_requires(list(ids)):
         e = entry(i)
         if _unbuilt(e):
             raise FetchError(f'{i}: {NO_BUILD_HERE}', NO_BUILD_HERE)
-        missing = [f for f in e['files'] if not _present(e, f)]
-        if not missing:
-            already.append(i)
-            continue
-        written, extracted, checked = [], [], {}
-        for f in missing:
-            target = file_dir(e) / f['path']
-            # a zip gets its own name only once it is unpacked: stopped halfway, it counts as missing and is done again
-            got = _temporary(target) if f.get('extract_to') else target
-            _clear_stale(target)
-            try:
-                how = _download_file(f, got, progress, f"{i}: {f['path']}")
-                got.with_name(got.name + '.rule').unlink(missing_ok=True)
-                if f.get('extract_to'):
-                    into = target.parent / f['extract_to'] if f['extract_to'] != '.' else target.parent
-                    try:
-                        _extract(got, into, f.get('members'))
-                    except OSError as ex:
-                        raise FetchError(f"{i}: {f['path']}: couldn't be unpacked: {ex}", NOT_SAVED) from ex
-                    _place(got, target)
-                    extracted.append(str(into) if f['extract_to'] != '.' else None)
-            finally:
-                if got != target:
-                    got.unlink(missing_ok=True)
-            checked[f['path']] = how
-            written.append(str(target))
-        if e.get('layout') == 'hf-cache':
-            ref = dest_dir(e) / 'hub' / ('models--' + e['repo'].replace('/', '--')) / 'refs' / 'main'
-            if not ref.exists():
-                ref.parent.mkdir(parents=True, exist_ok=True)
-                ref.write_text(e['revision'], encoding='utf-8')
-                written.append(str(ref))
-        rec = _record()
-        old = rec.get(i, {})
-        rec[i] = {'files': sorted(set(old.get('files', []) + written)),
-                  'extracted': sorted({x for x in old.get('extracted', []) + extracted if x}),
-                  'bytes': e.get('size_bytes'), 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'origin': e.get('origin'),
-                  'checked': {**old.get('checked', {}), **checked}}
-        _save_record(rec)
-        done.append(i)
+        # one download of a model at a time across processes (setup, the background fetch, a video): another's is
+        # waited for, and then what it got counts as present
+        with fetch_lock.held('model', i, what=e.get('title') or i):
+            (done if _fetch_one(i, e, progress) else already).append(i)
     return {'fetched': done, 'already_present': already}
+
+
+def _own(i, e, written=(), extracted=(), checked=None):
+    """Record what this fetch placed for model i as letitedit's, at once (a download stopped later still owns it, so an
+    uninstall takes it away), and take placed files off the repair list."""
+    with _changing_record() as rec:
+        old = rec.get(i, {})
+        rec[i] = {'files': sorted(set(old.get('files', [])) | set(written)),
+                  'extracted': sorted({x for x in old.get('extracted', []) + list(extracted) if x}),
+                  'bytes': e.get('size_bytes'), 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'origin': e.get('origin'),
+                  'checked': {**old.get('checked', {}), **(checked or {})}}
+        repair = set(old.get('repair', [])) - {f['path'] for f in e['files'] if str(file_dir(e) / f['path']) in written}
+        if repair:
+            rec[i]['repair'] = sorted(repair)
+
+
+def _fetch_one(i, e, progress):
+    """One model's missing files (and ones verify() found damaged), holding its lock; False when nothing was missing.
+    Each file is recorded as letitedit's as soon as it is in place. A Hugging Face cache's refs/main is written last,
+    whole (it is what makes the snapshot findable), and put right when it names another revision."""
+    repair = _repairs(i)
+    missing = [f for f in e['files'] if not _present(e, f) or f['path'] in repair]
+    if not missing and _ref_ok(e):
+        return False
+    extracted = []
+    for f in missing:
+        target = file_dir(e) / f['path']
+        # a zip gets its own name only once it is unpacked: stopped halfway, it counts as missing and is done again
+        got = _temporary(target) if f.get('extract_to') else target
+        _clear_stale(target)
+        try:
+            how = _download_file(f, got, progress, f"{i}: {f['path']}")
+            got.with_name(got.name + '.rule').unlink(missing_ok=True)
+            if f.get('extract_to'):
+                into = target.parent / f['extract_to'] if f['extract_to'] != '.' else target.parent
+                try:
+                    _extract(got, into, f.get('members'))
+                except OSError as ex:
+                    raise FetchError(f"{i}: {f['path']}: couldn't be unpacked: {ex}", NOT_SAVED) from ex
+                _place(got, target)
+                extracted.append(str(into) if f['extract_to'] != '.' else None)
+        finally:
+            if got != target:
+                got.unlink(missing_ok=True)
+        _own(i, e, [str(target)], extracted[-1:] if f.get('extract_to') else (), {f['path']: how})
+    ref = _hub_ref(e)
+    if ref is not None and not _ref_ok(e):
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        part = _temporary(ref)
+        try:
+            part.write_text(e['revision'], encoding='utf-8')
+            os.replace(part, ref)
+        finally:
+            part.unlink(missing_ok=True)
+        _own(i, e, [str(ref)])
+    return True
 
 
 def verify(model_id):
@@ -557,13 +647,19 @@ def verify(model_id):
                 by_rule[p.name] = 'size range and format (' + rule.get('why', 'changes upstream') + ')'
             else:
                 bad.append(f['path'])
+    if not missing and not _ref_ok(e):
+        missing.append(_hub_ref(e).relative_to(dest_dir(e)).as_posix())
+    if bad:                     # the next fetch downloads these again (their size alone would pass them)
+        with _changing_record() as rec:
+            r = rec.setdefault(model_id, {'files': [], 'extracted': []})
+            r['repair'] = sorted(set(r.get('repair', [])) | set(bad))
     return {'id': model_id, 'ok': not bad and not missing, 'bad': bad, 'missing': missing, 'by_rule': by_rule}
 
 
 def remove(model_id):
     """Delete what fetch() wrote for this model (never files it did not download)."""
-    rec = _record()
-    r = rec.pop(model_id, None)
+    with _changing_record() as rec:
+        r = rec.pop(model_id, None)
     if not r:
         return {'id': model_id, 'removed': [], 'note': 'nothing downloaded by letitedit for this model'}
     gone = []
@@ -576,7 +672,6 @@ def remove(model_id):
         if p.is_file():
             p.unlink()
             gone.append(f)
-    _save_record(rec)
     return {'id': model_id, 'removed': gone}
 
 
@@ -587,7 +682,7 @@ def _setting():
         return 'auto'
 
 
-def ensure(model_id, progress=None):
+def ensure(model_id, progress=None, waiting=None):
     """The model's folder when it is on this PC. Otherwise: settings.json model_downloads 'auto' (the default)
     downloads it now; 'ask' and 'never' raise ModelMissing with the size and the way to download it."""
     if _unbuilt(entry(model_id)):
@@ -596,7 +691,7 @@ def ensure(model_id, progress=None):
     if not p['download_bytes'] and all(s['present'] for s in p['models']):
         return Path(status(model_id)['folder'])
     if _setting() == 'auto':
-        fetch([model_id], progress)
+        fetch([model_id], progress, waiting)
         return Path(status(model_id)['folder'])
     s = status(model_id)
     raise ModelMissing(

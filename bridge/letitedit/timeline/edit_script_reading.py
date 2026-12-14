@@ -55,6 +55,11 @@ def _ids_for(doc):
     return ids
 
 
+def _plays(entry):
+    """MLT repeat is the total number of plays, with one play by default."""
+    return max(1, int(entry.get('repeat') or 1))
+
+
 def item_view(doc, entry, producer, item_id):
     fps = doc.fps
     a = doc.f(entry.get('in')) or 0
@@ -65,6 +70,8 @@ def item_view(doc, entry, producer, item_id):
     p = _props(producer)
     service = p.get('mlt_service', producer.tag)
     item = {'id': item_id}
+    if _plays(entry) > 1:
+        item['repeat'] = _plays(entry)
     if producer.tag == 'tractor':
         item.update(raw=producer.get('id'), len=_r(n / fps))
         return item
@@ -230,7 +237,7 @@ def read(project, start_s=None, end_s=None, tracks=None):
             if b is None:
                 b = doc.f(prod.get('out')) or 0
             item['at'] = clock(pos / fps)
-            n = b - a + 1
+            n = (b - a + 1) * _plays(e)
             item['len'] = _r(n / fps)
             pos += n
             t['items'].append(item)

@@ -44,6 +44,7 @@ import tempfile
 from pathlib import Path
 
 import letitedit.looks.style_pack as style_pack
+from letitedit.looks.punch import check as check_punch, guard_framing as guard_framing
 
 ID_PREFIX = 'fx-'
 POP_PREFIX = 'pop-'
@@ -97,7 +98,7 @@ ITEM_KEYS = {'at', 'words', 'near', 'preset', 'kind', 'id', 'said', 'trigger', '
              'position', 'zone', 'len', 'sfx', 'sfx_offset_s', 'sfx_gain_db', 'params', 'block', 'template', 'scale',
              'ramp_s', 'focus', 'amount', 'speed', 'color', 'opacity', 'fit', 'transition', 'effect', 'item', 'track',
              'hold_s', 'note', 'radius', 'model', 'move', 'extra_per_s', 'drift_per_s', 'max_scale', 'push', 'ease', 'replace',
-             'sound_target',
+             'sound_target', 'user_requested', 'detail',
              *STICKER_KEYS}
 
 
@@ -855,8 +856,15 @@ def place(script, spec, kit, frame, settings, prefix=ID_PREFIX):
             raise ValueError(f'fx: no clip on the main picture track at {es.clock(at)} for the {kind}')
         it, s, e = hit
         offset = max(0.0, at - s)
-        it.setdefault('effects', []).append(clip_effect(spec, offset, float((script.get('profile') or {}).get('fps',
-                                                                                                             30))))
+        profile = script.get('profile') or {}
+        effect = clip_effect(spec, offset, float(profile.get('fps', 30)))
+        if kind in ('zoom_punch', 'push_in', 'effect'):
+            if isinstance(effect, dict) and ('zoom' in effect or 'size_position' in effect):
+                effect.update({mark: True for mark in ('user_requested', 'detail') if spec.get(mark) is True})
+            skip, note = check_punch(it, effect, profile, it.get('effects') or [])
+            if skip:
+                return {'skipped': note}  # before its sound, placement receipt or density count
+        it.setdefault('effects', []).append(effect)
         n = _clip_len(spec)
         rec.update(id=it.get('id'), len=round((e - at) if n is None else min(n, e - at), 3), box=(0, 0, 1, 1),
                    track=main_track(script)['name'], on_clip=True)
@@ -1243,6 +1251,9 @@ def _place_effect_specs(specs, script, kit, frame, settings, mapper, op, es, wor
             skipped.append(f"item {s['_n']}: heavy glitch over a face at {_clock(s['at'])}")
             continue
         rec = place(script, s, kit, frame, settings)
+        if rec.get('skipped'):
+            skipped.append(f"item {s['_n']}: {rec['skipped']}")
+            continue
         rec.update(n=s['_n'], preset=s['_preset'], trigger=s.get('trigger'), text=s.get('text'),
                    amount=s.get('amount'))
         if s.get('_exact'):
@@ -1261,12 +1272,14 @@ def _describe_effects(recs, op, problems, mode, sound_receipts, skipped, script,
     kinds = {}
     for r in recs:
         kinds[r['kind']] = kinds.get(r['kind'], 0) + 1
-    parts = [f"{len(recs)} effect{'s' if len(recs) != 1 else ''} placed ("
-             + ', '.join(f'{v} {k}' for k, v in kinds.items()) + ')']
+    parts = [f"{len(recs)} effect{'s' if len(recs) != 1 else ''} placed"]
+    if kinds:
+        parts[0] += ' (' + ', '.join(f'{v} {k}' for k, v in kinds.items()) + ')'
     synced_recs = [r for r in recs if r.get('synced')]
     shown = [r for r in recs if not r.get('synced')]
-    parts.append('; '.join(f"{r['id']} {r['kind']}{' ' + r['preset'] if r.get('preset') else ''} {_clock(r['at'])}"
-                           + (f" ({r['note']})" if r.get('note') else '') for r in shown[:30]))
+    if shown:
+        parts.append('; '.join(f"{r['id']} {r['kind']}{' ' + r['preset'] if r.get('preset') else ''} {_clock(r['at'])}"
+                               + (f" ({r['note']})" if r.get('note') else '') for r in shown[:30]))
     if synced_recs:
         sy = op.get('_sync_sounds') or {}
         by_role = {}
@@ -1279,7 +1292,7 @@ def _describe_effects(recs, op, problems, mode, sound_receipts, skipped, script,
     if problems:
         parts.append(f'{len(problems)} rule(s) broken: ' + '; '.join(
             f"{p['id']} {_clock(p['at'])}: {p['rule']}" for p in problems[:20]))
-    elif mode != 'off':
+    elif mode != 'off' and recs and not skipped:
         parts.append('every rule held')
     if sound_receipts:
         parts.append('sound timing (125 ms limit): ' + sound_receipts)

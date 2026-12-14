@@ -17,6 +17,10 @@ VERSION = 2
 SIDE = 64
 
 
+class PictureDiffers(RuntimeError):
+    """A whole, readable picture that is not the one a second render drew."""
+
+
 def receipt_path(path):
     return Path(path).with_suffix('.verified.json')
 
@@ -87,7 +91,7 @@ def compare(encoded, reference, frames):
     for index, (actual, wanted) in enumerate(zip(*pictures)):
         error = float(np.abs(actual.astype(np.int16) - wanted.astype(np.int16)).mean())
         if error > 8.0:
-            raise RuntimeError(f'Chunk picture differs from serial render at frame {index} (mean error {error:.2f}/255)')
+            raise PictureDiffers(f'Chunk picture differs from serial render at frame {index} (mean error {error:.2f}/255)')
         worst = max(worst, error)
     return {'frames_checked': frames, 'max_mean_error': round(worst, 3)}
 
@@ -188,6 +192,6 @@ def compare_samples(encoded, references):
             raise RuntimeError(f'Chunk reference sample at frame {index} decoded {wanted.size // pixels} frames, expected 1')
         error = float(np.abs(actual.astype(np.int16) - wanted.astype(np.int16)).mean())
         if error > 8.0:
-            raise RuntimeError(f'Chunk picture differs from serial render at frame {index} (mean error {error:.2f}/255)')
+            raise PictureDiffers(f'Chunk picture differs from serial render at frame {index} (mean error {error:.2f}/255)')
         worst = max(worst, error)
     return {'frames_checked': len(samples), 'sample_frames': samples, 'max_mean_error': round(worst, 3)}
