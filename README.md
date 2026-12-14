@@ -27,7 +27,7 @@
 
 ## Install on Linux
 
-Download [letitedit for Linux x86-64 (v1.0.0-beta-20261212.2)](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-x86_64.run). In the download folder, run `sh letitedit-1.0.0-beta-20261212.2-linux-x86_64.run`.
+Download [letitedit for Linux x86-64 (v1.0.0-beta-20261213.2)](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261213.2/letitedit-1.0.0-beta-20261213.2-linux-x86_64.run). In the download folder, run `sh letitedit-1.0.0-beta-20261213.2-linux-x86_64.run`.
 Open **letitedit** from the app menu. The installer uses `~/.local/share/letitedit` and runs as your own user.
 To update, run the new package with the same install folder.
 
@@ -169,7 +169,7 @@ The Windows download is **`v1.0.0-beta-20261213.1`**. Linux package availability
 | Capability | Available now | Not yet |
 |---|---|---|
 | Windows editor, chat and New video | Available; Claude Code, Codex or Antigravity | A code-signed installer |
-| Linux package (x86-64) | Available in [v1.0.0-beta-20261212.2](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.2/letitedit-1.0.0-beta-20261212.2-linux-x86_64.run) | Antigravity |
+| Linux package (x86-64) | Available in [v1.0.0-beta-20261213.2](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261213.2/letitedit-1.0.0-beta-20261213.2-linux-x86_64.run) | Antigravity |
 | Mac package (Apple chips, macOS 14 or newer) | Available in [v1.0.0-beta-20261212.1](https://github.com/letitedit/letitedit/releases/download/v1.0.0-beta-20261212.1/letitedit-1.0.0-beta-20261212.1-macos-arm64.dmg) | Antigravity, an Apple-signed app |
 | Looks | 18 on Windows and Linux, plus the ones you learn | |
 | MCP, Python tools and Studio CLI | Available on Windows and Linux; AI edits without a window use Claude Code or Codex | Antigravity without a window |
